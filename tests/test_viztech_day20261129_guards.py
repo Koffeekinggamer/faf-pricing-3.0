@@ -184,6 +184,16 @@ def test_lr_option_code_and_percent_display():
     assert any("12%" in c for r in out for c in r.cells)
 
 
+def test_mm_order_form_emits_category_size_rows():
+    rows = [
+        ["Wishing Wells", None, None, None, None, None, None, "23\" Chair", None, None, 50.0],
+        ["60\"", None, None, 375, None, "$", None, "24\" Chair", None, None, 60.0],
+    ]
+    out = _process_sheet("Wholesale", rows, multiplier=2.7, spots=[])
+    wide = [r for r in out if r.kind == RowKind.WIDE]
+    assert any(r.cells[:2] == ['Wishing Wells 60"', "$1,013"] for r in wide)
+
+
 def test_mm_order_form_splits_without_left_price():
     row = [
         "Wishing Wells",

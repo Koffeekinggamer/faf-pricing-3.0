@@ -1212,6 +1212,44 @@ def _dimension_measure_cols(header_rows: list[list], width: int) -> set[int]:
     return dims
 
 
+def _grid_price_header_row(header_block: list[list]) -> list | None:
+    for h in header_block:
+        if any(
+            isinstance(c, str)
+            and re.search(r"^(?:item\s*(?:#|number|no\.?)|id\s*#)$", c.strip(), re.I)
+            for c in h
+        ):
+            return h
+    return header_block[0] if header_block else None
+
+
+_ORDER_FORM_SIZE_LABEL_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)?[′'\"″]\s*|[23456][′']\s*)$",
+    re.I,
+)
+
+
+def _is_order_form_size_label(label: str) -> bool:
+    return bool(_ORDER_FORM_SIZE_LABEL_RE.match(label.strip()))
+
+
+def _normalize_order_form_wide(cells: list[str], order_category: str) -> list[str]:
+    """Merge M&M two-up category + size cells into one item label."""
+    if len(cells) >= 3 and _is_order_form_size_label(cells[1]):
+        head = cells[0].strip()
+        size = cells[1].strip()
+        if order_category and order_category.lower() in head.lower():
+            return [head] + [c for c in cells[2:] if c]
+        merged = f"{head} {size}".strip()
+        return [merged] + [c for c in cells[2:] if c]
+    if len(cells) >= 2 and order_category:
+        if cells[0] in {"Large", "Small", "Medium"}:
+            return [f"{order_category} {cells[0]}"] + cells[1:]
+        if _is_order_form_size_label(cells[0]):
+            return [f"{order_category} {cells[0].strip()}"] + cells[1:]
+    return cells
+
+
 @dataclass
 class FinishCostLayout:
     """Unfinished wood bases + finish add-on → composed finished wholesale."""
@@ -1386,7 +1424,8 @@ def _detect_finish_cost_layout(
 ) -> FinishCostLayout | None:
     """Heritage-style: unfinished woods + COST TO STAIN FINISH mirrored into trailing bases."""
     header_block, width = _header_block_near(rows, start)
-    header_row = [header_block[0]] if header_block else []
+    hdr = _grid_price_header_row(header_block)
+    header_row = [hdr] if hdr else []
     if header_row and _stone_surface_price_cols(header_row, width):
         return None
     unfinished_hdr: set[int] = set()
@@ -1408,7 +1447,8 @@ def _detect_finish_cost_layout(
             elif re.search(r"island\s+tops?\s+are\s+finished|finished\s+top", s):
                 top_hdr = j if top_hdr is None else top_hdr
             elif (
-                re.search(r"\bunfinished\b", s)
+                j > 0
+                and re.search(r"\bunfinished\b", s)
                 and not re.search(r"\bfinished\b", s)
                 and len(s) <= 48
             ):
@@ -1418,7 +1458,7 @@ def _detect_finish_cost_layout(
     # Wood header cols: labeled unfinished group, or columns left of finish cost under wood names
     finish_hdrs = {j for j in (stain_hdr, paint_hdr, top_hdr) if j is not None}
     wood_hdrs = sorted(j for j in unfinished_hdr if j not in finish_hdrs)
-    if len(wood_hdrs) < 2:
+    if len([j for j in wood_hdrs if j >= 2]) < 2:
         # Occasionals / island tops: wood specie names sit under a single
         # UNFINISHED band label (or none) without per-wood "unfinished" cells.
         first_finish = min(finish_hdrs)
@@ -1431,6 +1471,10 @@ def _detect_finish_cost_layout(
             if re.search(
                 r"\bnote\b|priced with|call us|see page|optional|quick\s+ship|available\s+unfinished",
                 joined,
+            ):
+                continue
+            if h and any(
+                isinstance(c, str) and ITEM_CODE_RE.match(c.strip()) for c in h[:1]
             ):
                 continue
             for j in range(min(first_finish, len(h))):
@@ -1686,7 +1730,7 @@ def _header_block_near(rows: list[list], start: int) -> tuple[list[list], int]:
             row = rows[idx]
             if any(
                 isinstance(c, str)
-                and re.search(r"^item\s*(?:#|number|no\.?)$", c.strip(), re.I)
+                and re.search(r"^(?:item\s*(?:#|number|no\.?)|id\s*#)$", c.strip(), re.I)
                 for c in row
             ):
                 header_start = idx
@@ -1717,9 +1761,19 @@ def _header_block_near(rows: list[list], start: int) -> tuple[list[list], int]:
     # panels participate in column detection.
     family_row = _nearest_family_header_row(rows, start)
     finished_only = _family_is_finished_only(rows, family_row)
-    block_start = max(0, header_start - 4)
+    block_start = header_start
+    for back in range(1, 5):
+        idx = header_start - back
+        if idx < 0:
+            break
+        r = rows[idx]
+        if _row_looks_like_column_header(r):
+            break
+        if any(_is_wholesale_price(c) for c in r):
+            break
+        block_start = idx
     if finished_only and family_row is not None:
-        block_start = max(block_start, family_row)
+        block_start = min(block_start, family_row)
     header_block = rows[block_start : header_start + 12]
     # Raleigh benches reprint Item/wood headers without the Fin|Unf sub-row —
     # pull the nearest Fin|Unf pair labels from further above into the block.
@@ -1737,17 +1791,27 @@ def _header_block_near(rows: list[list], start: int) -> tuple[list[list], int]:
     if finished_only and family_row is not None and family_row > block_start:
         header_block = rows[family_row : header_start + 12]
         block_start = family_row
-    block_end = min(len(rows), header_start + 12)
-    for j in range(header_start + 1, min(len(rows), header_start + 16)):
+    block_end = header_start + 1
+    for j in range(header_start + 1, min(len(rows), header_start + 12)):
+        r = rows[j]
         if (
-            j < len(rows)
-            and rows[j]
-            and isinstance(rows[j][0], str)
+            r
+            and isinstance(r[0], str)
             and re.fullmatch(
-                r"item\s*(?:#|number|no\.?)", rows[j][0].strip(), re.I
+                r"(?:item\s*)?(?:#|number|no\.?)|id\s*#",
+                r[0].strip(),
+                re.I,
             )
         ):
             block_end = j
+            break
+        if _row_looks_like_column_header(r):
+            block_end = j + 1
+            continue
+        first = _cell_str(r[0]) if r else ""
+        if first and ITEM_CODE_RE.match(first.strip()):
+            break
+        if r and any(_is_wholesale_price(c) for c in r):
             break
     header_block = rows[block_start:block_end]
     width = max((len(r) for r in rows[block_start : header_start + 40]), default=0)
@@ -1836,6 +1900,8 @@ def _add_label_texts(row: list) -> list[str]:
 
 def _should_use_add_upcharge_transform(row: list) -> bool:
     """Route only sparse percent/dollar Add upcharges — not prose notes or wood grids."""
+    if _order_form_right_panel_start(row) is not None:
+        return False
     if not _row_has_add_label(row):
         return False
     # Multi-line notes already contain wholesale $ text; leave for sanitize/prose.
@@ -1846,7 +1912,8 @@ def _should_use_add_upcharge_transform(row: list) -> bool:
         or (
             isinstance(c, (int, float))
             and not isinstance(c, bool)
-            and 0 < float(c) < 1
+            and float(c) != 0.0
+            and abs(float(c)) < 1
         )
         for c in row
     )
@@ -1915,6 +1982,13 @@ def _transform_add_upcharge_row(
     if not label:
         return []
     joined_vals = " ".join(values)
+    if values and all(v.endswith("%") for v in values):
+        if re.search(r"\badd\s*$", label, re.I):
+            return [f"{label.strip()} {joined_vals}"]
+    if values and re.search(r"\badd\s*$", label, re.I):
+        return [label.strip()] + values
+    if values and all(v.startswith("$") for v in values):
+        return [label.strip()] + values
     if re.search(r"\badd\s*$", label, re.I):
         return [f"{label} {joined_vals}"]
     return [f"{label} Add {joined_vals}"]
@@ -2001,6 +2075,8 @@ def _row_item_label(row: list) -> tuple[str, int]:
         s = _cell_str(c)
         if not s:
             continue
+        if j == 0 and _is_order_form_size_label(s):
+            return s.strip(), j
         if (
             j == 0
             and re.fullmatch(r"[A-Z]{2,5}", s)
@@ -2371,7 +2447,8 @@ def _infer_price_cols(rows: list[list], start: int) -> set[int]:
     excluded = _excluded_price_header_cols(header_block, width) | _addon_cols_above(
         rows, start, width
     )
-    header_row = [header_block[0]] if header_block else []
+    hdr = _grid_price_header_row(header_block)
+    header_row = [hdr] if hdr else []
     stone = _stone_surface_price_cols(header_row, width)
     if stone:
         excluded |= _dimension_measure_cols(header_row, width)
@@ -2527,6 +2604,12 @@ def _order_form_right_panel_start(row: list) -> int | None:
         return None
     right_prices = any(_is_wholesale_price(c) for c in row[7:])
     if right_prices and right:
+        if any(_is_wholesale_price(c) for c in row[1:7]) and not _is_order_form_size_label(
+            left
+        ):
+            return None
+        return 7
+    if right and _is_order_form_size_label(left):
         return 7
     return None
 
@@ -2541,7 +2624,8 @@ def _emit_wide_row(
 ) -> list[str] | None:
     """Build one WIDE row if wholesale cells exist (shared path for order-form splits)."""
     header_block, width = _header_block_near(rows, idx)
-    header_row = [header_block[0]] if header_block else []
+    hdr = _grid_price_header_row(header_block)
+    header_row = [hdr] if hdr else []
     stone_cols = _stone_surface_price_cols(header_row, width)
     if stone_cols and any(
         j < len(row) and _is_wholesale_price(row[j]) for j in stone_cols
@@ -2568,7 +2652,7 @@ def _emit_wide_row(
         )
         if cells:
             return cells
-    price_cols = _infer_price_cols(rows, idx)
+    price_cols = {j for j in _infer_price_cols(rows, idx) if j < len(row)}
     row_width = max(len(row), max((len(r) for r in rows[max(0, idx - 60) : idx + 1]), default=0))
     addon_skip = _addon_cols_above(rows, idx, row_width)
     use_cols = [j for j in sorted(price_cols) if j not in addon_skip] if price_cols else [
@@ -2606,6 +2690,7 @@ def _process_sheet(
     elif clean_name.strip().lower() not in ("wholesale", "finished wholesale"):
         out.append(ProcessedRow(RowKind.SUBHEAD, [clean_name]))
     item_hint = ""
+    order_category = ""
     last_finished_add: FinishedAddLayout | None = None
     i = 0
     while i < len(rows):
@@ -2694,7 +2779,12 @@ def _process_sheet(
                 row, multiplier, spots=spots, item_hint=item_hint
             )
             if cells:
-                out.append(ProcessedRow(RowKind.PROSE, cells[:4]))
+                if len(cells) >= 2 and any(
+                    c.startswith("$") for c in cells[1:]
+                ):
+                    out.append(ProcessedRow(RowKind.WIDE, cells[:5]))
+                else:
+                    out.append(ProcessedRow(RowKind.PROSE, cells[:4]))
                 i += 1
                 continue
         # Pure Add label with no adjacent value and no embedded $ — omit so the
@@ -2721,13 +2811,23 @@ def _process_sheet(
             left = row[:panel_at]
             right = [row[panel_at]] + list(row[panel_at + 1 :])
             left_emitted = False
-            for part in (left, right):
+            left_label, _ = _row_item_label(left)
+            right_hint = item_hint
+            left_hint = item_hint
+            if order_category and _is_order_form_size_label(left_label):
+                left_hint = order_category
+            for part, hint, is_left in (
+                (left, left_hint, True),
+                (right, right_hint, False),
+            ):
                 cells = _emit_wide_row(
-                    part, rows, i, multiplier, spots=spots, item_hint=item_hint
+                    part, rows, i, multiplier, spots=spots, item_hint=hint
                 )
                 if cells:
+                    if is_left and order_category:
+                        cells = _normalize_order_form_wide(cells, order_category)
                     out.append(ProcessedRow(RowKind.WIDE, cells))
-                    if part is left:
+                    if is_left:
                         left_emitted = True
             if not left_emitted:
                 cat = sanitize_retail_text(_cell_str(row[0]), multiplier)
@@ -2737,9 +2837,31 @@ def _process_sheet(
                     and len(cat) >= 3
                 ):
                     out.append(ProcessedRow(RowKind.PROSE, [cat]))
+                    if cat not in {"Large", "Small", "Medium"}:
+                        order_category = cat
             i += 1
             continue
         label_early, _ = _row_item_label(row)
+        fracs = [
+            abs(float(c))
+            for c in row
+            if isinstance(c, (int, float))
+            and not isinstance(c, bool)
+            and float(c) != 0.0
+            and abs(float(c)) < 1
+            and not _is_percent_token(c)
+        ]
+        has_wholesale = any(_is_wholesale_price(c) for c in row)
+        if fracs and not has_wholesale and label_early:
+            desc = sanitize_retail_text(label_early, multiplier)
+            if desc:
+                out.append(
+                    ProcessedRow(
+                        RowKind.WIDE, [desc, excel_percent_to_display(fracs[0])]
+                    )
+                )
+                i += 1
+                continue
         # Option notes are prose with embedded $ text. Rows that also carry
         # numeric wholesale cells (Hardwood XX Add grids) must keep the price path.
         if _is_option_note_row(row, label_early) and not any(
