@@ -206,7 +206,7 @@ def build_retail_pdf_processed(
         section_title = sections[-1] if sections else active_section
         ncol = max((len(r) for r in wide_buf), default=0)
         # Narrow option tables start on a fresh portrait page (skipped when all-landscape)
-        if section_title and ncol <= 3 and not all_landscape:
+        if section_title and ncol <= 3 and not all_landscape and story:
             story.append(NextPageTemplate("portrait"))
             story.append(PageBreak())
         intro = list(pending_intro)

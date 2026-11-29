@@ -251,6 +251,8 @@ def _is_wholesale_price(val: Any, *, allow_yearish: bool = False) -> bool:
         and 2015 <= int(round(v)) <= 2035
     ):
         return False
+    if abs(v) < 1:
+        return False
     if v < 0:
         return v >= -250_000
     return 1 <= v <= 250_000
@@ -808,6 +810,8 @@ def _drop_row(row: list, joined: str) -> bool:
     if nonempty and all(
         re.fullmatch(r"(?:qty|total\s+price)", n, re.I) for n in nonempty
     ):
+        return True
+    if row and _is_na_cell(row[0]):
         return True
     if re.search(
         r"captcha|file\s+downloads?|download\s+instructions|open\s+or\s+save",
@@ -2272,9 +2276,14 @@ def _transform_row_prices(
         if (
             isinstance(v, (int, float))
             and not isinstance(v, bool)
-            and 0 < float(v) < 1
+            and abs(float(v)) < 1
+            and float(v) != 0.0
         ):
             cells.append(excel_percent_to_display(float(v)))
+            got_price = True
+            continue
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and float(v) == 0:
+            cells.append("—")
             continue
         # Price-column cells may legitimately be 2015–2035 wholesale amounts.
         if isinstance(v, (int, float)) and not isinstance(v, bool) and float(v) < 0:
@@ -2294,7 +2303,11 @@ def _transform_row_prices(
             if len(spots) < 3:
                 spots.append(SpotSample(item=label[:80] or f"col{j}", wholesale=wholesale, retail=retail))
         else:
+            if _is_na_cell(v):
+                continue
             t = sanitize_retail_text(_cell_str(v), multiplier)
+            if t and t.upper() in {"N/A", "#N/A", "NA", "#NA"}:
+                continue
             cells.append(t if t else "")
     while len(cells) > 1 and not cells[-1]:
         cells.pop()
@@ -2553,7 +2566,12 @@ def _infer_price_cols(rows: list[list], start: int) -> set[int]:
         _wood_cols_before_finished_add(rows, width) - excluded_early - item_cols
     )
     if wood_band_early and _labeled_cols_have_prices(rows, start, wood_band_early):
-        return wood_band_early
+        if any(
+            isinstance(c, str) and ADD_ON_PRICE_COL_RE.search(c)
+            for h in header_block
+            for c in h
+        ):
+            return wood_band_early
     specie_cols = _labeled_wood_specie_price_cols(header_block, width)
     if len(specie_cols) >= 2 and _labeled_cols_have_prices(rows, start, specie_cols):
         return specie_cols - item_cols - excluded_early
@@ -2722,9 +2740,22 @@ def _order_form_right_panel_start(row: list) -> int | None:
         return None
     right_prices = any(_is_wholesale_price(c) for c in row[7:])
     if right_prices and right:
-        if any(_is_wholesale_price(c) for c in row[1:7]) and not _is_order_form_size_label(
-            left
-        ):
+        left_prices = any(_is_wholesale_price(c) for c in row[1:7])
+        if left_prices and not _is_order_form_size_label(left):
+            # M&M order form: right cell is a second product title (has size/length).
+            fabric_grade = re.match(
+                r"^(?:standard|premium|ultra|heartland)\b", right, re.I
+            )
+            if fabric_grade:
+                return None
+            if len(right) >= 8 and re.search(r"[\d'\"]", right):
+                return 7
+            if (
+                len(right) >= 10
+                and re.search(r"[A-Za-z]{4,}", right)
+                and not right.isupper()
+            ):
+                return 7
             return None
         return 7
     if right and _is_order_form_size_label(left):
@@ -2821,6 +2852,20 @@ def _process_sheet(
         if _drop_row(row, joined):
             i += 1
             continue
+        if any(_is_na_cell(c) for c in row) and not any(
+            _is_wholesale_price(c) for c in row
+        ):
+            opt_frac = [
+                c
+                for c in row
+                if isinstance(c, (int, float))
+                and not isinstance(c, bool)
+                and float(c) != 0.0
+                and abs(float(c)) < 1
+            ]
+            if not opt_frac and not any(_is_percent_token(c) for c in row):
+                i += 1
+                continue
         first_cell = _cell_str(row[0]) if row else ""
         if re.fullmatch(r"item\s*(?:#|no\.?|number)", first_cell, re.I):
             i += 1
@@ -2936,6 +2981,10 @@ def _process_sheet(
                 cat_band,
                 re.I,
             )
+            and not (
+                re.fullmatch(r"[A-Z][A-Z0-9-]{1,8}", cat_band)
+                and cat_band.isupper()
+            )
         ):
             order_category = cat_band
             notes = [
@@ -2998,7 +3047,7 @@ def _process_sheet(
             i += 1
             continue
         fracs = [
-            abs(float(c))
+            float(c)
             for c in row
             if isinstance(c, (int, float))
             and not isinstance(c, bool)
@@ -3008,11 +3057,22 @@ def _process_sheet(
         ]
         has_wholesale = any(_is_wholesale_price(c) for c in row)
         if fracs and not has_wholesale and label_early:
+            code0 = sanitize_retail_text(_cell_str(row[0]), multiplier)
             desc = sanitize_retail_text(label_early, multiplier)
-            if desc:
+            if (
+                code0
+                and re.fullmatch(r"[A-Z][A-Z0-9-]{1,8}", code0)
+                and desc
+                and desc.casefold() != code0.casefold()
+            ):
+                label_cell = f"{code0} {desc}".strip()
+            else:
+                label_cell = desc or code0
+            if label_cell:
                 out.append(
                     ProcessedRow(
-                        RowKind.WIDE, [desc, excel_percent_to_display(fracs[0])]
+                        RowKind.WIDE,
+                        [label_cell, excel_percent_to_display(fracs[0])],
                     )
                 )
                 i += 1
