@@ -40,6 +40,7 @@ SKIP_SHEET_RE = re.compile(
     r"do\s*not\s*print|\(for\s*wholesale\)|internet\s*policy.*wholesale|^pricing$|"
     r"price_multiplier|_calc|(?:^|_)calc$|for\s*print|markup\s*page|contact\s*and\s*info|"
     r"^fabric\s*list$|back\s*cover|retail\s*cover|retail\s*options|retail\s*furniture|"
+    r"10\s*%\s*list|marked\s*up|"
     r"^2026\s*retail$|retail\s*price\s*list\s*markup|^increase\s*entry$|"
     r"^personalization$|^contents$|^about\s*us$|^info$|dealer\s*notes|"
     r"front\s*page|^\s*percentage\s*$)",
@@ -62,9 +63,10 @@ ITEM_CODE_RE = re.compile(
 )
 MMYY_RE = re.compile(r"[_\s](\d{2})(\d{2})(?:-\d+)?\.(?:xlsx|xls)", re.I)
 FINISH_COST_RE = re.compile(
-    r"cost\s+to\s+(?:stain|paint)\s+finish|finishing\s+costs?",
+    r"cost\s+to\s+(?:stain|paint)\s+finish|finishing\s+costs?|finish\s+charge",
     re.I,
 )
+EXTRA_FINISH_OPTION_RE = re.compile(r"add\s+below\s+to\s+finish\s+charge", re.I)
 RETAIL_MARKUP_COL_RE = re.compile(
     r"sug\.?\s*retail|suggested\s*retail|\bmap\b|\bmsrp\b|"
     r"internet\s*prices?|pallet\s*qtys?|pallet\s*price",
@@ -285,6 +287,153 @@ _MASTER_REF_RE = re.compile(
     r"Master!\$?[A-Z]+\$?(\d+)",
     re.I,
 )
+_VLOOKUP_RE = re.compile(
+    r"^=\s*VLOOKUP\(\s*(?P<key>[^,]+)\s*,\s*(?P<range>[^!]+!)?(?P<rest>[^,]+)\s*,\s*"
+    r"(?P<col>\d+)\s*,\s*FALSE\s*\)"
+    r"(?:\s*\*\s*\(\s*1\s*\+\s*(?P<markup>[^)]+)\s*\))?\s*$",
+    re.I,
+)
+_SHEET_BANG_RE = re.compile(r"^(?:'(?P<sq>[^']+)'|(?P<bare>[^!]+))!(?P<rest>.+)$", re.I)
+_CELL_RANGE_RE = re.compile(
+    r"^\$?(?P<c1>[A-Z]+)\$?(?P<r1>\d+)?:\$?(?P<c2>[A-Z]+)\$?(?P<r2>\d+)?$",
+    re.I,
+)
+
+
+def _col_letters_to_index(letters: str) -> int:
+    col = 0
+    for ch in letters.upper():
+        col = col * 26 + (ord(ch) - 64)
+    return col - 1
+
+
+def _workbook_markup_fraction(sheets: dict[str, list[list]]) -> float:
+    for name in ("INSTRUCTIONS", "Instructions", "Markup"):
+        block = sheets.get(name)
+        if not block:
+            continue
+        for row in block:
+            if not row:
+                continue
+            head = _cell_str(row[0]).lower()
+            if "mark" in head and len(row) > 1:
+                v = _numeric_cell_value(row[1])
+                if v is not None:
+                    return float(v)
+    return 0.0
+
+
+def _resolve_vlookup_key(key_ref: str, row_idx: int, row: list) -> Any:
+    key_ref = key_ref.strip()
+    if re.match(r"^[A-Z]+\d+$", key_ref, re.I):
+        cc, rr = _col_row_from_a1(key_ref)
+        if rr == row_idx and cc < len(row):
+            return row[cc]
+        return None
+    return row[0] if row else None
+
+
+def _parse_vlookup_range(
+    range_spec: str, sheets: dict[str, list[list]]
+) -> tuple[list[list], int, int, int, int] | None:
+    spec = range_spec.strip()
+    sheet_name: str | None = None
+    rest = spec
+    sb = _SHEET_BANG_RE.match(spec)
+    if sb:
+        sheet_name = sb.group("sq") or sb.group("bare")
+        rest = sb.group("rest")
+    grid = None
+    if sheet_name:
+        for k, g in sheets.items():
+            if k.casefold() == sheet_name.casefold():
+                grid = g
+                break
+        if grid is None:
+            return None
+    else:
+        grid = sheets.get("MASTER") or sheets.get("Master")
+        if grid is None:
+            return None
+    m = _CELL_RANGE_RE.match(rest.replace("$", ""))
+    if not m:
+        return None
+    col_start = _col_letters_to_index(m.group("c1"))
+    col_end = _col_letters_to_index(m.group("c2"))
+    r1 = int(m.group("r1") or 1) - 1
+    r2 = int(m.group("r2") or len(grid)) - 1
+    r1 = max(r1, 0)
+    r2 = min(r2, len(grid) - 1)
+    return grid, r1, r2, col_start, col_end
+
+
+def _vlookup_value(
+    key: Any,
+    sheets: dict[str, list[list]],
+    range_spec: str,
+    col_index: int,
+) -> Any:
+    if key in (None, ""):
+        return None
+    parsed = _parse_vlookup_range(range_spec, sheets)
+    if not parsed:
+        return None
+    grid, r1, r2, col_start, col_end = parsed
+    want = _cell_str(key).strip().casefold()
+    for ri in range(r1, r2 + 1):
+        if ri >= len(grid):
+            break
+        row = grid[ri]
+        if not row:
+            continue
+        key_cell = _cell_str(row[col_start]).strip().casefold()
+        if key_cell != want:
+            continue
+        j = col_start + int(col_index) - 1
+        if 0 <= j < len(row):
+            return row[j]
+    return None
+
+
+def _eval_vlookup_formulas(
+    sheets: dict[str, list[list]],
+    formula_map: dict[str, list[list]],
+) -> None:
+    markup = _workbook_markup_fraction(sheets)
+    factor = 1.0 + markup
+    for name, frows in formula_map.items():
+        if name.casefold() in ("master", "instructions", "markup"):
+            continue
+        rows = sheets[name]
+        for r, frow in enumerate(frows):
+            while len(rows) <= r:
+                rows.append([])
+            row = rows[r]
+            for c, formula in enumerate(frow):
+                if not isinstance(formula, str) or not formula.startswith("="):
+                    continue
+                if c < len(row) and row[c] not in (None, "") and not isinstance(row[c], str):
+                    continue
+                m = _VLOOKUP_RE.match(formula.strip())
+                if not m:
+                    continue
+                range_spec = (m.group("range") or "") + m.group("rest")
+                key_val = _resolve_vlookup_key(m.group("key"), r, row)
+                val = _vlookup_value(key_val, sheets, range_spec, int(m.group("col")))
+                if val is None:
+                    continue
+                num = _numeric_cell_value(val)
+                if num is None:
+                    if isinstance(val, str):
+                        while len(row) <= c:
+                            row.append(None)
+                        row[c] = val.strip()
+                    continue
+                if m.group("markup") is not None:
+                    num *= factor
+                while len(row) <= c:
+                    row.append(None)
+                row[c] = num
 
 
 def _col_row_from_a1(a1: str) -> tuple[int, int]:
@@ -516,6 +665,7 @@ def _load_xlsx_sheets(path: Path) -> dict[str, list[list]]:
         _eval_round_product_formulas(
             rows, formula_map.get(name, []), sheet_name=name, cross=out
         )
+    _eval_vlookup_formulas(out, formula_map)
     _join_prices_item_codes_onto_master(out, formula_map)
     return out
 
@@ -1217,13 +1367,19 @@ def _detect_finish_cost_layout(
             if not isinstance(c, str):
                 continue
             s = c.lower()
-            if FINISH_COST_RE.search(s) and "paint" in s:
+            if EXTRA_FINISH_OPTION_RE.search(s):
+                continue
+            if FINISH_COST_RE.search(s) and re.search(r"\bpaint\b", s):
                 paint_hdr = j if paint_hdr is None else paint_hdr
             elif FINISH_COST_RE.search(s):
                 stain_hdr = j if stain_hdr is None else stain_hdr
             elif re.search(r"island\s+tops?\s+are\s+finished|finished\s+top", s):
                 top_hdr = j if top_hdr is None else top_hdr
-            elif re.search(r"\bunfinished\b", s) and not re.search(r"\bfinished\b", s):
+            elif (
+                re.search(r"\bunfinished\b", s)
+                and not re.search(r"\bfinished\b", s)
+                and len(s) <= 48
+            ):
                 unfinished_hdr.add(j)
     if stain_hdr is None and paint_hdr is None:
         return None
@@ -1240,7 +1396,10 @@ def _detect_finish_cost_layout(
             joined = " ".join(
                 c.strip() for c in h if isinstance(c, str) and c.strip()
             ).lower()
-            if re.search(r"\bnote\b|priced with|call us|see page|optional", joined):
+            if re.search(
+                r"\bnote\b|priced with|call us|see page|optional|quick\s+ship|available\s+unfinished",
+                joined,
+            ):
                 continue
             for j in range(min(first_finish, len(h))):
                 c = h[j]
@@ -1262,6 +1421,24 @@ def _detect_finish_cost_layout(
                     specie_woods.append(j)
         if len(set(specie_woods)) >= 2:
             wood_hdrs = sorted(set(specie_woods))
+    wood_hdrs = [j for j in wood_hdrs if j >= 2]
+    if not wood_hdrs:
+        return None
+    # Legendary-style: unfinished wood wholesale sits in-header columns; FINISH CHARGE is add-on.
+    row = rows[start]
+    finish_hdrs = {j for j in (stain_hdr, paint_hdr, top_hdr) if j is not None}
+    direct_wood = [
+        j
+        for j in sorted(wood_hdrs)
+        if j not in finish_hdrs and j < len(row) and _is_wholesale_price(row[j])
+    ]
+    if direct_wood and stain_hdr is not None:
+        return FinishCostLayout(
+            wood_cols=direct_wood,
+            stain_col=stain_hdr,
+            paint_col=None,
+            top_col=None,
+        )
     if len(wood_hdrs) < 2:
         return None
     # Header cols may have gaps (Kitchen island top at col 8 after empty col 7).
@@ -2264,6 +2441,71 @@ def _row_unf_fin_kind(row: list) -> str | None:
     return None
 
 
+def _order_form_right_panel_start(row: list) -> int | None:
+    """M&M-style two-up order rows: second item label around column H."""
+    if len(row) < 8:
+        return None
+    if not isinstance(row[7], str):
+        return None
+    left = _cell_str(row[0])
+    right = _cell_str(row[7]).strip()
+    if not left or not right:
+        return None
+    if _is_wholesale_price(row[7]) or re.fullmatch(r"\d+(?:\.\d+)?", right):
+        return None
+    if re.match(r"^\$", right) or right.lower() in {"qty", "price"}:
+        return None
+    left_prices = any(_is_wholesale_price(c) for c in row[:7])
+    right_prices = any(_is_wholesale_price(c) for c in row[7:])
+    if left_prices and right_prices:
+        return 7
+    return None
+
+
+def _emit_wide_row(
+    row: list,
+    rows: list[list],
+    idx: int,
+    multiplier: float,
+    spots: list[SpotSample],
+    item_hint: str,
+) -> list[str] | None:
+    """Build one WIDE row if wholesale cells exist (shared path for order-form splits)."""
+    finish_layout = _detect_finish_cost_layout(rows, idx)
+    if finish_layout and any(_is_wholesale_price(c) for c in row):
+        return _transform_finish_cost_row(
+            row, finish_layout, multiplier, spots=spots, item_hint=item_hint
+        )
+    header_block, width = _header_block_near(rows, idx)
+    sealed_col, base_col = _sealed_or_base_headers(header_block, width)
+    if sealed_col is not None:
+        cells = _transform_sealed_or_base_row(
+            row, sealed_col, base_col, multiplier, spots=spots, item_hint=item_hint
+        )
+        if cells:
+            return cells
+    price_cols = _infer_price_cols(rows, idx)
+    row_width = max(len(row), max((len(r) for r in rows[max(0, idx - 60) : idx + 1]), default=0))
+    addon_skip = _addon_cols_above(rows, idx, row_width)
+    use_cols = [j for j in sorted(price_cols) if j not in addon_skip] if price_cols else [
+        j for j in range(len(row)) if j not in addon_skip
+    ]
+    cells = _transform_row_prices(
+        row, multiplier, use_cols, spots=spots, item_hint=item_hint
+    )
+    if not cells and any(_is_wholesale_price(c) for c in row):
+        nums = [
+            j
+            for j, c in enumerate(row)
+            if _is_wholesale_price(c) and j not in addon_skip
+        ]
+        if nums:
+            cells = _transform_row_prices(
+                row, multiplier, nums, spots=spots, item_hint=item_hint
+            )
+    return cells if cells else None
+
+
 def _process_sheet(
     name: str,
     rows: list[list],
@@ -2290,6 +2532,10 @@ def _process_sheet(
             continue
         joined = clean_pdf_plain_text(" ".join(_cell_str(c) for c in row if _cell_str(c)))
         if _drop_row(row, joined):
+            i += 1
+            continue
+        first_cell = _cell_str(row[0]) if row else ""
+        if re.fullmatch(r"item\s*(?:#|no\.?|number)", first_cell, re.I):
             i += 1
             continue
         if re.search(r"\b(unfinished|deduct\s+\d+\s*%).*unfinished", joined, re.I):
@@ -2384,6 +2630,18 @@ def _process_sheet(
                 for c in row
             )
         ):
+            i += 1
+            continue
+        panel_at = _order_form_right_panel_start(row)
+        if panel_at is not None:
+            left = row[:panel_at]
+            right = [row[panel_at]] + list(row[panel_at + 1 :])
+            for part in (left, right):
+                cells = _emit_wide_row(
+                    part, rows, i, multiplier, spots=spots, item_hint=item_hint
+                )
+                if cells:
+                    out.append(ProcessedRow(RowKind.WIDE, cells))
             i += 1
             continue
         label_early, _ = _row_item_label(row)
@@ -2733,7 +2991,17 @@ def _prefer_wholesale_sheet_names(
         master_has = any(
             _is_wholesale_price(c) for row in sheets[master_name] for c in row[1:]
         )
-        if master_has and not prices_has:
+        prices_codes = sum(
+            1
+            for row in sheets[prices_name]
+            if row
+            and isinstance(row[0], str)
+            and ITEM_CODE_RE.match(row[0].strip())
+        )
+        if prices_codes >= 5:
+            skip.add(master_name)
+            skip.discard(prices_name)
+        elif master_has and not prices_has:
             skip.add(prices_name)
         else:
             skip.add(master_name)
