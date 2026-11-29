@@ -259,9 +259,13 @@ def _effective_date_from_workbook(path: Path) -> date | None:
 
 
 def infer_for_viztech_files(files: list[Path]) -> date | None:
+    effective: list[date | None] = []
+    for p in files:
+        effective.append(_effective_date_from_workbook(p))
+    if any(effective):
+        return max_price_list_date(effective)
     dates: list[date | None] = []
     for p in files:
-        dates.append(_effective_date_from_workbook(p))
         dates.append(mmyy_from_path(p))
         dates.append(_price_list_date_from_upload_name(p))
     return max_price_list_date(dates)

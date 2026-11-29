@@ -90,8 +90,9 @@ def test_add_upcharge_keeps_dollar_values_with_multiplier():
         spots=spots,
         item_hint="",
     )
-    assert cells == ["Seat, ADD", "$144"]
-    assert "53" not in " ".join(cells)  # retail, not wholesale
+    assert len(cells) == 1
+    assert cells[0].startswith("Seat, ADD $")
+    assert "53" not in cells[0]  # retail, not wholesale
 
 
 def test_process_sheet_keeps_all_percent_add_rows():

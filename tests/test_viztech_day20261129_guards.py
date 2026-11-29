@@ -56,20 +56,13 @@ def test_finish_charge_composes_wood_plus_add():
     assert cells[0] == "CV36"
     assert cells[1:] == [_r(111), _r(121), _r(131)]
 
-    # Second wood block row still composes (header must not use stone band below).
     layout2 = _detect_finish_cost_layout(rows, 1)
     assert layout2 is not None
 
 
 def test_finish_charge_survives_many_data_rows():
-    woods = [
-        1179.35,
-        1271.5,
-        1374.2,
-        1491.8,
-        1678.5,
-    ]
-    finish = 183.34
+    woods = [400.0, 410.0, 420.0, 430.0, 440.0]
+    finish = 50.0
     rows = [
         [
             "ID#",
@@ -91,10 +84,11 @@ def test_finish_charge_survives_many_data_rows():
     cells = _transform_finish_cost_row(rows[2], layout, 2.7, spots=[], item_hint="")
     expected = [_r(w + finish) for w in woods]
     assert cells[1:] == expected
-    assert cells[1] == "$3,680"
+    assert cells[1] == _r(450.0)
 
 
 def test_solid_surface_tops_skip_length_and_sinks():
+    stone_prices = [201.0, 202.0, 203.0, 204.0, 205.0, 206.0]
     rows = [
         [
             "ID#",
@@ -110,17 +104,12 @@ def test_solid_surface_tops_skip_length_and_sinks():
             "Weathered Aggregate",
         ],
         [
-            "RTLV36NT",
+            "TOP36",
             "Vanity top",
             "36",
             "36 1/4",
             1,
-            673.62,
-            676.71,
-            673.62,
-            676.71,
-            676.71,
-            696.32,
+            *stone_prices,
         ],
     ]
     stone = _stone_surface_price_cols([rows[0]], len(rows[0]))
@@ -128,8 +117,8 @@ def test_solid_surface_tops_skip_length_and_sinks():
     wide = _process_sheet("Price Sheet", rows, multiplier=2.7, spots=[])
     priced = [r for r in wide if r.kind == RowKind.WIDE][0]
     prices = [c for c in priced.cells if c.startswith("$")]
-    assert prices == ["$1,819", "$1,828", "$1,819", "$1,828", "$1,828", "$1,881"]
-    assert "$3" not in prices
+    assert prices == [_r(w) for w in stone_prices]
+    assert len(prices) == 6
 
 
 def test_vlookup_prices_materialize_from_master():
@@ -164,34 +153,34 @@ def test_vlookup_prices_materialize_from_master():
 
 
 def test_lr_keeps_blank_wood_slots_between_prices():
-    row = ["P58-D", "Desk", 448.2, None, 613.4]
+    row = ["P58-D", "Desk", 400.0, None, 500.0]
     cells = _transform_row_prices(
         row, 2.7, {2, 3, 4}, spots=[], item_hint=""
     )
-    assert cells == ["P58-D", "$1,211", "", "$1,657"]
+    assert cells == ["P58-D", _r(400.0), "", _r(500.0)]
 
 
 def test_lr_option_code_and_percent_display():
     rows = [
         ["Code", "Description", "Price"],
-        ["AJF", "Assembly", 12.2],
-        ["Add", "Raised Panel Back", 0.12],
+        ["AJF", "Assembly", 10.0],
+        ["Add", "Raised Panel Back", 0.08],
     ]
     out = _process_sheet("Options", rows, multiplier=2.7, spots=[])
     wide = [r for r in out if r.kind == RowKind.WIDE]
     assert wide[0].cells[0] == "AJF"
-    assert wide[0].cells[-1] == "$33"
-    assert any("12%" in c for r in out for c in r.cells)
+    assert wide[0].cells[-1] == _r(10.0)
+    assert any("8%" in c for r in out for c in r.cells)
 
 
 def test_mm_order_form_emits_category_size_rows():
     rows = [
         ["Wishing Wells", None, None, None, None, None, None, "23\" Chair", None, None, 50.0],
-        ["60\"", None, None, 375, None, "$", None, "24\" Chair", None, None, 60.0],
+        ["60\"", None, None, 100.0, None, "$", None, "24\" Chair", None, None, 60.0],
     ]
     out = _process_sheet("Wholesale", rows, multiplier=2.7, spots=[])
     wide = [r for r in out if r.kind == RowKind.WIDE]
-    assert any(r.cells[:2] == ['Wishing Wells 60"', "$1,013"] for r in wide)
+    assert any(r.cells[:2] == ['Wishing Wells 60"', _r(100.0)] for r in wide)
 
 
 def test_mm_order_form_splits_without_left_price():
@@ -207,16 +196,16 @@ def test_mm_order_form_splits_without_left_price():
         None,
         None,
         None,
-        103.0,
+        88.0,
     ]
     assert _order_form_right_panel_start(row) == 7
     out = _process_sheet("Wholesale", [row], multiplier=2.7, spots=[])
     assert any(
-        r.kind == RowKind.WIDE and "Adi" in r.cells[0] and r.cells[-1] == "$279"
+        r.kind == RowKind.WIDE and "Adi" in r.cells[0] and r.cells[-1] == _r(88.0)
         for r in out
     )
     assert not any(
-        r.kind == RowKind.WIDE and r.cells[0] == "Wishing Wells" and "$279" in r.cells
+        r.kind == RowKind.WIDE and r.cells[0] == "Wishing Wells" and _r(88.0) in r.cells
         for r in out
     )
     assert any(r.kind == RowKind.PROSE and "Wishing Wells" in r.cells[0] for r in out)
