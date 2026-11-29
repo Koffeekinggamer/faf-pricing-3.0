@@ -800,6 +800,14 @@ def _drop_row(row: list, joined: str) -> bool:
         return True
     if re.search(r"\bnet\s*30\b", low):
         return True
+    if re.search(r"subtract\s+10\s*%\s+for\s+products?", low):
+        return True
+    if re.search(
+        r"captcha|file\s+downloads?|download\s+instructions|open\s+or\s+save",
+        low,
+        re.I,
+    ):
+        return True
     if is_builder_contact_text(probe):
         return True
     return False
@@ -1183,6 +1191,27 @@ def _excluded_price_header_cols(header_rows: list[list], width: int) -> set[int]
     return bad
 
 
+def _stone_surface_price_cols(header_rows: list[list], width: int) -> set[int]:
+    """Legendary solid-surface vanity tops: six stone prices only (no Length/Sinks)."""
+    stone: set[int] = set()
+    for h in header_rows:
+        for j in range(min(width + 1, len(h))):
+            c = h[j]
+            if isinstance(c, str) and _STONE_TOP_HDR_RE.search(c):
+                stone.add(j)
+    return stone if len(stone) >= 3 else set()
+
+
+def _dimension_measure_cols(header_rows: list[list], width: int) -> set[int]:
+    dims: set[int] = set()
+    for h in header_rows:
+        for j in range(min(width + 1, len(h))):
+            c = h[j]
+            if isinstance(c, str) and _DIM_MEASURE_HDR_RE.search(c.strip()):
+                dims.add(j)
+    return dims
+
+
 @dataclass
 class FinishCostLayout:
     """Unfinished wood bases + finish add-on → composed finished wholesale."""
@@ -1357,6 +1386,9 @@ def _detect_finish_cost_layout(
 ) -> FinishCostLayout | None:
     """Heritage-style: unfinished woods + COST TO STAIN FINISH mirrored into trailing bases."""
     header_block, width = _header_block_near(rows, start)
+    header_row = [header_block[0]] if header_block else []
+    if header_row and _stone_surface_price_cols(header_row, width):
+        return None
     unfinished_hdr: set[int] = set()
     stain_hdr: int | None = None
     paint_hdr: int | None = None
@@ -1460,6 +1492,12 @@ def _detect_finish_cost_layout(
         stain_col = mapped.get(stain_hdr) if stain_hdr is not None else None
         paint_col = mapped.get(paint_hdr) if paint_hdr is not None else None
         top_col = mapped.get(top_hdr) if top_hdr is not None else None
+        if paint_hdr is not None and any(
+            isinstance(c, str) and EXTRA_FINISH_OPTION_RE.search(c)
+            for h in header_block
+            for c in h
+        ):
+            paint_col = None
         return FinishCostLayout(
             wood_cols=wood_cols,
             stain_col=stain_col,
@@ -1488,8 +1526,14 @@ def _sealed_or_base_headers(
     return sealed, base
 
 
+_STONE_TOP_HDR_RE = re.compile(
+    r"nublado|rice\s*cookie|cascade\s*black|romano|deep\s*black\s*quartz|weathered\s*aggregate",
+    re.I,
+)
+_DIM_MEASURE_HDR_RE = re.compile(r"^(?:length|width|sinks?)\.?$", re.I)
+
 _HEADER_HINT_RE = re.compile(
-    r"^(?:item\s*#|item\s*number|model\s*#|model\s*no\.?|description|"
+    r"^(?:item\s*#|item\s*number|id\s*#|model\s*#|model\s*no\.?|description|"
     r"wholesale\s*price|sealed\s*/\s*painted|price\s*ea\.?|"
     r"sug\.?\s*retail|suggested\s*retail|unf\.?|fin\.?|stained)$|"
     r"\bunfinished\b|\bfinished\s*prices?|\bcost\s+to\s+(?:stain|paint)\s+finish|"
@@ -1518,6 +1562,8 @@ def _row_looks_like_column_header(row: list) -> bool:
         s = c.strip()
         if not s or len(s) > 80:
             continue
+        if _STONE_TOP_HDR_RE.search(s):
+            hits += 1
         if _HEADER_HINT_RE.search(s):
             hits += 1
     return hits >= 2 or (
@@ -1656,6 +1702,12 @@ def _header_block_near(rows: list[list], start: int) -> tuple[list[list], int]:
                 c.strip() for c in row if isinstance(c, str) and c.strip()
             ).lower()
             if "unfinished" in joined and "finish" in joined:
+                header_start = idx
+                break
+    if header_start is None:
+        for idx in range(0, min(start, 80)):
+            row = rows[idx]
+            if _row_looks_like_column_header(row):
                 header_start = idx
                 break
     if header_start is None:
@@ -1949,6 +2001,12 @@ def _row_item_label(row: list) -> tuple[str, int]:
         s = _cell_str(c)
         if not s:
             continue
+        if (
+            j == 0
+            and re.fullmatch(r"[A-Z]{2,5}", s)
+            and any(_is_wholesale_price(x) for x in row[1:8])
+        ):
+            return s, j
         if re.fullmatch(r"\d+(?:\.\d+)?", s) and j > 0:
             continue
         if ITEM_CODE_RE.match(s) or (len(s) > 8 and re.search(r"\d", s)):
@@ -2071,6 +2129,13 @@ def _transform_row_prices(
             # Leave blank — do not invent a retail number for call-for cells.
             cells.append("")
             continue
+        if (
+            isinstance(v, (int, float))
+            and not isinstance(v, bool)
+            and 0 < float(v) < 1
+        ):
+            cells.append(excel_percent_to_display(float(v)))
+            continue
         # Price-column cells may legitimately be 2015–2035 wholesale amounts.
         if _is_wholesale_price(v, allow_yearish=True):
             wholesale = float(v)
@@ -2082,12 +2147,11 @@ def _transform_row_prices(
         else:
             t = sanitize_retail_text(_cell_str(v), multiplier)
             cells.append(t if t else "")
-    while cells and not cells[-1]:
+    while len(cells) > 1 and not cells[-1]:
         cells.pop()
     if not got_price:
         return []
-    # Drop n/a placeholders left as blanks between size/wood prices
-    return [cells[0]] + [c for c in cells[1:] if c]
+    return cells
 
 
 def _labeled_cols_have_prices(
@@ -2307,6 +2371,12 @@ def _infer_price_cols(rows: list[list], start: int) -> set[int]:
     excluded = _excluded_price_header_cols(header_block, width) | _addon_cols_above(
         rows, start, width
     )
+    header_row = [header_block[0]] if header_block else []
+    stone = _stone_surface_price_cols(header_row, width)
+    if stone:
+        excluded |= _dimension_measure_cols(header_row, width)
+        if _labeled_cols_have_prices(rows, start, stone):
+            return stone - item_cols - excluded
     wood_band = _wood_cols_before_finished_add(rows, width) - excluded - item_cols
     if wood_band and _labeled_cols_have_prices(rows, start, wood_band):
         return wood_band
@@ -2455,9 +2525,8 @@ def _order_form_right_panel_start(row: list) -> int | None:
         return None
     if re.match(r"^\$", right) or right.lower() in {"qty", "price"}:
         return None
-    left_prices = any(_is_wholesale_price(c) for c in row[:7])
     right_prices = any(_is_wholesale_price(c) for c in row[7:])
-    if left_prices and right_prices:
+    if right_prices and right:
         return 7
     return None
 
@@ -2471,6 +2540,21 @@ def _emit_wide_row(
     item_hint: str,
 ) -> list[str] | None:
     """Build one WIDE row if wholesale cells exist (shared path for order-form splits)."""
+    header_block, width = _header_block_near(rows, idx)
+    header_row = [header_block[0]] if header_block else []
+    stone_cols = _stone_surface_price_cols(header_row, width)
+    if stone_cols and any(
+        j < len(row) and _is_wholesale_price(row[j]) for j in stone_cols
+    ):
+        cells = _transform_row_prices(
+            row,
+            multiplier,
+            stone_cols,
+            spots=spots,
+            item_hint=item_hint,
+        )
+        if cells:
+            return cells
     finish_layout = _detect_finish_cost_layout(rows, idx)
     if finish_layout and any(_is_wholesale_price(c) for c in row):
         return _transform_finish_cost_row(
@@ -2636,12 +2720,23 @@ def _process_sheet(
         if panel_at is not None:
             left = row[:panel_at]
             right = [row[panel_at]] + list(row[panel_at + 1 :])
+            left_emitted = False
             for part in (left, right):
                 cells = _emit_wide_row(
                     part, rows, i, multiplier, spots=spots, item_hint=item_hint
                 )
                 if cells:
                     out.append(ProcessedRow(RowKind.WIDE, cells))
+                    if part is left:
+                        left_emitted = True
+            if not left_emitted:
+                cat = sanitize_retail_text(_cell_str(row[0]), multiplier)
+                if (
+                    cat
+                    and not any(_is_wholesale_price(c) for c in left)
+                    and len(cat) >= 3
+                ):
+                    out.append(ProcessedRow(RowKind.PROSE, [cat]))
             i += 1
             continue
         label_early, _ = _row_item_label(row)
