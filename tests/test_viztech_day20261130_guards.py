@@ -5,15 +5,21 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import pytest
+
 from scripts.dealer_book import RowKind
 from scripts.pricing_lib import retail_whole_dollar
 from scripts.viztech_day20261130 import (
     DAY20261130_PROFILE_BUILDERS,
-    _divide_markup_wholesale,
+    _maple_hill_row_has_item_code,
     _meadow_lane_wood_unfinished_start,
+    _prepare_maple_hill_rows,
+    _prepare_meadow_lane_furniture_rows,
     _strip_unfinished_column_values,
+    infer_for_viztech_files,
     is_day_pack_builder,
     meadow_lane_wood_is_same_as_meadow_wood,
+    uses_compact_first_page,
 )
 
 
@@ -36,15 +42,51 @@ def test_day_profile_builder_allowlist_is_exact():
     assert not is_day_pack_builder("Jericho Woodworking")
 
 
-def test_maple_hill_markup_division_look_alike():
-    factor = 1.0818
+def test_maple_hill_base_times_premium_not_markup_factor():
     rows = [
-        ["Item", "Desc", "Oak"],
-        ["A1", "Chair", 108.18],
+        [None, None, "Item Number", "Desc", 0, "Oak", 0.05, "Cherry", 0.12, "Hickory", 0.3, "QWO"],
+        [None, None, "HS-1000", "Sample", 100.0, 108.18, None, 117.0, None, 124.0, None, 140.0],
     ]
-    out = _divide_markup_wholesale(rows, factor)
-    assert out[1][2] == 100.0
-    assert _r(100.0) == _r(out[1][2])
+    out = _prepare_maple_hill_rows(rows)
+    assert _maple_hill_row_has_item_code(rows[1])
+    assert out[1][4] is None
+    assert out[1][5] == 100.0
+    assert out[1][7] == 105.0
+    assert out[1][9] == pytest.approx(112.0)
+    assert out[1][11] == pytest.approx(130.0)
+    assert _r(100.0) == _r(out[1][5])
+    assert _r(105.0) == _r(out[1][7])
+
+
+def test_mlf_true_band_only_look_alike():
+    rows = [
+        ["B-00", "Nightstand", "21", "23", 28, 222, 244, 261, 273, 100.0, 110.0, 118.0, 123.0],
+    ]
+    out = _prepare_meadow_lane_furniture_rows(rows)
+    assert out[0][4] is None
+    assert out[0][5] is None
+    assert out[0][9] == 100.0
+
+
+def test_compact_first_page_opt_in_three_builders():
+    assert uses_compact_first_page("Maple Hill Woodworking")
+    assert uses_compact_first_page("Maple Lane Woodshop")
+    assert uses_compact_first_page("Meadow Lane Furniture")
+    assert not uses_compact_first_page("Meadow Lane Wood")
+
+
+def test_maple_hill_cover_date_june_2026(tmp_path: Path):
+    import openpyxl
+
+    p = tmp_path / "maple-hill__MHW_test.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Cover"
+    ws["A17"] = "June 2026 Pricelist"
+    wb.save(p)
+    wb.close()
+    got = infer_for_viztech_files([p])
+    assert got is not None and got.isoformat() == "2026-06-01"
 
 
 def test_meadow_lane_wood_unfinished_band_detection():
@@ -73,7 +115,7 @@ def test_meadow_lane_wood_not_meadow_wood_layout(tmp_path: Path):
 def test_mlf_skip_sheet_names_match_manifest():
     from scripts.viztech_day20261130 import MLF_SKIP_SHEET_RE
 
-    for name in ("notes", "Tax", "formula", "formula 2", "Cr Apl"):
+    for name in ("notes", "Tax", "formula", "formula 2", "Cr Apl", "FRONT COVER", "page 5"):
         assert MLF_SKIP_SHEET_RE.search(name.strip())
     assert not MLF_SKIP_SHEET_RE.search("bradford")
 

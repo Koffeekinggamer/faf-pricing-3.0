@@ -5,12 +5,14 @@ from __future__ import annotations
 import re
 from datetime import date as _date_cls
 from pathlib import Path
+from typing import Callable
 import openpyxl
 
 from scripts.dealer_book import ProcessedRow, RowKind, collapse_blank_rows
 from scripts import price_list_date as _price_list_date
 from scripts.viztech_book import (
     MULTIPLIER_DEFAULT,
+    ITEM_CODE_RE,
     SKIP_SHEET_RE,
     SpotSample,
     UNFINISHED_SHEET_RE,
@@ -19,14 +21,13 @@ from scripts.viztech_book import (
     _is_wholesale_price,
     _prefer_wholesale_sheet_names,
     _process_sheet,
+    _transform_row_prices,
     _unfinished_only_sheet,
     file_mmyy,
     load_workbook_sheets,
-    process_viztech_workbook,
     section_dedupe_key,
     section_title_from_path,
 )
-
 DAY20261130_PROFILE_BUILDERS = frozenset(
     {
         "Maple Hill Woodworking",
@@ -36,8 +37,16 @@ DAY20261130_PROFILE_BUILDERS = frozenset(
     }
 )
 
+COMPACT_FIRST_PAGE_BUILDERS = frozenset(
+    {
+        "maple hill woodworking",
+        "maple lane woodshop",
+        "meadow lane furniture",
+    }
+)
+
 MLF_SKIP_SHEET_RE = re.compile(
-    r"^(?:notes|tax|formula(?:\s*2)?|cr\s*apl)$",
+    r"^(?:notes|tax|formula(?:\s*2)?|cr\s*apl|front\s*cover|page\s+)",
     re.I,
 )
 MAPLE_HILL_PAGE_SHEET_RE = re.compile(r"^page\s*\d", re.I)
@@ -45,6 +54,17 @@ MAPLE_HILL_EXTRA_SKIP_RE = re.compile(
     r"custom\s+price\s+info|cover|markup",
     re.I,
 )
+MAPLE_LANE_CODE_ROW_RE = re.compile(r"^[A-Z]{2,}[\dX]", re.I)
+MAPLE_LANE_DINER_PRICE_COLS: tuple[int, ...] = (7, 8, 9)
+MAPLE_HILL_COVER_MONTH_YEAR_RE = re.compile(
+    r"(January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)\s+(20\d{2})",
+    re.I,
+)
+# Data rows: true oak base in column E; wood premiums are fixed per header layout.
+MAPLE_HILL_WOOD_PREMIUMS: tuple[float, ...] = (0.0, 0.05, 0.12, 0.30)
+MAPLE_HILL_WOOD_PRICE_COLS: tuple[int, ...] = (5, 7, 9, 11)
+MAPLE_HILL_BASE_COL = 4
 
 # Legacy site entry uses a different workbook layout (meadow_wood_book), not Viztech MLWP.
 MEADOW_WOOD_EXISTING_NAME = "Meadow Wood"
@@ -60,6 +80,10 @@ def is_day_pack_builder(builder_name: str) -> bool:
         normalize_builder_name(builder_name).casefold()
         in {n.casefold() for n in DAY20261130_PROFILE_BUILDERS}
     )
+
+
+def uses_compact_first_page(builder_name: str) -> bool:
+    return normalize_builder_name(builder_name).casefold() in COMPACT_FIRST_PAGE_BUILDERS
 
 
 def meadow_lane_wood_is_same_as_meadow_wood(path: Path) -> bool:
@@ -104,32 +128,80 @@ def _strip_unfinished_column_values(rows: list[list]) -> list[list]:
     return out
 
 
-def _read_maple_hill_markup_factor(path: Path) -> float:
-    try:
-        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-        if "Markup" in wb.sheetnames:
-            val = wb["Markup"]["A1"].value
-            if isinstance(val, (int, float)) and not isinstance(val, bool) and 1 < val < 2:
-                wb.close()
-                return float(val)
-        wb.close()
-    except Exception:
-        pass
-    return 1.0818
+def _maple_hill_row_has_item_code(row: list) -> bool:
+    if len(row) < 3:
+        return False
+    item = row[2]
+    if not isinstance(item, str) or not item.strip():
+        return False
+    s = item.strip()
+    if ITEM_CODE_RE.match(s):
+        return True
+    return bool(re.match(r"^HS[\s-]", s, re.I))
 
 
-def _divide_markup_wholesale(rows: list[list], factor: float) -> list[list]:
-    """Page-sheet cached values include Markup!A1; retail uses base wholesale × 2.7."""
-    if abs(factor - 1.0) < 1e-9:
-        return rows
+def _prepare_maple_hill_rows(rows: list[list]) -> list[list]:
+    """Page sheets: true oak base × (1 + wood premium); do not treat Markup A1 display cols as wholesale."""
     out: list[list] = []
     for row in rows:
-        new: list = []
-        for c in row:
-            if _is_wholesale_price(c) and isinstance(c, (int, float)) and not isinstance(c, bool):
-                new.append(float(c) / factor)
-            else:
-                new.append(c)
+        new = list(row)
+        if _maple_hill_row_has_item_code(new):
+            base = new[MAPLE_HILL_BASE_COL] if len(new) > MAPLE_HILL_BASE_COL else None
+            if _is_wholesale_price(base) and isinstance(base, (int, float)) and not isinstance(base, bool):
+                b = float(base)
+                for price_col, prem in zip(
+                    MAPLE_HILL_WOOD_PRICE_COLS, MAPLE_HILL_WOOD_PREMIUMS, strict=True
+                ):
+                    while len(new) <= price_col:
+                        new.append(None)
+                    new[price_col] = b * (1.0 + prem)
+                new[MAPLE_HILL_BASE_COL] = None
+        out.append(new)
+    return out
+
+
+def _merge_maple_lane_code_price_rows(rows: list[list]) -> list[list]:
+    """Diner grids: merge SKU row with the following size row so all three wood prices emit."""
+    out: list[list] = []
+    i = 0
+    while i < len(rows):
+        row = list(rows[i])
+        if i + 1 < len(rows):
+            nxt = list(rows[i + 1])
+            code = row[0] if row else None
+            if isinstance(code, str) and MAPLE_LANE_CODE_ROW_RE.match(code.strip()):
+                nxt_prices = [j for j, c in enumerate(nxt) if _is_wholesale_price(c)]
+                diner_cols = [j for j in nxt_prices if 7 <= j <= 10]
+                if len(diner_cols) >= 2:
+                    nxt_prices = diner_cols
+                cur_prices = [j for j, c in enumerate(row) if _is_wholesale_price(c)]
+                if len(nxt_prices) >= 2 and not cur_prices:
+                    desc = row[1] if len(row) > 1 and row[1] else ""
+                    size = nxt[1] if len(nxt) > 1 and isinstance(nxt[1], str) else ""
+                    if size.strip():
+                        row[1] = f"{desc} — {size}".strip(" —") if desc else size
+                    for j in nxt_prices:
+                        while len(row) <= j:
+                            row.append(None)
+                        row[j] = nxt[j]
+                    out.append(row)
+                    i += 2
+                    continue
+        out.append(row)
+        i += 1
+    return out
+
+
+def _prepare_meadow_lane_furniture_rows(rows: list[list]) -> list[list]:
+    """Collection grids: D/W/H and rounded F–I bands are not wholesale; use true J–M values only."""
+    out: list[list] = []
+    for row in rows:
+        new = list(row)
+        true_cols = [j for j in range(9, min(13, len(new))) if _is_wholesale_price(new[j])]
+        if len(true_cols) >= 3:
+            for j in range(4, min(9, len(new))):
+                if _is_wholesale_price(new[j]):
+                    new[j] = None
         out.append(new)
     return out
 
@@ -151,13 +223,75 @@ def _should_skip_sheet_day(name: str, *, builder_key: str) -> bool:
         }:
             return True
     if builder_key == "meadow lane wood":
-        if name.strip().casefold() != "wholesale":
-            if name.strip().casefold() in {"markup", "cover", "inside cover", "retail", "sheet1", "collections", "options 2"}:
-                return True
-            if SKIP_SHEET_RE.search(name):
-                return True
-            return True
+        lc = name.strip().casefold()
+        if lc in {"wholesale", "options 2"}:
+            return False
+        return True
     return False
+
+
+def _normalize_item_key(text: str) -> str:
+    return re.sub(r"\s+", "", (text or "").strip()).upper()
+
+
+def _fix_forced_price_rows(
+    processed: list[ProcessedRow],
+    work: list[list],
+    multiplier: float,
+    spots: list[SpotSample],
+    *,
+    source_key: Callable[[list], str],
+    row_pred: Callable[[list], bool],
+    price_cols: tuple[int, ...],
+) -> list[ProcessedRow]:
+    sources: dict[str, list] = {}
+    for row in work:
+        if not row_pred(row):
+            continue
+        key = source_key(row)
+        if key:
+            sources[key] = row
+    out: list[ProcessedRow] = []
+    for pr in processed:
+        if pr.kind != RowKind.WIDE or not pr.cells:
+            out.append(pr)
+            continue
+        src = sources.get(_normalize_item_key(pr.cells[0]))
+        if src is None:
+            out.append(pr)
+            continue
+        cells = _transform_row_prices(
+            src, multiplier, price_cols, spots=spots, item_hint=""
+        )
+        if cells:
+            out.append(ProcessedRow(RowKind.WIDE, cells))
+        else:
+            out.append(pr)
+    return out
+
+
+def _maple_hill_source_key(row: list) -> str:
+    if len(row) > 2 and isinstance(row[2], str):
+        return _normalize_item_key(row[2])
+    return ""
+
+
+def _maple_lane_source_key(row: list) -> str:
+    if row and isinstance(row[0], str):
+        return _normalize_item_key(row[0])
+    return ""
+
+
+def _prepare_rows_for_builder(rows: list[list], *, builder_key: str, sheet_name: str) -> list[list]:
+    if builder_key == "maple hill woodworking":
+        return _prepare_maple_hill_rows(rows)
+    if builder_key == "maple lane woodshop" and sheet_name.strip().casefold() == "wholesale":
+        return _merge_maple_lane_code_price_rows(rows)
+    if builder_key == "meadow lane furniture":
+        return _prepare_meadow_lane_furniture_rows(rows)
+    if builder_key == "meadow lane wood" and sheet_name.strip().casefold() == "wholesale":
+        return _strip_unfinished_column_values(rows)
+    return rows
 
 
 def _process_workbook_day(
@@ -169,7 +303,6 @@ def _process_workbook_day(
     key = normalize_builder_name(builder_name).casefold()
     sheets = load_workbook_sheets(path)
     prefer_skip = _prefer_wholesale_sheet_names(sheets)
-    markup_factor = _read_maple_hill_markup_factor(path) if key == "maple hill woodworking" else 1.0
 
     spots: list[SpotSample] = []
     skipped: list[str] = []
@@ -189,13 +322,32 @@ def _process_workbook_day(
         if _unfinished_only_sheet(rows):
             skipped.append(name)
             continue
-        work_rows = rows
-        if key == "meadow lane wood" and name.strip().casefold() == "wholesale":
-            work_rows = _strip_unfinished_column_values(rows)
-        if key == "maple hill woodworking":
-            work_rows = _divide_markup_wholesale(work_rows, markup_factor)
+        work_rows = _prepare_rows_for_builder(rows, builder_key=key, sheet_name=name)
         before = len(out)
-        out.extend(_process_sheet(name, work_rows, multiplier=multiplier, spots=spots))
+        chunk = _process_sheet(name, work_rows, multiplier=multiplier, spots=spots)
+        if key == "maple hill woodworking":
+            chunk = _fix_forced_price_rows(
+                chunk,
+                work_rows,
+                multiplier,
+                spots,
+                source_key=_maple_hill_source_key,
+                row_pred=_maple_hill_row_has_item_code,
+                price_cols=MAPLE_HILL_WOOD_PRICE_COLS,
+            )
+        elif key == "maple lane woodshop" and name.strip().casefold() == "wholesale":
+            chunk = _fix_forced_price_rows(
+                chunk,
+                work_rows,
+                multiplier,
+                spots,
+                source_key=_maple_lane_source_key,
+                row_pred=lambda r: bool(
+                    r and isinstance(r[0], str) and MAPLE_LANE_CODE_ROW_RE.match(r[0].strip())
+                ),
+                price_cols=MAPLE_LANE_DINER_PRICE_COLS,
+            )
+        out.extend(chunk)
         if len(out) > before:
             has_grid = True
 
@@ -238,14 +390,9 @@ def merge_builder_files(
     for _sec_key, path in order:
         sec = section_title_from_path(path)
         all_rows.append(ProcessedRow(RowKind.SECTION, [sec]))
-        if key == "maple lane woodshop":
-            res = process_viztech_workbook(
-                path, multiplier=multiplier, builder_name=builder_name
-            )
-        else:
-            res = _process_workbook_day(
-                path, builder_name=builder_name, multiplier=multiplier
-            )
+        res = _process_workbook_day(
+            path, builder_name=builder_name, multiplier=multiplier
+        )
         if res.warnings:
             warnings.extend(res.warnings)
         if not res.rows:
@@ -261,6 +408,37 @@ def merge_builder_files(
     return ViztechBuildResult(collapse_blank_rows(all_rows), spots[:6], skipped, warnings)
 
 
+def _maple_hill_cover_date(path: Path) -> _date_cls | None:
+    if path.suffix.lower() not in {".xlsx", ".xlsm"}:
+        return None
+    try:
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    except Exception:
+        return None
+    try:
+        if "Cover" not in wb.sheetnames:
+            return None
+        ws = wb["Cover"]
+        for row in ws.iter_rows(max_row=40, max_col=8, values_only=True):
+            for c in row:
+                if not isinstance(c, str) or "pricelist" not in c.casefold():
+                    continue
+                m = MAPLE_HILL_COVER_MONTH_YEAR_RE.search(c)
+                if m:
+                    return _price_list_date._month_day_year(m.group(1), 1, int(m.group(2)))
+        return None
+    finally:
+        wb.close()
+
+
 def infer_for_viztech_files(files: list[Path]) -> _date_cls | None:
-    """Prefer printed effective dates inside workbooks, else filename MMYY."""
+    """Prefer printed effective dates (e.g. Maple Hill Cover month+year), else filename MMYY."""
+    effective: list[_date_cls | None] = []
+    for p in files:
+        if "maple-hill" in p.name.casefold() or re.search(r"\bMHW\b", p.name, re.I):
+            d = _maple_hill_cover_date(p)
+            if d:
+                effective.append(d)
+    if any(effective):
+        return _price_list_date.max_price_list_date(effective)
     return _price_list_date.infer_for_viztech_files(files)
