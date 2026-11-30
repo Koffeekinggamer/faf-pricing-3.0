@@ -5,18 +5,21 @@ from __future__ import annotations
 import math
 import re
 
-from scripts.dealer_book import RowKind
+from scripts.dealer_book import ProcessedRow, RowKind
 from scripts.pricing_lib import retail_whole_dollar
+from scripts.pdf_builder import build_retail_pdf_processed
 from scripts.viztech_book import (
     SKIP_SHEET_RE,
     _detect_finish_cost_layout,
     _drop_row,
     _eval_vlookup_formulas,
+    _is_na_cell,
     _order_form_right_panel_start,
     _process_sheet,
     _stone_surface_price_cols,
     _transform_finish_cost_row,
     _transform_row_prices,
+    day20261129_rules_context,
     section_title_from_path,
 )
 
@@ -154,9 +157,10 @@ def test_vlookup_prices_materialize_from_master():
 
 def test_lr_keeps_blank_wood_slots_between_prices():
     row = ["P58-D", "Desk", 400.0, None, 500.0]
-    cells = _transform_row_prices(
-        row, 2.7, {2, 3, 4}, spots=[], item_hint=""
-    )
+    with day20261129_rules_context("LR Furniture"):
+        cells = _transform_row_prices(
+            row, 2.7, {2, 3, 4}, spots=[], item_hint=""
+        )
     assert cells == ["P58-D", _r(400.0), "", _r(500.0)]
 
 
@@ -166,7 +170,8 @@ def test_lr_option_code_and_percent_display():
         ["AJF", "Assembly", 10.0],
         ["Add", "Raised Panel Back", 0.08],
     ]
-    out = _process_sheet("Options", rows, multiplier=2.7, spots=[])
+    with day20261129_rules_context("LR Furniture"):
+        out = _process_sheet("Options", rows, multiplier=2.7, spots=[])
     wide = [r for r in out if r.kind == RowKind.WIDE]
     assert wide[0].cells[0] == "AJF"
     assert wide[0].cells[-1] == _r(10.0)
@@ -178,7 +183,8 @@ def test_mm_order_form_emits_category_size_rows():
         ["Wishing Wells", None, None, None, None, None, None, "23\" Chair", None, None, 50.0],
         ["60\"", None, None, 100.0, None, "$", None, "24\" Chair", None, None, 60.0],
     ]
-    out = _process_sheet("Wholesale", rows, multiplier=2.7, spots=[])
+    with day20261129_rules_context("M&M Enterprises"):
+        out = _process_sheet("Wholesale", rows, multiplier=2.7, spots=[])
     wide = [r for r in out if r.kind == RowKind.WIDE]
     assert any(r.cells[:2] == ['Wishing Wells 60"', _r(100.0)] for r in wide)
 
@@ -199,7 +205,8 @@ def test_mm_order_form_splits_without_left_price():
         88.0,
     ]
     assert _order_form_right_panel_start(row) == 7
-    out = _process_sheet("Wholesale", [row], multiplier=2.7, spots=[])
+    with day20261129_rules_context("M&M Enterprises"):
+        out = _process_sheet("Wholesale", [row], multiplier=2.7, spots=[])
     assert any(
         r.kind == RowKind.WIDE and "Adi" in r.cells[0] and r.cells[-1] == _r(88.0)
         for r in out
@@ -236,6 +243,49 @@ def test_priced_cells_equal_ceil_wholesale_times_2_7():
     """Look-alike wholesales only — not catalog numbers."""
     for w in (51.0, 721.0, 691.0):
         assert math.ceil(w * 2.7 - 1e-12) == retail_whole_dollar(w, 2.7)
+
+
+def test_day_rules_zero_retail_dash_only_under_profile():
+    row = ["P58-D", "Desk", 400.0, 0.0]
+    with day20261129_rules_context("LR Furniture"):
+        cells = _transform_row_prices(row, 2.7, {2, 3}, spots=[], item_hint="")
+    assert cells[1] == _r(400.0)
+    assert cells[2] == "—"
+    plain = _transform_row_prices(row, 2.7, {2, 3}, spots=[], item_hint="")
+    assert plain[2] != "—"
+
+
+def test_na_first_column_drop_only_under_profile():
+    row = ["#N/A", "stray"]
+    joined = " ".join(row)
+    assert not _drop_row(row, joined)
+    with day20261129_rules_context("LR Furniture"):
+        assert _drop_row(row, joined)
+    assert _is_na_cell("#N/A")
+
+
+def test_mm_pdf_page_one_has_table_body(tmp_path):
+    rows = [
+        ProcessedRow(RowKind.TITLE, ["M&M Enterprises Retail Price List"]),
+        ProcessedRow(RowKind.BLANK, []),
+        ProcessedRow(RowKind.BLANK, []),
+        ProcessedRow(RowKind.SECTION, ["Windows"]),
+        ProcessedRow(RowKind.WIDE, ["Size", "Cedar", "$135"]),
+        ProcessedRow(RowKind.WIDE, ['36"', "$175", "$185"]),
+    ]
+    pdf = tmp_path / "mm_compact.pdf"
+    build_retail_pdf_processed(
+        rows,
+        builder_name="M&M Enterprises",
+        updated="2025-11-01",
+        output_path=pdf,
+        compact_first_page=True,
+    )
+    pdfplumber = __import__("pdfplumber")
+    with pdfplumber.open(pdf) as doc:
+        text = doc.pages[0].extract_text() or ""
+    assert "$" in text
+    assert "Cedar" in text or "Windows" in text
 
 
 def test_item_number_header_not_emitted_as_wide_row():

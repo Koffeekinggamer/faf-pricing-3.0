@@ -93,6 +93,14 @@ def build_retail_pdf(
     )
 
 
+def _flowable_is_leading_noise(el: object) -> bool:
+    return isinstance(el, (Spacer, PageBreak, NextPageTemplate))
+
+
+def _story_has_body_content(story: list) -> bool:
+    return any(not _flowable_is_leading_noise(el) for el in story)
+
+
 def build_retail_pdf_processed(
     processed: list[ProcessedRow],
     *,
@@ -101,6 +109,7 @@ def build_retail_pdf_processed(
     output_path: Path,
     all_landscape: bool = False,
     empty_table_cells_as_dash: bool = True,
+    compact_first_page: bool = False,
 ) -> int:
     assert_no_approx(builder_name, updated)
     processed = collapse_blank_rows(processed)
@@ -206,9 +215,11 @@ def build_retail_pdf_processed(
         section_title = sections[-1] if sections else active_section
         ncol = max((len(r) for r in wide_buf), default=0)
         # Narrow option tables start on a fresh portrait page (skipped when all-landscape)
-        if section_title and ncol <= 3 and not all_landscape and story:
-            story.append(NextPageTemplate("portrait"))
-            story.append(PageBreak())
+        if section_title and ncol <= 3 and not all_landscape:
+            skip_break = compact_first_page and not _story_has_body_content(story)
+            if not skip_break:
+                story.append(NextPageTemplate("portrait"))
+                story.append(PageBreak())
         intro = list(pending_intro)
         pending_intro = []
         flow = wide_table_flowables(
@@ -327,6 +338,10 @@ def build_retail_pdf_processed(
             continue
 
         if pr.kind == RowKind.BLANK:
+            if compact_first_page and not _story_has_body_content(
+                story
+            ) and not wide_buf and not table_buf:
+                continue
             story.append(Spacer(1, 4))
             continue
 

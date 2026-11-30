@@ -3,9 +3,47 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
+
+DAY20261129_PROFILE_BUILDERS = frozenset(
+    {
+        "legendary crafts",
+        "lehman furniture",
+        "lr furniture",
+        "m&m enterprises",
+    }
+)
+
+_viztech_builder_profile: ContextVar[str | None] = ContextVar(
+    "viztech_builder_profile", default=None
+)
+
+
+def _day20261129_rules() -> bool:
+    name = _viztech_builder_profile.get()
+    return bool(name) and name.casefold() in DAY20261129_PROFILE_BUILDERS
+
+
+def _maybe_set_day_profile(builder_name: str | None) -> object | None:
+    if not builder_name:
+        return None
+    if builder_name.casefold() in DAY20261129_PROFILE_BUILDERS:
+        return _viztech_builder_profile.set(builder_name)
+    return None
+
+
+@contextmanager
+def day20261129_rules_context(builder_name: str):
+    """Enable Viztech extraction tweaks used only for the day20261129 builder pack."""
+    tok = _viztech_builder_profile.set(builder_name)
+    try:
+        yield
+    finally:
+        _viztech_builder_profile.reset(tok)
 
 import openpyxl
 
@@ -811,7 +849,7 @@ def _drop_row(row: list, joined: str) -> bool:
         re.fullmatch(r"(?:qty|total\s+price)", n, re.I) for n in nonempty
     ):
         return True
-    if row and _is_na_cell(row[0]):
+    if _day20261129_rules() and row and _is_na_cell(row[0]):
         return True
     if re.search(
         r"captcha|file\s+downloads?|download\s+instructions|open\s+or\s+save",
@@ -2282,7 +2320,12 @@ def _transform_row_prices(
             cells.append(excel_percent_to_display(float(v)))
             got_price = True
             continue
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and float(v) == 0:
+        if (
+            isinstance(v, (int, float))
+            and not isinstance(v, bool)
+            and float(v) == 0
+            and _day20261129_rules()
+        ):
             cells.append("—")
             continue
         # Price-column cells may legitimately be 2015–2035 wholesale amounts.
@@ -2566,11 +2609,12 @@ def _infer_price_cols(rows: list[list], start: int) -> set[int]:
         _wood_cols_before_finished_add(rows, width) - excluded_early - item_cols
     )
     if wood_band_early and _labeled_cols_have_prices(rows, start, wood_band_early):
-        if any(
+        has_finished_add_header = any(
             isinstance(c, str) and ADD_ON_PRICE_COL_RE.search(c)
             for h in header_block
             for c in h
-        ):
+        )
+        if _day20261129_rules() or has_finished_add_header:
             return wood_band_early
     specie_cols = _labeled_wood_specie_price_cols(header_block, width)
     if len(specie_cols) >= 2 and _labeled_cols_have_prices(rows, start, specie_cols):
@@ -2852,7 +2896,7 @@ def _process_sheet(
         if _drop_row(row, joined):
             i += 1
             continue
-        if any(_is_na_cell(c) for c in row) and not any(
+        if _day20261129_rules() and any(_is_na_cell(c) for c in row) and not any(
             _is_wholesale_price(c) for c in row
         ):
             opt_frac = [
@@ -3504,78 +3548,83 @@ def process_viztech_workbook(
     multiplier: float = MULTIPLIER_DEFAULT,
     builder_name: str | None = None,
 ) -> ViztechBuildResult:
-    if re.search(r"markup-calculator", path.name, re.I):
-        return process_countryside_rustic_workbook(path, multiplier=multiplier)
-    sheets = load_workbook_sheets(path)
-    if any(_unfinished_only_sheet(rows) for rows in sheets.values()):
-        return ViztechBuildResult(
-            [],
-            [],
-            list(sheets.keys()),
-            [f"Unfinished-only wholesale prices in {path.name}"],
-        )
-    spots: list[SpotSample] = []
-    skipped: list[str] = []
-    out: list[ProcessedRow] = []
-    has_grid = False
-    markup_calc_only = False
-    prefer_skip = _prefer_wholesale_sheet_names(sheets)
-
-    for name, rows in sheets.items():
-        if SKIP_SHEET_RE.search(name):
-            skipped.append(name)
-            continue
-        if name in prefer_skip:
-            skipped.append(name)
-            continue
-        if UNFINISHED_SHEET_RE.search(name):
-            skipped.append(name)
-            continue
-        if re.search(r"\bretail\b", name, re.I) and not re.search(r"\bwholesale\b", name, re.I):
-            skipped.append(name)
-            continue
-        if not rows or not any(any(c not in (None, "") for c in r) for r in rows):
-            skipped.append(name)
-            continue
-        if _unfinished_only_sheet(rows):
-            skipped.append(name)
-            continue
-        if _markup_calculator_without_finished(rows):
-            # HW Chair Catalog: unfinished bases + optional finish adder, no finished grid
-            skipped.append(name)
-            markup_calc_only = True
-            continue
-        # Hillside: skip INDEX / approximate finishing-cost sheets (page #s / add-ons)
-        head = " ".join(
-            _cell_str(c)
-            for row in rows[:6]
-            for c in row
-            if _cell_str(c)
-        ).lower()
-        if re.match(r"^\s*index\b", head) or head.strip().startswith("index"):
-            skipped.append(name)
-            continue
-        if re.search(
-            r"approximate\s+(?:unfinished\s+and\s+)?(?:finished\s+)?(?:prices|finishing\s+costs?)",
-            head,
-        ):
-            skipped.append(name)
-            continue
-        before = len(out)
-        out.extend(_process_sheet(name, rows, multiplier=multiplier, spots=spots))
-        if len(out) > before:
-            has_grid = True
-
-    if not has_grid:
-        reason = f"No price grid in {path.name}"
-        if markup_calc_only:
-            reason = (
-                f"No finished prices (markup calculator / unfinished bases only) "
-                f"in {path.name}"
+    profile_tok = _maybe_set_day_profile(builder_name)
+    try:
+        if re.search(r"markup-calculator", path.name, re.I):
+            return process_countryside_rustic_workbook(path, multiplier=multiplier)
+        sheets = load_workbook_sheets(path)
+        if any(_unfinished_only_sheet(rows) for rows in sheets.values()):
+            return ViztechBuildResult(
+                [],
+                [],
+                list(sheets.keys()),
+                [f"Unfinished-only wholesale prices in {path.name}"],
             )
-        return ViztechBuildResult([], spots, skipped, [reason])
+        spots: list[SpotSample] = []
+        skipped: list[str] = []
+        out: list[ProcessedRow] = []
+        has_grid = False
+        markup_calc_only = False
+        prefer_skip = _prefer_wholesale_sheet_names(sheets)
 
-    return ViztechBuildResult(collapse_blank_rows(out), spots, skipped, [])
+        for name, rows in sheets.items():
+            if SKIP_SHEET_RE.search(name):
+                skipped.append(name)
+                continue
+            if name in prefer_skip:
+                skipped.append(name)
+                continue
+            if UNFINISHED_SHEET_RE.search(name):
+                skipped.append(name)
+                continue
+            if re.search(r"\bretail\b", name, re.I) and not re.search(r"\bwholesale\b", name, re.I):
+                skipped.append(name)
+                continue
+            if not rows or not any(any(c not in (None, "") for c in r) for r in rows):
+                skipped.append(name)
+                continue
+            if _unfinished_only_sheet(rows):
+                skipped.append(name)
+                continue
+            if _markup_calculator_without_finished(rows):
+                # HW Chair Catalog: unfinished bases + optional finish adder, no finished grid
+                skipped.append(name)
+                markup_calc_only = True
+                continue
+            # Hillside: skip INDEX / approximate finishing-cost sheets (page #s / add-ons)
+            head = " ".join(
+                _cell_str(c)
+                for row in rows[:6]
+                for c in row
+                if _cell_str(c)
+            ).lower()
+            if re.match(r"^\s*index\b", head) or head.strip().startswith("index"):
+                skipped.append(name)
+                continue
+            if re.search(
+                r"approximate\s+(?:unfinished\s+and\s+)?(?:finished\s+)?(?:prices|finishing\s+costs?)",
+                head,
+            ):
+                skipped.append(name)
+                continue
+            before = len(out)
+            out.extend(_process_sheet(name, rows, multiplier=multiplier, spots=spots))
+            if len(out) > before:
+                has_grid = True
+
+        if not has_grid:
+            reason = f"No price grid in {path.name}"
+            if markup_calc_only:
+                reason = (
+                    f"No finished prices (markup calculator / unfinished bases only) "
+                    f"in {path.name}"
+                )
+            return ViztechBuildResult([], spots, skipped, [reason])
+
+        return ViztechBuildResult(collapse_blank_rows(out), spots, skipped, [])
+    finally:
+        if profile_tok is not None:
+            _viztech_builder_profile.reset(profile_tok)
 
 
 def merge_builder_files(
@@ -3584,6 +3633,7 @@ def merge_builder_files(
     builder_name: str,
     multiplier: float,
 ) -> ViztechBuildResult:
+    profile_tok = _maybe_set_day_profile(builder_name)
     key = builder_name.casefold()
     if key == "kountry knob tables":
         mains = [p for p in paths if re.search(r"KKT_Pricelist", p.name, re.I)]
@@ -3597,6 +3647,8 @@ def merge_builder_files(
             or ("luxhome" in p.name.lower() and luxhome_has_finished_products(p))
         ]
         if not paths:
+            if profile_tok is not None:
+                _viztech_builder_profile.reset(profile_tok)
             return ViztechBuildResult([], [], [], ["No finished price file for AJ's Furniture"])
     warnings: list[str] = []
     # Hershy Way: Internet list overlaps Cyp/Eclipse and is older (page ~2026-02-16 vs
@@ -3647,9 +3699,17 @@ def merge_builder_files(
 
     data_rows = [r for r in all_rows if r.kind not in (RowKind.TITLE, RowKind.SECTION)]
     if len(all_rows) <= 1 or not data_rows:
+        if profile_tok is not None:
+            _viztech_builder_profile.reset(profile_tok)
         return ViztechBuildResult([], spots, skipped, warnings + ["No content after merge"])
 
-    return ViztechBuildResult(collapse_blank_rows(all_rows), spots[:3], skipped, warnings)
+    try:
+        return ViztechBuildResult(
+            collapse_blank_rows(all_rows), spots[:3], skipped, warnings
+        )
+    finally:
+        if profile_tok is not None:
+            _viztech_builder_profile.reset(profile_tok)
 
 
 def viztech_forbidden(rows: list[ProcessedRow]) -> list[str]:

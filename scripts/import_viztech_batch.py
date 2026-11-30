@@ -97,6 +97,7 @@ def main() -> int:
             builder_name=builder_name,
             updated=args.date,
             output_path=pdf_path,
+            compact_first_page=builder_name.casefold() == "m&m enterprises",
         )
         pdf_paths.append(pdf_path)
         pld_iso = incoming_pld.isoformat() if incoming_pld else None
