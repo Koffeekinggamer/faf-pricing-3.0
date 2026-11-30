@@ -9,18 +9,22 @@ from scripts.dealer_book import ProcessedRow, RowKind
 from scripts.pricing_lib import retail_whole_dollar
 from scripts.pdf_builder import build_retail_pdf_processed
 from scripts.viztech_book import (
+    _eval_round_product_formulas,
+    _process_sheet as _process_sheet_main,
+)
+from scripts.viztech_day20261129 import (
     DAY20261129_PROFILE_BUILDERS,
     SKIP_SHEET_DAY_EXTRA_RE,
     SKIP_SHEET_RE,
     _builder_in_day_profile,
     _detect_finish_cost_layout,
     _drop_row,
-    _eval_round_product_formulas,
     _eval_vlookup_formulas,
     _is_na_cell,
     _is_wholesale_price,
     _order_form_right_panel_start,
     _process_sheet,
+    _skip_viztech_sheet_name,
     _stone_surface_price_cols,
     _transform_finish_cost_row,
     _transform_row_prices,
@@ -112,7 +116,7 @@ def test_jericho_parse_matches_main_without_profile():
     _eval_round_product_formulas(
         master_rows, formulas, sheet_name="Master", cross={"Master": master_rows}
     )
-    out = _process_sheet("Master", master_rows, multiplier=2.7, spots=[])
+    out = _process_sheet_main("Master", master_rows, multiplier=2.7, spots=[])
     snap = [(r.kind.name, list(r.cells)) for r in out]
     assert snap == JERICHO_MASTER_MAIN_SNAPSHOT
 
@@ -331,8 +335,6 @@ def test_skip_10_percent_list_sheet_name():
     assert not SKIP_SHEET_RE.search("10% List")
     assert SKIP_SHEET_DAY_EXTRA_RE.search("10% List")
     with day20261129_rules_context("LR Furniture"):
-        from scripts.viztech_book import _skip_viztech_sheet_name
-
         assert _skip_viztech_sheet_name("10% List")
 
 

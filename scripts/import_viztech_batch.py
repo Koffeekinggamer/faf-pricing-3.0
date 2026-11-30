@@ -21,6 +21,7 @@ from scripts.pdf_builder import build_retail_pdf_processed
 from scripts.pdf_overlap_check import assert_pdfs_no_overlap
 from scripts.pdf_quality_check import assert_pdfs_quality
 from scripts.pricing_lib import assert_no_approx
+from scripts import viztech_day20261129 as day_pack
 from scripts.viztech_book import (
     merge_builder_files,
     normalize_builder_name,
@@ -73,7 +74,10 @@ def main() -> int:
             report["skipped"].append({"builder": builder_name, "reason": "no rows"})
             continue
 
-        incoming_pld = infer_for_viztech_files(files)
+        if day_pack.is_day_pack_builder(builder_name):
+            incoming_pld = day_pack.infer_for_viztech_files(files)
+        else:
+            incoming_pld = infer_for_viztech_files(files)
         existing = find_builder_by_name(builder_name)
         allow, pld_reason = evaluate_price_list_update(existing, incoming_pld)
         if args.force_replace and existing:

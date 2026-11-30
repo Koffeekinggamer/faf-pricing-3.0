@@ -16,10 +16,6 @@ EFFECTIVE_MONTH_DAY_YEAR = re.compile(
     rf"(?:Effective\s+)?({_MONTH})\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})",
     re.I,
 )
-EFFECTIVE_MONTH_YEAR = re.compile(
-    rf"(?:Effective\s+)?({_MONTH})\s+(20\d{{2}})\b",
-    re.I,
-)
 EFFECTIVE_NUMERIC = re.compile(
     r"(?:Effective\s*Date\s*)?(\d{1,2})[/-](\d{1,2})[/-](20\d{2})",
     re.I,
@@ -51,9 +47,6 @@ def parse_price_list_phrase(text: str) -> date | None:
     m = EFFECTIVE_MONTH_DAY_YEAR.search(t)
     if m:
         return _month_day_year(m.group(1), int(m.group(2)), int(m.group(3)))
-    m = EFFECTIVE_MONTH_YEAR.search(t)
-    if m:
-        return _month_day_year(m.group(1), 1, int(m.group(2)))
     m = EFFECTIVE_NUMERIC.search(t)
     if m:
         a, b, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -266,13 +259,9 @@ def _effective_date_from_workbook(path: Path) -> date | None:
 
 
 def infer_for_viztech_files(files: list[Path]) -> date | None:
-    effective: list[date | None] = []
-    for p in files:
-        effective.append(_effective_date_from_workbook(p))
-    if any(effective):
-        return max_price_list_date(effective)
     dates: list[date | None] = []
     for p in files:
+        dates.append(_effective_date_from_workbook(p))
         dates.append(mmyy_from_path(p))
         dates.append(_price_list_date_from_upload_name(p))
     return max_price_list_date(dates)

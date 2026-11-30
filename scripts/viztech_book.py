@@ -3,34 +3,9 @@
 from __future__ import annotations
 
 import re
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
-
-DAY20261129_PROFILE_BUILDERS = frozenset(
-    {
-        "Legendary Hardwoods",
-        "Lehman's Lawn Furniture",
-        "LR Furniture",
-        "M&M Enterprises",
-    }
-)
-
-_viztech_builder_profile: ContextVar[str | None] = ContextVar(
-    "viztech_builder_profile", default=None
-)
-
-
-@contextmanager
-def day20261129_rules_context(builder_name: str):
-    """Enable Viztech extraction tweaks used only for the day20261129 builder pack."""
-    tok = _viztech_builder_profile.set(builder_name)
-    try:
-        yield
-    finally:
-        _viztech_builder_profile.reset(tok)
 
 import openpyxl
 
@@ -90,17 +65,6 @@ FINISH_COST_RE = re.compile(
     r"cost\s+to\s+(?:stain|paint)\s+finish|finishing\s+costs?",
     re.I,
 )
-FINISH_CHARGE_DAY_RE = re.compile(r"finish\s+charge", re.I)
-SKIP_SHEET_DAY_EXTRA_RE = re.compile(r"10\s*%\s*list|marked\s*up", re.I)
-EXTRA_FINISH_OPTION_RE = re.compile(r"add\s+below\s+to\s+finish\s+charge", re.I)
-
-
-def _skip_viztech_sheet_name(name: str) -> bool:
-    if SKIP_SHEET_RE.search(name):
-        return True
-    return _day20261129_rules() and bool(SKIP_SHEET_DAY_EXTRA_RE.search(name))
-
-
 RETAIL_MARKUP_COL_RE = re.compile(
     r"sug\.?\s*retail|suggested\s*retail|\bmap\b|\bmsrp\b|"
     r"internet\s*prices?|pallet\s*qtys?|pallet\s*price",
@@ -115,34 +79,6 @@ def _strip_contact_pricing_phrases(text: str) -> str:
 def normalize_builder_name(name: str) -> str:
     n = (name or "").strip().lstrip("@")
     return n.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
-
-
-def _day20261129_profile_names_normalized() -> frozenset[str]:
-    return frozenset(
-        normalize_builder_name(n).casefold() for n in DAY20261129_PROFILE_BUILDERS
-    )
-
-
-def _builder_in_day_profile(builder_name: str) -> bool:
-    return (
-        normalize_builder_name(builder_name).casefold()
-        in _day20261129_profile_names_normalized()
-    )
-
-
-def _day20261129_rules() -> bool:
-    name = _viztech_builder_profile.get()
-    if not name:
-        return False
-    return normalize_builder_name(name).casefold() in _day20261129_profile_names_normalized()
-
-
-def _maybe_set_day_profile(builder_name: str | None) -> object | None:
-    if not builder_name:
-        return None
-    if _builder_in_day_profile(builder_name):
-        return _viztech_builder_profile.set(builder_name)
-    return None
 
 
 def file_mmyy(path: Path) -> int:
@@ -296,49 +232,24 @@ def _cell_str(c: Any) -> str:
     return str(c).strip()
 
 
-def _is_wholesale_price_main(val: Any, *, allow_yearish: bool = False) -> bool:
-    """Wholesale detection matching merge-base main (``454305f``)."""
-    if isinstance(val, str) and val.strip().upper() in {"#N/A", "N/A", "NA", "#NA"}:
-        return False
-    if is_percent_token(val):
-        return False
-    if not isinstance(val, (int, float)) or isinstance(val, bool):
-        return False
-    v = float(val)
-    if (
-        not allow_yearish
-        and abs(v - round(v)) < 1e-9
-        and 2015 <= int(round(v)) <= 2035
-    ):
-        return False
-    return 1 <= v <= 250_000
-
-
-def _is_wholesale_price_day(val: Any, *, allow_yearish: bool = False) -> bool:
-    if isinstance(val, str) and val.strip().upper() in {"#N/A", "N/A", "NA", "#NA"}:
-        return False
-    if is_percent_token(val):
-        return False
-    if not isinstance(val, (int, float)) or isinstance(val, bool):
-        return False
-    v = float(val)
-    if (
-        not allow_yearish
-        and abs(v - round(v)) < 1e-9
-        and 2015 <= int(round(v)) <= 2035
-    ):
-        return False
-    if abs(v) < 1:
-        return False
-    if v < 0:
-        return v >= -250_000
-    return 1 <= v <= 250_000
-
-
 def _is_wholesale_price(val: Any, *, allow_yearish: bool = False) -> bool:
-    if _day20261129_rules():
-        return _is_wholesale_price_day(val, allow_yearish=allow_yearish)
-    return _is_wholesale_price_main(val, allow_yearish=allow_yearish)
+    if isinstance(val, str) and val.strip().upper() in {"#N/A", "N/A", "NA", "#NA"}:
+        return False
+    if is_percent_token(val):
+        return False
+    if not isinstance(val, (int, float)) or isinstance(val, bool):
+        return False
+    v = float(val)
+    # Calendar years in headers (e.g. INTEG "2026 Pricelist") are not prices.
+    # Real wholesale amounts can fall in 2015–2035 (L&N desks, LA Patio, Comfort);
+    # pass allow_yearish=True when the cell already sits in a finished price column.
+    if (
+        not allow_yearish
+        and abs(v - round(v)) < 1e-9
+        and 2015 <= int(round(v)) <= 2035
+    ):
+        return False
+    return 1 <= v <= 250_000
 
 
 def _is_na_cell(val: Any) -> bool:
@@ -374,153 +285,6 @@ _MASTER_REF_RE = re.compile(
     r"Master!\$?[A-Z]+\$?(\d+)",
     re.I,
 )
-_VLOOKUP_RE = re.compile(
-    r"^=\s*VLOOKUP\(\s*(?P<key>[^,]+)\s*,\s*(?P<range>[^!]+!)?(?P<rest>[^,]+)\s*,\s*"
-    r"(?P<col>\d+)\s*,\s*FALSE\s*\)"
-    r"(?:\s*\*\s*\(\s*1\s*\+\s*(?P<markup>[^)]+)\s*\))?\s*$",
-    re.I,
-)
-_SHEET_BANG_RE = re.compile(r"^(?:'(?P<sq>[^']+)'|(?P<bare>[^!]+))!(?P<rest>.+)$", re.I)
-_CELL_RANGE_RE = re.compile(
-    r"^\$?(?P<c1>[A-Z]+)\$?(?P<r1>\d+)?:\$?(?P<c2>[A-Z]+)\$?(?P<r2>\d+)?$",
-    re.I,
-)
-
-
-def _col_letters_to_index(letters: str) -> int:
-    col = 0
-    for ch in letters.upper():
-        col = col * 26 + (ord(ch) - 64)
-    return col - 1
-
-
-def _workbook_markup_fraction(sheets: dict[str, list[list]]) -> float:
-    for name in ("INSTRUCTIONS", "Instructions", "Markup"):
-        block = sheets.get(name)
-        if not block:
-            continue
-        for row in block:
-            if not row:
-                continue
-            head = _cell_str(row[0]).lower()
-            if "mark" in head and len(row) > 1:
-                v = _numeric_cell_value(row[1])
-                if v is not None:
-                    return float(v)
-    return 0.0
-
-
-def _resolve_vlookup_key(key_ref: str, row_idx: int, row: list) -> Any:
-    key_ref = key_ref.strip()
-    if re.match(r"^[A-Z]+\d+$", key_ref, re.I):
-        cc, rr = _col_row_from_a1(key_ref)
-        if rr == row_idx and cc < len(row):
-            return row[cc]
-        return None
-    return row[0] if row else None
-
-
-def _parse_vlookup_range(
-    range_spec: str, sheets: dict[str, list[list]]
-) -> tuple[list[list], int, int, int, int] | None:
-    spec = range_spec.strip()
-    sheet_name: str | None = None
-    rest = spec
-    sb = _SHEET_BANG_RE.match(spec)
-    if sb:
-        sheet_name = sb.group("sq") or sb.group("bare")
-        rest = sb.group("rest")
-    grid = None
-    if sheet_name:
-        for k, g in sheets.items():
-            if k.casefold() == sheet_name.casefold():
-                grid = g
-                break
-        if grid is None:
-            return None
-    else:
-        grid = sheets.get("MASTER") or sheets.get("Master")
-        if grid is None:
-            return None
-    m = _CELL_RANGE_RE.match(rest.replace("$", ""))
-    if not m:
-        return None
-    col_start = _col_letters_to_index(m.group("c1"))
-    col_end = _col_letters_to_index(m.group("c2"))
-    r1 = int(m.group("r1") or 1) - 1
-    r2 = int(m.group("r2") or len(grid)) - 1
-    r1 = max(r1, 0)
-    r2 = min(r2, len(grid) - 1)
-    return grid, r1, r2, col_start, col_end
-
-
-def _vlookup_value(
-    key: Any,
-    sheets: dict[str, list[list]],
-    range_spec: str,
-    col_index: int,
-) -> Any:
-    if key in (None, ""):
-        return None
-    parsed = _parse_vlookup_range(range_spec, sheets)
-    if not parsed:
-        return None
-    grid, r1, r2, col_start, col_end = parsed
-    want = _cell_str(key).strip().casefold()
-    for ri in range(r1, r2 + 1):
-        if ri >= len(grid):
-            break
-        row = grid[ri]
-        if not row:
-            continue
-        key_cell = _cell_str(row[col_start]).strip().casefold()
-        if key_cell != want:
-            continue
-        j = col_start + int(col_index) - 1
-        if 0 <= j < len(row):
-            return row[j]
-    return None
-
-
-def _eval_vlookup_formulas(
-    sheets: dict[str, list[list]],
-    formula_map: dict[str, list[list]],
-) -> None:
-    markup = _workbook_markup_fraction(sheets)
-    factor = 1.0 + markup
-    for name, frows in formula_map.items():
-        if name.casefold() in ("master", "instructions", "markup"):
-            continue
-        rows = sheets[name]
-        for r, frow in enumerate(frows):
-            while len(rows) <= r:
-                rows.append([])
-            row = rows[r]
-            for c, formula in enumerate(frow):
-                if not isinstance(formula, str) or not formula.startswith("="):
-                    continue
-                if c < len(row) and row[c] not in (None, "") and not isinstance(row[c], str):
-                    continue
-                m = _VLOOKUP_RE.match(formula.strip())
-                if not m:
-                    continue
-                range_spec = (m.group("range") or "") + m.group("rest")
-                key_val = _resolve_vlookup_key(m.group("key"), r, row)
-                val = _vlookup_value(key_val, sheets, range_spec, int(m.group("col")))
-                if val is None:
-                    continue
-                num = _numeric_cell_value(val)
-                if num is None:
-                    if isinstance(val, str):
-                        while len(row) <= c:
-                            row.append(None)
-                        row[c] = val.strip()
-                    continue
-                if m.group("markup") is not None:
-                    num *= factor
-                while len(row) <= c:
-                    row.append(None)
-                row[c] = num
 
 
 def _col_row_from_a1(a1: str) -> tuple[int, int]:
@@ -752,8 +516,6 @@ def _load_xlsx_sheets(path: Path) -> dict[str, list[list]]:
         _eval_round_product_formulas(
             rows, formula_map.get(name, []), sheet_name=name, cross=out
         )
-    if _day20261129_rules():
-        _eval_vlookup_formulas(out, formula_map)
     _join_prices_item_codes_onto_master(out, formula_map)
     return out
 
@@ -888,30 +650,7 @@ def _drop_row(row: list, joined: str) -> bool:
         return True
     if re.search(r"\bnet\s*30\b", low):
         return True
-    if _day20261129_rules() and re.search(r"subtract\s+10\s*%", low):
-        return True
-    nonempty = [_cell_str(c) for c in row if _cell_str(c)]
-    if nonempty and all(
-        re.fullmatch(r"(?:qty|total\s+price)", n, re.I) for n in nonempty
-    ):
-        return True
-    if _day20261129_rules() and row and _is_na_cell(row[0]):
-        return True
-    if re.search(
-        r"captcha|file\s+downloads?|download\s+instructions|open\s+or\s+save",
-        low,
-        re.I,
-    ):
-        return True
     if is_builder_contact_text(probe):
-        return True
-    if re.search(r"\bfax\b|\bext\.?\s*\d|@|from:\s*$", low):
-        return True
-    if re.search(r",\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\b", probe):
-        return True
-    if re.search(r"\d{5}(?:-\d{4})?\b", probe) and re.search(
-        r"\b(?:st\.?|street|ave|road|rd\.?|dr\.?|suite|blvd)\b", low
-    ):
         return True
     return False
 
@@ -1294,71 +1033,6 @@ def _excluded_price_header_cols(header_rows: list[list], width: int) -> set[int]
     return bad
 
 
-def _stone_surface_price_cols(header_rows: list[list], width: int) -> set[int]:
-    """Legendary solid-surface vanity tops: six stone prices only (no Length/Sinks)."""
-    stone: set[int] = set()
-    for h in header_rows:
-        for j in range(min(width + 1, len(h))):
-            c = h[j]
-            if isinstance(c, str) and _STONE_TOP_HDR_RE.search(c):
-                stone.add(j)
-    return stone if len(stone) >= 3 else set()
-
-
-def _dimension_measure_cols(header_rows: list[list], width: int) -> set[int]:
-    dims: set[int] = set()
-    for h in header_rows:
-        for j in range(min(width + 1, len(h))):
-            c = h[j]
-            if isinstance(c, str) and _DIM_MEASURE_HDR_RE.search(c.strip()):
-                dims.add(j)
-    return dims
-
-
-def _grid_price_header_row(header_block: list[list]) -> list | None:
-    for h in header_block:
-        if any(
-            isinstance(c, str)
-            and re.search(r"^(?:item\s*(?:#|number|no\.?)|id\s*#)$", c.strip(), re.I)
-            for c in h
-        ):
-            return h
-    for h in header_block:
-        if h and isinstance(h[0], str) and h[0].strip().lower() == "model":
-            return h
-    for h in header_block:
-        if _row_looks_like_column_header(h):
-            return h
-    return header_block[0] if header_block else None
-
-
-_ORDER_FORM_SIZE_LABEL_RE = re.compile(
-    r"^(?:large|small|medium|\d+(?:\.\d+)?[′'\"″]\s*|[23456][′']\s*)$",
-    re.I,
-)
-
-
-def _is_order_form_size_label(label: str) -> bool:
-    return bool(_ORDER_FORM_SIZE_LABEL_RE.match(label.strip()))
-
-
-def _normalize_order_form_wide(cells: list[str], order_category: str) -> list[str]:
-    """Merge M&M two-up category + size cells into one item label."""
-    if len(cells) >= 3 and _is_order_form_size_label(cells[1]):
-        head = cells[0].strip()
-        size = cells[1].strip()
-        if order_category and order_category.lower() in head.lower():
-            return [head] + [c for c in cells[2:] if c]
-        merged = f"{head} {size}".strip()
-        return [merged] + [c for c in cells[2:] if c]
-    if len(cells) >= 2 and order_category:
-        if cells[0] in {"Large", "Small", "Medium"}:
-            return [f"{order_category} {cells[0]}"] + cells[1:]
-        if _is_order_form_size_label(cells[0]):
-            return [f"{order_category} {cells[0].strip()}"] + cells[1:]
-    return cells
-
-
 @dataclass
 class FinishCostLayout:
     """Unfinished wood bases + finish add-on → composed finished wholesale."""
@@ -1528,10 +1202,10 @@ def _transform_finished_add_row(
     return cells if got else []
 
 
-def _detect_finish_cost_layout_baseline(
+def _detect_finish_cost_layout(
     rows: list[list], start: int
 ) -> FinishCostLayout | None:
-    """Merge-base main (454305f): Heritage-style unfinished woods + finish cost columns."""
+    """Heritage-style: unfinished woods + COST TO STAIN FINISH mirrored into trailing bases."""
     header_block, width = _header_block_near(rows, start)
     unfinished_hdr: set[int] = set()
     stain_hdr: int | None = None
@@ -1553,12 +1227,16 @@ def _detect_finish_cost_layout_baseline(
                 unfinished_hdr.add(j)
     if stain_hdr is None and paint_hdr is None:
         return None
+    # Wood header cols: labeled unfinished group, or columns left of finish cost under wood names
     finish_hdrs = {j for j in (stain_hdr, paint_hdr, top_hdr) if j is not None}
     wood_hdrs = sorted(j for j in unfinished_hdr if j not in finish_hdrs)
     if len(wood_hdrs) < 2:
+        # Occasionals / island tops: wood specie names sit under a single
+        # UNFINISHED band label (or none) without per-wood "unfinished" cells.
         first_finish = min(finish_hdrs)
         specie_woods: list[int] = []
         for h in header_block:
+            # Skip note / prose rows that happen to mention a wood species
             joined = " ".join(
                 c.strip() for c in h if isinstance(c, str) and c.strip()
             ).lower()
@@ -1586,141 +1264,6 @@ def _detect_finish_cost_layout_baseline(
             wood_hdrs = sorted(set(specie_woods))
     if len(wood_hdrs) < 2:
         return None
-    ordered_hdrs = sorted(set(wood_hdrs) | finish_hdrs)
-    for row in rows[start : start + 80]:
-        nums = [j for j, c in enumerate(row) if _is_wholesale_price(c)]
-        trailing = [j for j in nums if j > max(ordered_hdrs)]
-        if len(trailing) < len(wood_hdrs):
-            continue
-        nmap = min(len(trailing), len(ordered_hdrs))
-        mapped = {ordered_hdrs[i]: trailing[i] for i in range(nmap)}
-        wood_cols = [mapped[j] for j in wood_hdrs if j in mapped]
-        if len(wood_cols) < len(wood_hdrs):
-            continue
-        if not all(j < len(row) and _is_wholesale_price(row[j]) for j in wood_cols):
-            continue
-        stain_col = mapped.get(stain_hdr) if stain_hdr is not None else None
-        paint_col = mapped.get(paint_hdr) if paint_hdr is not None else None
-        top_col = mapped.get(top_hdr) if top_hdr is not None else None
-        return FinishCostLayout(
-            wood_cols=wood_cols,
-            stain_col=stain_col,
-            paint_col=paint_col,
-            top_col=top_col,
-        )
-    return None
-
-
-def _detect_finish_cost_layout_day(
-    rows: list[list], start: int
-) -> FinishCostLayout | None:
-    """Day-pack extensions: FINISH CHARGE headers, stone tops guard, Legendary in-header woods."""
-    header_block, width = _header_block_near(rows, start)
-    hdr = _grid_price_header_row(header_block)
-    header_row = [hdr] if hdr else []
-    if header_row and _stone_surface_price_cols(header_row, width):
-        return None
-    unfinished_hdr: set[int] = set()
-    stain_hdr: int | None = None
-    paint_hdr: int | None = None
-    top_hdr: int | None = None
-    for h in header_block:
-        for j in range(min(width + 1, len(h))):
-            c = h[j]
-            if not isinstance(c, str):
-                continue
-            s = c.lower()
-            if EXTRA_FINISH_OPTION_RE.search(s):
-                continue
-            if FINISH_COST_RE.search(s) and re.search(r"\bpaint\b", s):
-                paint_hdr = j if paint_hdr is None else paint_hdr
-            elif FINISH_COST_RE.search(s) or FINISH_CHARGE_DAY_RE.search(s):
-                stain_hdr = j if stain_hdr is None else stain_hdr
-            elif j > 0 and re.search(
-                r"island\s+tops?\s+are\s+finished|(?<!un)finished\s+top", s
-            ):
-                top_hdr = j if top_hdr is None else top_hdr
-            elif (
-                j > 0
-                and re.search(r"\bunfinished\b", s)
-                and not re.search(r"\bfinished\b", s)
-                and len(s) <= 48
-            ):
-                unfinished_hdr.add(j)
-    if stain_hdr is None and paint_hdr is None:
-        return None
-    # Wood header cols: labeled unfinished group, or columns left of finish cost under wood names
-    finish_hdrs = {j for j in (stain_hdr, paint_hdr, top_hdr) if j is not None}
-    wood_hdrs = sorted(j for j in unfinished_hdr if j not in finish_hdrs)
-    if len([j for j in wood_hdrs if j >= 2]) < 2:
-        # Occasionals / island tops: wood specie names sit under a single
-        # UNFINISHED band label (or none) without per-wood "unfinished" cells.
-        first_finish = min(finish_hdrs)
-        specie_woods: list[int] = []
-        for h in header_block:
-            # Skip note / prose rows that happen to mention a wood species
-            joined = " ".join(
-                c.strip() for c in h if isinstance(c, str) and c.strip()
-            ).lower()
-            if re.search(
-                r"\bnote\b|priced with|call us|see page|optional|quick\s+ship|available\s+unfinished",
-                joined,
-            ):
-                continue
-            first_cell = _cell_str(h[0]) if h else ""
-            if first_cell and ITEM_CODE_RE.match(first_cell.strip()):
-                if not re.search(
-                    r"^(?:item\s*(?:#|number|no\.?)|id\s*#)$",
-                    first_cell.strip(),
-                    re.I,
-                ):
-                    continue
-            for j in range(min(first_finish, len(h))):
-                c = h[j]
-                if not isinstance(c, str):
-                    continue
-                s = c.lower().strip()
-                if not s or len(s) > 80:
-                    continue
-                if s in {"item #", "item#", "description", "markup", "mark up"}:
-                    continue
-                if re.search(
-                    r"column\s*#|unfinished|finish|email|cost\s+to|priced with|bar stools",
-                    s,
-                ):
-                    continue
-                if j == 0:
-                    continue
-                if re.search(
-                    r"\b(?:oak|maple|hickory|cherry|elm|qswo|walnut|pine)\b", s
-                ):
-                    specie_woods.append(j)
-        if stain_hdr is not None and len(set(specie_woods)) >= 1:
-            wood_hdrs = sorted(set(specie_woods))
-        elif len(set(specie_woods)) >= 2:
-            wood_hdrs = sorted(set(specie_woods))
-    wood_hdrs = [j for j in wood_hdrs if j >= 2]
-    # Section titles in col 0 often mention a wood species; ignore col 0 for specie headers.
-    wood_hdrs = [j for j in wood_hdrs if j > 0]
-    if not wood_hdrs:
-        return None
-    # Legendary-style: unfinished wood wholesale sits in-header columns; FINISH CHARGE is add-on.
-    row = rows[start]
-    finish_hdrs = {j for j in (stain_hdr, paint_hdr, top_hdr) if j is not None}
-    direct_wood = [j for j in sorted(wood_hdrs) if j not in finish_hdrs]
-    has_wood_price = any(
-        j < len(row) and _is_wholesale_price(row[j]) for j in direct_wood
-    )
-    if direct_wood and (stain_hdr is not None or paint_hdr is not None) and has_wood_price:
-        finish_col = stain_hdr if stain_hdr is not None else paint_hdr
-        return FinishCostLayout(
-            wood_cols=direct_wood,
-            stain_col=finish_col,
-            paint_col=None,
-            top_col=None,
-        )
-    if len(wood_hdrs) < 2:
-        return None
     # Header cols may have gaps (Kitchen island top at col 8 after empty col 7).
     # Map by sorted header order onto the trailing numeric block.
     ordered_hdrs = sorted(set(wood_hdrs) | finish_hdrs)
@@ -1740,12 +1283,6 @@ def _detect_finish_cost_layout_day(
         stain_col = mapped.get(stain_hdr) if stain_hdr is not None else None
         paint_col = mapped.get(paint_hdr) if paint_hdr is not None else None
         top_col = mapped.get(top_hdr) if top_hdr is not None else None
-        if paint_hdr is not None and any(
-            isinstance(c, str) and EXTRA_FINISH_OPTION_RE.search(c)
-            for h in header_block
-            for c in h
-        ):
-            paint_col = None
         return FinishCostLayout(
             wood_cols=wood_cols,
             stain_col=stain_col,
@@ -1753,14 +1290,6 @@ def _detect_finish_cost_layout_day(
             top_col=top_col,
         )
     return None
-
-
-def _detect_finish_cost_layout(
-    rows: list[list], start: int
-) -> FinishCostLayout | None:
-    if _day20261129_rules():
-        return _detect_finish_cost_layout_day(rows, start)
-    return _detect_finish_cost_layout_baseline(rows, start)
 
 
 def _sealed_or_base_headers(
@@ -1782,14 +1311,8 @@ def _sealed_or_base_headers(
     return sealed, base
 
 
-_STONE_TOP_HDR_RE = re.compile(
-    r"nublado|rice\s*cookie|cascade\s*black|romano|deep\s*black\s*quartz|weathered\s*aggregate",
-    re.I,
-)
-_DIM_MEASURE_HDR_RE = re.compile(r"^(?:length|width|sinks?)\.?$", re.I)
-
 _HEADER_HINT_RE = re.compile(
-    r"^(?:item\s*#|item\s*number|id\s*#|model\s*#|model\s*no\.?|description|"
+    r"^(?:item\s*#|item\s*number|model\s*#|model\s*no\.?|description|"
     r"wholesale\s*price|sealed\s*/\s*painted|price\s*ea\.?|"
     r"sug\.?\s*retail|suggested\s*retail|unf\.?|fin\.?|stained)$|"
     r"\bunfinished\b|\bfinished\s*prices?|\bcost\s+to\s+(?:stain|paint)\s+finish|"
@@ -1818,8 +1341,6 @@ def _row_looks_like_column_header(row: list) -> bool:
         s = c.strip()
         if not s or len(s) > 80:
             continue
-        if _STONE_TOP_HDR_RE.search(s):
-            hits += 1
         if _HEADER_HINT_RE.search(s):
             hits += 1
     return hits >= 2 or (
@@ -1928,18 +1449,6 @@ def _finished_only_wood_cols(rows: list[list], start: int) -> set[int]:
     return set(run)
 
 
-def _row_looks_like_stone_top_data(row: list) -> bool:
-    """Legendary solid-surface: Model / Length / Width rows with stone wholesale band."""
-    if not row or not _cell_str(row[0]):
-        return False
-    if not isinstance(row[1], (int, float)) or isinstance(row[1], bool):
-        return False
-    if len(row) <= 8 or not _is_wholesale_price(row[8]):
-        return False
-    code = _cell_str(row[6]) if len(row) > 6 else ""
-    return bool(code and re.search(r"\d", code))
-
-
 def _header_block_near(rows: list[list], start: int) -> tuple[list[list], int]:
     header_start = None
     # Prefer a real header above the current row (skip the current data line).
@@ -1950,30 +1459,17 @@ def _header_block_near(rows: list[list], start: int) -> tuple[list[list], int]:
         if _row_looks_like_column_header(row):
             header_candidates.append(idx)
     if header_candidates:
-        nearest = header_candidates[0]
-        if start - nearest <= 3:
-            header_start = nearest
-        else:
-            id_headers = [
-                idx
-                for idx in header_candidates
-                if any(
-                    isinstance(c, str)
-                    and re.search(
-                        r"^(?:item\s*(?:#|number|no\.?)|id\s*#)$", c.strip(), re.I
-                    )
-                    for c in rows[idx]
-                )
-            ]
-            if _row_looks_like_stone_top_data(rows[start]):
-                model_headers = [
-                    idx
-                    for idx in header_candidates
-                    if _cell_str(rows[idx][0]).casefold() == "model"
-                ]
-                header_start = max(model_headers) if model_headers else None
-            if header_start is None:
-                header_start = max(id_headers) if id_headers else nearest
+        for idx in header_candidates:
+            row = rows[idx]
+            if any(
+                isinstance(c, str)
+                and re.search(r"^item\s*(?:#|number|no\.?)$", c.strip(), re.I)
+                for c in row
+            ):
+                header_start = idx
+                break
+        if header_start is None:
+            header_start = header_candidates[0]
     if header_start is None:
         # Fall back: UNFINISHED / FINISH band rows (Heritage Occasionals)
         for back in range(1, min(start, 60) + 1):
@@ -1986,31 +1482,15 @@ def _header_block_near(rows: list[list], start: int) -> tuple[list[list], int]:
                 header_start = idx
                 break
     if header_start is None:
-        for idx in range(0, min(start, 80)):
-            row = rows[idx]
-            if _row_looks_like_column_header(row):
-                header_start = idx
-                break
-    if header_start is None:
         header_start = max(0, start - 1)
     # Include rows above the Item/Description header so section labels like
     # L&N "UNFINISHED" / "ESTIMATED FINISHED PRICE" and KKT dual Description
     # panels participate in column detection.
     family_row = _nearest_family_header_row(rows, start)
     finished_only = _family_is_finished_only(rows, family_row)
-    block_start = header_start
-    for back in range(1, 5):
-        idx = header_start - back
-        if idx < 0:
-            break
-        r = rows[idx]
-        if _row_looks_like_column_header(r):
-            break
-        if any(_is_wholesale_price(c) for c in r):
-            break
-        block_start = idx
+    block_start = max(0, header_start - 4)
     if finished_only and family_row is not None:
-        block_start = min(block_start, family_row)
+        block_start = max(block_start, family_row)
     header_block = rows[block_start : header_start + 12]
     # Raleigh benches reprint Item/wood headers without the Fin|Unf sub-row —
     # pull the nearest Fin|Unf pair labels from further above into the block.
@@ -2028,27 +1508,17 @@ def _header_block_near(rows: list[list], start: int) -> tuple[list[list], int]:
     if finished_only and family_row is not None and family_row > block_start:
         header_block = rows[family_row : header_start + 12]
         block_start = family_row
-    block_end = header_start + 1
-    for j in range(header_start + 1, min(len(rows), header_start + 12)):
-        r = rows[j]
+    block_end = min(len(rows), header_start + 12)
+    for j in range(header_start + 1, min(len(rows), header_start + 16)):
         if (
-            r
-            and isinstance(r[0], str)
+            j < len(rows)
+            and rows[j]
+            and isinstance(rows[j][0], str)
             and re.fullmatch(
-                r"(?:item\s*)?(?:#|number|no\.?)|id\s*#",
-                r[0].strip(),
-                re.I,
+                r"item\s*(?:#|number|no\.?)", rows[j][0].strip(), re.I
             )
         ):
             block_end = j
-            break
-        if _row_looks_like_column_header(r):
-            block_end = j + 1
-            continue
-        first = _cell_str(r[0]) if r else ""
-        if first and ITEM_CODE_RE.match(first.strip()):
-            break
-        if r and any(_is_wholesale_price(c) for c in r):
             break
     header_block = rows[block_start:block_end]
     width = max((len(r) for r in rows[block_start : header_start + 40]), default=0)
@@ -2137,8 +1607,6 @@ def _add_label_texts(row: list) -> list[str]:
 
 def _should_use_add_upcharge_transform(row: list) -> bool:
     """Route only sparse percent/dollar Add upcharges — not prose notes or wood grids."""
-    if _order_form_right_panel_start(row) is not None:
-        return False
     if not _row_has_add_label(row):
         return False
     # Multi-line notes already contain wholesale $ text; leave for sanitize/prose.
@@ -2149,11 +1617,7 @@ def _should_use_add_upcharge_transform(row: list) -> bool:
         or (
             isinstance(c, (int, float))
             and not isinstance(c, bool)
-            and (
-                (0 < float(c) < 1)
-                if not _day20261129_rules()
-                else float(c) != 0.0 and abs(float(c)) < 1
-            )
+            and 0 < float(c) < 1
         )
         for c in row
     )
@@ -2222,17 +1686,6 @@ def _transform_add_upcharge_row(
     if not label:
         return []
     joined_vals = " ".join(values)
-    if values and all(v.endswith("%") for v in values):
-        if re.search(r"\badd\s*$", label, re.I):
-            return [f"{label.strip()} {joined_vals}"]
-    if values and re.search(r"\badd\s*$", label, re.I):
-        if all(v.startswith("$") for v in values) and len(values) >= 2:
-            return [label.strip()] + values
-        if len(values) == 1 and values[0].startswith("$"):
-            return [f"{label.strip()} {values[0]}"]
-        return [label.strip()] + values
-    if values and all(v.startswith("$") for v in values):
-        return [label.strip()] + values
     if re.search(r"\badd\s*$", label, re.I):
         return [f"{label} {joined_vals}"]
     return [f"{label} Add {joined_vals}"]
@@ -2284,8 +1737,6 @@ def _transform_finish_cost_row(
             spots.append(
                 SpotSample(item=label[:80] or f"col{j}", wholesale=wholesale, retail=retail)
             )
-    if len(layout.wood_cols) > 1:
-        return cells if got else []
     while cells and not cells[-1]:
         cells.pop()
     return cells if got else []
@@ -2321,14 +1772,6 @@ def _row_item_label(row: list) -> tuple[str, int]:
         s = _cell_str(c)
         if not s:
             continue
-        if j == 0 and _is_order_form_size_label(s):
-            return s.strip(), j
-        if (
-            j == 0
-            and re.fullmatch(r"[A-Z]{2,5}", s)
-            and any(_is_wholesale_price(x) for x in row[1:8])
-        ):
-            return s, j
         if re.fullmatch(r"\d+(?:\.\d+)?", s) and j > 0:
             continue
         if ITEM_CODE_RE.match(s) or (len(s) > 8 and re.search(r"\d", s)):
@@ -2451,39 +1894,8 @@ def _transform_row_prices(
             # Leave blank — do not invent a retail number for call-for cells.
             cells.append("")
             continue
-        if _day20261129_rules() and (
-            isinstance(v, (int, float))
-            and not isinstance(v, bool)
-            and abs(float(v)) < 1
-            and float(v) != 0.0
-        ):
-            cells.append(excel_percent_to_display(float(v)))
-            got_price = True
-            continue
-        if (
-            isinstance(v, (int, float))
-            and not isinstance(v, bool)
-            and float(v) == 0
-            and _day20261129_rules()
-        ):
-            cells.append("—")
-            continue
-        # Price-column cells may legitimately be 2015–2035 wholesale amounts (day pack).
-        if (
-            _day20261129_rules()
-            and isinstance(v, (int, float))
-            and not isinstance(v, bool)
-            and float(v) < 0
-        ):
-            wholesale = float(v)
-            retail = f"-{retail_price_cell(abs(wholesale), multiplier)}"
-            cells.append(retail)
-            got_price = True
-            if len(spots) < 3:
-                spots.append(
-                    SpotSample(item=label[:80] or f"col{j}", wholesale=wholesale, retail=retail)
-                )
-        elif _is_wholesale_price(v, allow_yearish=True):
+        # Price-column cells may legitimately be 2015–2035 wholesale amounts.
+        if _is_wholesale_price(v, allow_yearish=True):
             wholesale = float(v)
             retail = retail_price_cell(v, multiplier)
             cells.append(retail)
@@ -2491,17 +1903,14 @@ def _transform_row_prices(
             if len(spots) < 3:
                 spots.append(SpotSample(item=label[:80] or f"col{j}", wholesale=wholesale, retail=retail))
         else:
-            if _is_na_cell(v):
-                continue
             t = sanitize_retail_text(_cell_str(v), multiplier)
-            if t and t.upper() in {"N/A", "#N/A", "NA", "#NA"}:
-                continue
             cells.append(t if t else "")
-    while len(cells) > 1 and not cells[-1]:
+    while cells and not cells[-1]:
         cells.pop()
     if not got_price:
         return []
-    return cells
+    # Drop n/a placeholders left as blanks between size/wood prices
+    return [cells[0]] + [c for c in cells[1:] if c]
 
 
 def _labeled_cols_have_prices(
@@ -2556,12 +1965,9 @@ def _mirror_finished_cols(
                 re.search(r"\bunfinished\d*\b", s) and not re.search(r"\bfinished\b", s)
             ):
                 unfinished.add(j)
-            elif j > 0 and (
-                (
-                    re.search(r"\bfinished\b", s) and not ADD_ON_PRICE_COL_RE.search(s)
-                )
-                or re.search(r"\b(?:stain|glaz(?:e|ing)|2[\s-]?tone|paint)\b", s)
-            ):
+            elif (
+                re.search(r"\bfinished\b", s) and not ADD_ON_PRICE_COL_RE.search(s)
+            ) or re.search(r"\b(?:stain|glaz(?:e|ing)|2[\s-]?tone|paint)\b", s):
                 finished.add(j)
     labeled = finished | unfinished
     if not labeled:
@@ -2689,37 +2095,6 @@ def _has_fabric_or_option_headers(header_block: list[list], before_col: int) -> 
     return False
 
 
-def _labeled_wood_specie_price_cols(header_rows: list[list], width: int) -> set[int]:
-    """LR Prices: one column per wood species in multi-line headers."""
-    cols: set[int] = set()
-    for h in header_rows:
-        for j in range(min(width + 1, len(h))):
-            c = h[j]
-            if isinstance(c, str) and re.search(
-                r"\b(?:oak|maple|cherry|hickory|walnut|elm|qswo)\b", c, re.I
-            ):
-                cols.add(j)
-    return cols
-
-
-def _poly_regular_premium_price_cols(header_rows: list[list]) -> set[int]:
-    """Lehman's poly: Regular & Bright vs Premium Woodgrain columns."""
-    reg: int | None = None
-    prem: int | None = None
-    for h in header_rows:
-        for j, c in enumerate(h):
-            if not isinstance(c, str):
-                continue
-            s = c.lower().replace("\n", " ")
-            if re.search(r"regular", s) and re.search(r"bright", s):
-                reg = j
-            if re.search(r"premium", s) and re.search(r"woodgrain", s):
-                prem = j
-    if reg is not None and prem is not None:
-        return {reg, prem}
-    return set()
-
-
 def _leading_option_price_cols(
     rows: list[list], start: int, before_col: int
 ) -> set[int]:
@@ -2739,43 +2114,22 @@ def _infer_price_cols(rows: list[list], start: int) -> set[int]:
     cols: set[int] = set()
     # Prefer a nearby header row above the current line when present
     header_block, width = _header_block_near(rows, start)
-    if _day20261129_rules():
-        item_cols = _item_code_cols(header_block, width)
-        excluded_early = _excluded_price_header_cols(header_block, width)
-        est_band = _estimated_finished_band_cols(header_block, width)
-        if est_band and _labeled_cols_have_prices(rows, start, est_band):
-            return est_band - item_cols - excluded_early
-        only_finished = _finished_only_wood_cols(rows, start)
-        if only_finished and _labeled_cols_have_prices(rows, start, only_finished):
-            return only_finished - item_cols - excluded_early
-        poly_cols = _poly_regular_premium_price_cols(header_block)
-        if poly_cols and _labeled_cols_have_prices(rows, start, poly_cols):
-            return poly_cols - item_cols - excluded_early
-        wood_band_early = (
-            _wood_cols_before_finished_add(rows, width) - excluded_early - item_cols
-        )
-        if wood_band_early and _labeled_cols_have_prices(rows, start, wood_band_early):
-            return wood_band_early
-        specie_cols = _labeled_wood_specie_price_cols(header_block, width)
-        if len(specie_cols) >= 2 and _labeled_cols_have_prices(rows, start, specie_cols):
-            return specie_cols - item_cols - excluded_early
+    item_cols = _item_code_cols(header_block, width)
+    excluded_early = _excluded_price_header_cols(header_block, width)
+    est_band = _estimated_finished_band_cols(header_block, width)
+    if est_band and _labeled_cols_have_prices(rows, start, est_band):
+        return est_band - item_cols - excluded_early
+    only_finished = _finished_only_wood_cols(rows, start)
+    if only_finished and _labeled_cols_have_prices(rows, start, only_finished):
+        return only_finished - item_cols - excluded_early
     width = max(
         width,
         max((len(r) for r in rows[: start + 1]), default=0),
         max((len(r) for r in rows[max(0, start - 60) : start + 1]), default=0),
     )
-    item_cols = _item_code_cols(header_block, width)
     excluded = _excluded_price_header_cols(header_block, width) | _addon_cols_above(
         rows, start, width
     )
-    if _day20261129_rules():
-        hdr = _grid_price_header_row(header_block)
-        header_row = [hdr] if hdr else []
-        stone = _stone_surface_price_cols(header_row, width)
-        if stone:
-            excluded |= _dimension_measure_cols(header_row, width)
-            if _labeled_cols_have_prices(rows, start, stone):
-                return stone - item_cols - excluded
     wood_band = _wood_cols_before_finished_add(rows, width) - excluded - item_cols
     if wood_band and _labeled_cols_have_prices(rows, start, wood_band):
         return wood_band
@@ -2845,9 +2199,9 @@ def _infer_price_cols(rows: list[list], start: int) -> set[int]:
             if not isinstance(c, str):
                 continue
             s = c.lower().strip()
-            if j > 0 and re.search(r"wholesale\s*price", s):
+            if re.search(r"wholesale\s*price", s):
                 wholesale_hdr.add(j)
-            if j > 0 and re.search(r"wood\s*grain|brights", s):
+            if re.search(r"wood\s*grain|brights", s):
                 woodgrain_hdr.add(j)
     if wholesale_hdr:
         prefer = (wholesale_hdr | woodgrain_hdr) - excluded - item_cols
@@ -2910,105 +2264,6 @@ def _row_unf_fin_kind(row: list) -> str | None:
     return None
 
 
-def _order_form_right_panel_start(row: list) -> int | None:
-    """M&M-style two-up order rows: second item label around column H."""
-    if len(row) < 8:
-        return None
-    if not isinstance(row[7], str):
-        return None
-    left = _cell_str(row[0])
-    right = _cell_str(row[7]).strip()
-    if not left or not right:
-        return None
-    if _is_wholesale_price(row[7]) or re.fullmatch(r"\d+(?:\.\d+)?", right):
-        return None
-    if re.match(r"^\$", right) or right.lower() in {"qty", "price"}:
-        return None
-    right_prices = any(_is_wholesale_price(c) for c in row[7:])
-    if right_prices and right:
-        left_prices = any(_is_wholesale_price(c) for c in row[1:7])
-        if left_prices and not _is_order_form_size_label(left):
-            # M&M order form: right cell is a second product title (has size/length).
-            fabric_grade = re.match(
-                r"^(?:standard|premium|ultra|heartland)\b", right, re.I
-            )
-            if fabric_grade:
-                return None
-            if len(right) >= 8 and re.search(r"[\d'\"]", right):
-                return 7
-            if (
-                len(right) >= 10
-                and re.search(r"[A-Za-z]{4,}", right)
-                and not right.isupper()
-            ):
-                return 7
-            return None
-        return 7
-    if right and _is_order_form_size_label(left):
-        return 7
-    return None
-
-
-def _emit_wide_row(
-    row: list,
-    rows: list[list],
-    idx: int,
-    multiplier: float,
-    spots: list[SpotSample],
-    item_hint: str,
-) -> list[str] | None:
-    """Build one WIDE row if wholesale cells exist (shared path for order-form splits)."""
-    header_block, width = _header_block_near(rows, idx)
-    hdr = _grid_price_header_row(header_block)
-    header_row = [hdr] if hdr else []
-    stone_cols = _stone_surface_price_cols(header_row, width)
-    if stone_cols and any(
-        j < len(row) and _is_wholesale_price(row[j]) for j in stone_cols
-    ):
-        cells = _transform_row_prices(
-            row,
-            multiplier,
-            stone_cols,
-            spots=spots,
-            item_hint=item_hint,
-        )
-        if cells:
-            return cells
-    finish_layout = _detect_finish_cost_layout(rows, idx)
-    if finish_layout and any(_is_wholesale_price(c) for c in row):
-        return _transform_finish_cost_row(
-            row, finish_layout, multiplier, spots=spots, item_hint=item_hint
-        )
-    header_block, width = _header_block_near(rows, idx)
-    sealed_col, base_col = _sealed_or_base_headers(header_block, width)
-    if sealed_col is not None:
-        cells = _transform_sealed_or_base_row(
-            row, sealed_col, base_col, multiplier, spots=spots, item_hint=item_hint
-        )
-        if cells:
-            return cells
-    price_cols = {j for j in _infer_price_cols(rows, idx) if j < len(row)}
-    row_width = max(len(row), max((len(r) for r in rows[max(0, idx - 60) : idx + 1]), default=0))
-    addon_skip = _addon_cols_above(rows, idx, row_width)
-    use_cols = [j for j in sorted(price_cols) if j not in addon_skip] if price_cols else [
-        j for j in range(len(row)) if j not in addon_skip
-    ]
-    cells = _transform_row_prices(
-        row, multiplier, use_cols, spots=spots, item_hint=item_hint
-    )
-    if not cells and any(_is_wholesale_price(c) for c in row):
-        nums = [
-            j
-            for j, c in enumerate(row)
-            if _is_wholesale_price(c) and j not in addon_skip
-        ]
-        if nums:
-            cells = _transform_row_prices(
-                row, multiplier, nums, spots=spots, item_hint=item_hint
-            )
-    return cells if cells else None
-
-
 def _process_sheet(
     name: str,
     rows: list[list],
@@ -3025,7 +2280,6 @@ def _process_sheet(
     elif clean_name.strip().lower() not in ("wholesale", "finished wholesale"):
         out.append(ProcessedRow(RowKind.SUBHEAD, [clean_name]))
     item_hint = ""
-    order_category = ""
     last_finished_add: FinishedAddLayout | None = None
     i = 0
     while i < len(rows):
@@ -3036,24 +2290,6 @@ def _process_sheet(
             continue
         joined = clean_pdf_plain_text(" ".join(_cell_str(c) for c in row if _cell_str(c)))
         if _drop_row(row, joined):
-            i += 1
-            continue
-        if _day20261129_rules() and any(_is_na_cell(c) for c in row) and not any(
-            _is_wholesale_price(c) for c in row
-        ):
-            opt_frac = [
-                c
-                for c in row
-                if isinstance(c, (int, float))
-                and not isinstance(c, bool)
-                and float(c) != 0.0
-                and abs(float(c)) < 1
-            ]
-            if not opt_frac and not any(_is_percent_token(c) for c in row):
-                i += 1
-                continue
-        first_cell = _cell_str(row[0]) if row else ""
-        if re.fullmatch(r"item\s*(?:#|no\.?|number)", first_cell, re.I):
             i += 1
             continue
         if re.search(r"\b(unfinished|deduct\s+\d+\s*%).*unfinished", joined, re.I):
@@ -3128,12 +2364,7 @@ def _process_sheet(
                 row, multiplier, spots=spots, item_hint=item_hint
             )
             if cells:
-                if len(cells) >= 2 and any(
-                    c.startswith("$") for c in cells[1:]
-                ):
-                    out.append(ProcessedRow(RowKind.WIDE, cells[:5]))
-                else:
-                    out.append(ProcessedRow(RowKind.PROSE, cells[:4]))
+                out.append(ProcessedRow(RowKind.PROSE, cells[:4]))
                 i += 1
                 continue
         # Pure Add label with no adjacent value and no embedded $ — omit so the
@@ -3155,119 +2386,7 @@ def _process_sheet(
         ):
             i += 1
             continue
-        if _day20261129_rules():
-            cat_band = sanitize_retail_text(_cell_str(row[0]), multiplier)
-            if (
-                cat_band
-                and 4 <= len(cat_band) <= 48
-                and cat_band not in {"Large", "Small", "Medium"}
-                and not any(_is_wholesale_price(c) for c in row)
-                and not ITEM_CODE_RE.match(cat_band.strip())
-                and not re.search(
-                    r"quick\s+ship|only\s+available|note\b|please\s+read",
-                    cat_band,
-                    re.I,
-                )
-                and not (
-                    re.fullmatch(r"[A-Z][A-Z0-9-]{1,8}", cat_band)
-                    and cat_band.isupper()
-                )
-            ):
-                order_category = cat_band
-                notes = [
-                    sanitize_retail_text(_cell_str(c), multiplier)
-                    for c in row[1:]
-                    if _cell_str(c) and not _is_wholesale_price(c)
-                ]
-                note_cells = [n for n in notes if n and len(n) > 2 and n != cat_band]
-                out.append(
-                    ProcessedRow(
-                        RowKind.PROSE,
-                        [cat_band] + note_cells[:3] if note_cells else [cat_band],
-                    )
-                )
-                i += 1
-                continue
-        panel_at = (
-            _order_form_right_panel_start(row) if _day20261129_rules() else None
-        )
-        if panel_at is not None:
-            left = row[:panel_at]
-            right = [row[panel_at]] + list(row[panel_at + 1 :])
-            left_emitted = False
-            left_label, _ = _row_item_label(left)
-            right_hint = item_hint
-            left_hint = item_hint
-            if order_category and _is_order_form_size_label(left_label):
-                left_hint = order_category
-            for part, hint, is_left in (
-                (left, left_hint, True),
-                (right, right_hint, False),
-            ):
-                cells = _emit_wide_row(
-                    part, rows, i, multiplier, spots=spots, item_hint=hint
-                )
-                if cells:
-                    if is_left and order_category:
-                        cells = _normalize_order_form_wide(cells, order_category)
-                    out.append(ProcessedRow(RowKind.WIDE, cells))
-                    if is_left:
-                        left_emitted = True
-            cat = sanitize_retail_text(_cell_str(row[0]), multiplier)
-            if (
-                cat
-                and not any(_is_wholesale_price(c) for c in left)
-                and len(cat) >= 3
-                and cat not in {"Large", "Small", "Medium"}
-            ):
-                if not left_emitted:
-                    out.append(ProcessedRow(RowKind.PROSE, [cat]))
-                order_category = cat
-            i += 1
-            continue
         label_early, _ = _row_item_label(row)
-        opt_pcts = [
-            str(c).strip()
-            for c in row[1:]
-            if _is_percent_token(c)
-        ]
-        if label_early and opt_pcts and not any(_is_wholesale_price(c) for c in row):
-            out.append(ProcessedRow(RowKind.WIDE, [label_early, opt_pcts[0]]))
-            i += 1
-            continue
-        fracs: list[float] = []
-        if _day20261129_rules():
-            fracs = [
-                float(c)
-                for c in row
-                if isinstance(c, (int, float))
-                and not isinstance(c, bool)
-                and float(c) != 0.0
-                and abs(float(c)) < 1
-                and not _is_percent_token(c)
-            ]
-        has_wholesale = any(_is_wholesale_price(c) for c in row)
-        if fracs and not has_wholesale and label_early:
-            code0 = sanitize_retail_text(_cell_str(row[0]), multiplier)
-            desc = sanitize_retail_text(label_early, multiplier)
-            if (
-                code0
-                and re.fullmatch(r"[A-Z][A-Z0-9-]{1,8}", code0)
-                and desc
-                and desc.casefold() != code0.casefold()
-            ):
-                label_cell = f"{code0} {desc}".strip()
-            else:
-                label_cell = desc or code0
-            if label_cell:
-                out.append(
-                    ProcessedRow(
-                        RowKind.WIDE,
-                        [label_cell, excel_percent_to_display(fracs[0])],
-                    )
-                )
-                i += 1
-                continue
         # Option notes are prose with embedded $ text. Rows that also carry
         # numeric wholesale cells (Hardwood XX Add grids) must keep the price path.
         if _is_option_note_row(row, label_early) and not any(
@@ -3351,26 +2470,6 @@ def _process_sheet(
                 out.append(ProcessedRow(RowKind.WIDE, cells))
                 i += 1
                 continue
-        header_block_stone, width_stone = _header_block_near(rows, i)
-        hdr_stone = _grid_price_header_row(header_block_stone)
-        if _day20261129_rules():
-            stone_cols = _stone_surface_price_cols(
-                [hdr_stone] if hdr_stone else [], width_stone
-            )
-            if stone_cols and any(
-                j < len(row) and _is_wholesale_price(row[j]) for j in stone_cols
-            ):
-                cells = _transform_row_prices(
-                    row,
-                    multiplier,
-                    sorted(stone_cols),
-                    spots=spots,
-                    item_hint=item_hint,
-                )
-                if cells:
-                    out.append(ProcessedRow(RowKind.WIDE, cells))
-                    i += 1
-                    continue
         finish_layout = _detect_finish_cost_layout(rows, i)
         if finish_layout and any(_is_wholesale_price(c) for c in row):
             cells = _transform_finish_cost_row(
@@ -3437,8 +2536,6 @@ def _process_sheet(
                     row, multiplier, nums, spots=spots, item_hint=item_hint
                 )
         if cells:
-            if order_category:
-                cells = _normalize_order_form_wide(cells, order_category)
             out.append(ProcessedRow(RowKind.WIDE, cells))
             i += 1
             continue
@@ -3452,8 +2549,6 @@ def _process_sheet(
             if nums:
                 cells = _transform_row_prices(row, multiplier, nums, spots=spots, item_hint=label)
                 if cells:
-                    if order_category:
-                        cells = _normalize_order_form_wide(cells, order_category)
                     out.append(ProcessedRow(RowKind.WIDE, cells))
                     item_hint = label
                     i += 1
@@ -3568,7 +2663,7 @@ def process_countryside_rustic_workbook(
 def luxhome_has_finished_products(path: Path) -> bool:
     sheets = load_workbook_sheets(path)
     for name, rows in sheets.items():
-        if _skip_viztech_sheet_name(name) or UNFINISHED_SHEET_RE.search(name):
+        if SKIP_SHEET_RE.search(name) or UNFINISHED_SHEET_RE.search(name):
             continue
         for row in rows[:200]:
             if any(_is_wholesale_price(c) for c in row):
@@ -3638,17 +2733,7 @@ def _prefer_wholesale_sheet_names(
         master_has = any(
             _is_wholesale_price(c) for row in sheets[master_name] for c in row[1:]
         )
-        prices_codes = sum(
-            1
-            for row in sheets[prices_name]
-            if row
-            and isinstance(row[0], str)
-            and ITEM_CODE_RE.match(row[0].strip())
-        )
-        if prices_codes >= 5:
-            skip.add(master_name)
-            skip.discard(prices_name)
-        elif master_has and not prices_has:
+        if master_has and not prices_has:
             skip.add(prices_name)
         else:
             skip.add(master_name)
@@ -3698,83 +2783,78 @@ def process_viztech_workbook(
     multiplier: float = MULTIPLIER_DEFAULT,
     builder_name: str | None = None,
 ) -> ViztechBuildResult:
-    profile_tok = _maybe_set_day_profile(builder_name)
-    try:
-        if re.search(r"markup-calculator", path.name, re.I):
-            return process_countryside_rustic_workbook(path, multiplier=multiplier)
-        sheets = load_workbook_sheets(path)
-        if any(_unfinished_only_sheet(rows) for rows in sheets.values()):
-            return ViztechBuildResult(
-                [],
-                [],
-                list(sheets.keys()),
-                [f"Unfinished-only wholesale prices in {path.name}"],
+    if re.search(r"markup-calculator", path.name, re.I):
+        return process_countryside_rustic_workbook(path, multiplier=multiplier)
+    sheets = load_workbook_sheets(path)
+    if any(_unfinished_only_sheet(rows) for rows in sheets.values()):
+        return ViztechBuildResult(
+            [],
+            [],
+            list(sheets.keys()),
+            [f"Unfinished-only wholesale prices in {path.name}"],
+        )
+    spots: list[SpotSample] = []
+    skipped: list[str] = []
+    out: list[ProcessedRow] = []
+    has_grid = False
+    markup_calc_only = False
+    prefer_skip = _prefer_wholesale_sheet_names(sheets)
+
+    for name, rows in sheets.items():
+        if SKIP_SHEET_RE.search(name):
+            skipped.append(name)
+            continue
+        if name in prefer_skip:
+            skipped.append(name)
+            continue
+        if UNFINISHED_SHEET_RE.search(name):
+            skipped.append(name)
+            continue
+        if re.search(r"\bretail\b", name, re.I) and not re.search(r"\bwholesale\b", name, re.I):
+            skipped.append(name)
+            continue
+        if not rows or not any(any(c not in (None, "") for c in r) for r in rows):
+            skipped.append(name)
+            continue
+        if _unfinished_only_sheet(rows):
+            skipped.append(name)
+            continue
+        if _markup_calculator_without_finished(rows):
+            # HW Chair Catalog: unfinished bases + optional finish adder, no finished grid
+            skipped.append(name)
+            markup_calc_only = True
+            continue
+        # Hillside: skip INDEX / approximate finishing-cost sheets (page #s / add-ons)
+        head = " ".join(
+            _cell_str(c)
+            for row in rows[:6]
+            for c in row
+            if _cell_str(c)
+        ).lower()
+        if re.match(r"^\s*index\b", head) or head.strip().startswith("index"):
+            skipped.append(name)
+            continue
+        if re.search(
+            r"approximate\s+(?:unfinished\s+and\s+)?(?:finished\s+)?(?:prices|finishing\s+costs?)",
+            head,
+        ):
+            skipped.append(name)
+            continue
+        before = len(out)
+        out.extend(_process_sheet(name, rows, multiplier=multiplier, spots=spots))
+        if len(out) > before:
+            has_grid = True
+
+    if not has_grid:
+        reason = f"No price grid in {path.name}"
+        if markup_calc_only:
+            reason = (
+                f"No finished prices (markup calculator / unfinished bases only) "
+                f"in {path.name}"
             )
-        spots: list[SpotSample] = []
-        skipped: list[str] = []
-        out: list[ProcessedRow] = []
-        has_grid = False
-        markup_calc_only = False
-        prefer_skip = _prefer_wholesale_sheet_names(sheets)
+        return ViztechBuildResult([], spots, skipped, [reason])
 
-        for name, rows in sheets.items():
-            if _skip_viztech_sheet_name(name):
-                skipped.append(name)
-                continue
-            if name in prefer_skip:
-                skipped.append(name)
-                continue
-            if UNFINISHED_SHEET_RE.search(name):
-                skipped.append(name)
-                continue
-            if re.search(r"\bretail\b", name, re.I) and not re.search(r"\bwholesale\b", name, re.I):
-                skipped.append(name)
-                continue
-            if not rows or not any(any(c not in (None, "") for c in r) for r in rows):
-                skipped.append(name)
-                continue
-            if _unfinished_only_sheet(rows):
-                skipped.append(name)
-                continue
-            if _markup_calculator_without_finished(rows):
-                # HW Chair Catalog: unfinished bases + optional finish adder, no finished grid
-                skipped.append(name)
-                markup_calc_only = True
-                continue
-            # Hillside: skip INDEX / approximate finishing-cost sheets (page #s / add-ons)
-            head = " ".join(
-                _cell_str(c)
-                for row in rows[:6]
-                for c in row
-                if _cell_str(c)
-            ).lower()
-            if re.match(r"^\s*index\b", head) or head.strip().startswith("index"):
-                skipped.append(name)
-                continue
-            if re.search(
-                r"approximate\s+(?:unfinished\s+and\s+)?(?:finished\s+)?(?:prices|finishing\s+costs?)",
-                head,
-            ):
-                skipped.append(name)
-                continue
-            before = len(out)
-            out.extend(_process_sheet(name, rows, multiplier=multiplier, spots=spots))
-            if len(out) > before:
-                has_grid = True
-
-        if not has_grid:
-            reason = f"No price grid in {path.name}"
-            if markup_calc_only:
-                reason = (
-                    f"No finished prices (markup calculator / unfinished bases only) "
-                    f"in {path.name}"
-                )
-            return ViztechBuildResult([], spots, skipped, [reason])
-
-        return ViztechBuildResult(collapse_blank_rows(out), spots, skipped, [])
-    finally:
-        if profile_tok is not None:
-            _viztech_builder_profile.reset(profile_tok)
+    return ViztechBuildResult(collapse_blank_rows(out), spots, skipped, [])
 
 
 def merge_builder_files(
@@ -3783,7 +2863,12 @@ def merge_builder_files(
     builder_name: str,
     multiplier: float,
 ) -> ViztechBuildResult:
-    profile_tok = _maybe_set_day_profile(builder_name)
+    from scripts import viztech_day20261129 as day_pack
+
+    if day_pack.is_day_pack_builder(builder_name):
+        return day_pack.merge_builder_files(
+            paths, builder_name=builder_name, multiplier=multiplier
+        )
     key = builder_name.casefold()
     if key == "kountry knob tables":
         mains = [p for p in paths if re.search(r"KKT_Pricelist", p.name, re.I)]
@@ -3797,8 +2882,6 @@ def merge_builder_files(
             or ("luxhome" in p.name.lower() and luxhome_has_finished_products(p))
         ]
         if not paths:
-            if profile_tok is not None:
-                _viztech_builder_profile.reset(profile_tok)
             return ViztechBuildResult([], [], [], ["No finished price file for AJ's Furniture"])
     warnings: list[str] = []
     # Hershy Way: Internet list overlaps Cyp/Eclipse and is older (page ~2026-02-16 vs
@@ -3849,17 +2932,9 @@ def merge_builder_files(
 
     data_rows = [r for r in all_rows if r.kind not in (RowKind.TITLE, RowKind.SECTION)]
     if len(all_rows) <= 1 or not data_rows:
-        if profile_tok is not None:
-            _viztech_builder_profile.reset(profile_tok)
         return ViztechBuildResult([], spots, skipped, warnings + ["No content after merge"])
 
-    try:
-        return ViztechBuildResult(
-            collapse_blank_rows(all_rows), spots[:3], skipped, warnings
-        )
-    finally:
-        if profile_tok is not None:
-            _viztech_builder_profile.reset(profile_tok)
+    return ViztechBuildResult(collapse_blank_rows(all_rows), spots[:3], skipped, warnings)
 
 
 def viztech_forbidden(rows: list[ProcessedRow]) -> list[str]:
