@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import date as _date_cls
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Callable
 import openpyxl
@@ -61,10 +62,13 @@ MAPLE_HILL_COVER_MONTH_YEAR_RE = re.compile(
     r"October|November|December)\s+(20\d{2})",
     re.I,
 )
-# Data rows: true oak base in column E; wood premiums are fixed per header layout.
+# C-layout (item in col C): true oak base in E; wood prices in F/H/J/L.
 MAPLE_HILL_WOOD_PREMIUMS: tuple[float, ...] = (0.0, 0.05, 0.12, 0.30)
-MAPLE_HILL_WOOD_PRICE_COLS: tuple[int, ...] = (5, 7, 9, 11)
-MAPLE_HILL_BASE_COL = 4
+MAPLE_HILL_C_BASE_COL = 4
+MAPLE_HILL_C_WOOD_PRICE_COLS: tuple[int, ...] = (5, 7, 9, 11)
+# A-layout (item in col A/B): true oak base in C; wood prices in D/F/H/J.
+MAPLE_HILL_A_BASE_COL = 2
+MAPLE_HILL_A_WOOD_PRICE_COLS: tuple[int, ...] = (3, 5, 7, 9)
 
 # Legacy site entry uses a different workbook layout (meadow_wood_book), not Viztech MLWP.
 MEADOW_WOOD_EXISTING_NAME = "Meadow Wood"
@@ -128,16 +132,41 @@ def _strip_unfinished_column_values(rows: list[list]) -> list[list]:
     return out
 
 
-def _maple_hill_row_has_item_code(row: list) -> bool:
-    if len(row) < 3:
+def _maple_hill_cell_is_item_code(cell: object) -> bool:
+    if not isinstance(cell, str) or not cell.strip():
         return False
-    item = row[2]
-    if not isinstance(item, str) or not item.strip():
-        return False
-    s = item.strip()
+    s = cell.strip()
     if ITEM_CODE_RE.match(s):
         return True
     return bool(re.match(r"^HS[\s-]", s, re.I))
+
+
+def _maple_hill_item_code_col(row: list) -> int | None:
+    """Item codes may sit in column A, B, or C depending on the page layout."""
+    for j in (0, 1, 2):
+        if j < len(row) and _maple_hill_cell_is_item_code(row[j]):
+            return j
+    return None
+
+
+def _maple_hill_row_has_item_code(row: list) -> bool:
+    return _maple_hill_item_code_col(row) is not None
+
+
+def _maple_hill_layout_cols(row: list) -> tuple[int, tuple[int, ...]] | None:
+    code_col = _maple_hill_item_code_col(row)
+    if code_col is None:
+        return None
+    if code_col <= 1:
+        return MAPLE_HILL_A_BASE_COL, MAPLE_HILL_A_WOOD_PRICE_COLS
+    return MAPLE_HILL_C_BASE_COL, MAPLE_HILL_C_WOOD_PRICE_COLS
+
+
+def quantize_maple_hill_wholesale(base: float, premium: float) -> float:
+    """Whole-dollar oak base × (1+premium), quantized to cents before ceil(×2.7)."""
+    b = Decimal(str(base))
+    p = Decimal(str(premium))
+    return float((b * (Decimal("1") + p)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def _prepare_maple_hill_rows(rows: list[list]) -> list[list]:
@@ -145,17 +174,19 @@ def _prepare_maple_hill_rows(rows: list[list]) -> list[list]:
     out: list[list] = []
     for row in rows:
         new = list(row)
-        if _maple_hill_row_has_item_code(new):
-            base = new[MAPLE_HILL_BASE_COL] if len(new) > MAPLE_HILL_BASE_COL else None
-            if _is_wholesale_price(base) and isinstance(base, (int, float)) and not isinstance(base, bool):
-                b = float(base)
-                for price_col, prem in zip(
-                    MAPLE_HILL_WOOD_PRICE_COLS, MAPLE_HILL_WOOD_PREMIUMS, strict=True
-                ):
-                    while len(new) <= price_col:
-                        new.append(None)
-                    new[price_col] = b * (1.0 + prem)
-                new[MAPLE_HILL_BASE_COL] = None
+        layout = _maple_hill_layout_cols(new)
+        if layout is None:
+            out.append(new)
+            continue
+        base_col, price_cols = layout
+        base = new[base_col] if len(new) > base_col else None
+        if _is_wholesale_price(base) and isinstance(base, (int, float)) and not isinstance(base, bool):
+            b = float(base)
+            for price_col, prem in zip(price_cols, MAPLE_HILL_WOOD_PREMIUMS, strict=True):
+                while len(new) <= price_col:
+                    new.append(None)
+                new[price_col] = quantize_maple_hill_wholesale(b, prem)
+            new[base_col] = None
         out.append(new)
     return out
 
@@ -199,7 +230,7 @@ def _prepare_meadow_lane_furniture_rows(rows: list[list]) -> list[list]:
         new = list(row)
         true_cols = [j for j in range(9, min(13, len(new))) if _is_wholesale_price(new[j])]
         if len(true_cols) >= 3:
-            for j in range(4, min(9, len(new))):
+            for j in range(2, min(9, len(new))):
                 if _is_wholesale_price(new[j]):
                     new[j] = None
         out.append(new)
@@ -242,11 +273,16 @@ def _fix_forced_price_rows(
     *,
     source_key: Callable[[list], str],
     row_pred: Callable[[list], bool],
-    price_cols: tuple[int, ...],
+    price_cols_for_row: Callable[[list], tuple[int, ...] | None],
 ) -> list[ProcessedRow]:
     sources: dict[str, list] = {}
     for row in work:
         if not row_pred(row):
+            continue
+        cols = price_cols_for_row(row)
+        if not cols or not any(
+            j < len(row) and _is_wholesale_price(row[j]) for j in cols
+        ):
             continue
         key = source_key(row)
         if key:
@@ -260,8 +296,12 @@ def _fix_forced_price_rows(
         if src is None:
             out.append(pr)
             continue
+        cols = price_cols_for_row(src)
+        if not cols:
+            out.append(pr)
+            continue
         cells = _transform_row_prices(
-            src, multiplier, price_cols, spots=spots, item_hint=""
+            src, multiplier, cols, spots=spots, item_hint=""
         )
         if cells:
             out.append(ProcessedRow(RowKind.WIDE, cells))
@@ -271,9 +311,17 @@ def _fix_forced_price_rows(
 
 
 def _maple_hill_source_key(row: list) -> str:
-    if len(row) > 2 and isinstance(row[2], str):
-        return _normalize_item_key(row[2])
-    return ""
+    j = _maple_hill_item_code_col(row)
+    if j is None:
+        return ""
+    return _normalize_item_key(_cell_str(row[j]))
+
+
+def _maple_hill_price_cols_for_row(row: list) -> tuple[int, ...] | None:
+    layout = _maple_hill_layout_cols(row)
+    if layout is None:
+        return None
+    return layout[1]
 
 
 def _maple_lane_source_key(row: list) -> str:
@@ -333,7 +381,7 @@ def _process_workbook_day(
                 spots,
                 source_key=_maple_hill_source_key,
                 row_pred=_maple_hill_row_has_item_code,
-                price_cols=MAPLE_HILL_WOOD_PRICE_COLS,
+                price_cols_for_row=_maple_hill_price_cols_for_row,
             )
         elif key == "maple lane woodshop" and name.strip().casefold() == "wholesale":
             chunk = _fix_forced_price_rows(
@@ -345,7 +393,7 @@ def _process_workbook_day(
                 row_pred=lambda r: bool(
                     r and isinstance(r[0], str) and MAPLE_LANE_CODE_ROW_RE.match(r[0].strip())
                 ),
-                price_cols=MAPLE_LANE_DINER_PRICE_COLS,
+                price_cols_for_row=lambda _r: MAPLE_LANE_DINER_PRICE_COLS,
             )
         out.extend(chunk)
         if len(out) > before:
@@ -429,6 +477,114 @@ def _maple_hill_cover_date(path: Path) -> _date_cls | None:
         return None
     finally:
         wb.close()
+
+
+def maple_hill_retail_mismatch_count(path: Path, *, multiplier: float = MULTIPLIER_DEFAULT) -> int:
+    """Compare every Maple Hill item row's four wood retails to base×(1+premium)×multiplier."""
+    from scripts.pricing_lib import retail_whole_dollar
+
+    sheets = load_workbook_sheets(path)
+    rows_out: list[ProcessedRow] = []
+    for name, rows in sheets.items():
+        if MAPLE_HILL_EXTRA_SKIP_RE.search(name):
+            continue
+        if not MAPLE_HILL_PAGE_SHEET_RE.search(name) and name.strip().casefold() not in {
+            "options for home office",
+        }:
+            continue
+        work = _prepare_maple_hill_rows(rows)
+        chunk = _process_sheet(name, work, multiplier=multiplier, spots=[])
+        chunk = _fix_forced_price_rows(
+            chunk,
+            work,
+            multiplier,
+            [],
+            source_key=_maple_hill_source_key,
+            row_pred=_maple_hill_row_has_item_code,
+            price_cols_for_row=_maple_hill_price_cols_for_row,
+        )
+        rows_out.extend(chunk)
+    expected: dict[str, list[int]] = {}
+    for _name, rows in sheets.items():
+        if MAPLE_HILL_EXTRA_SKIP_RE.search(_name):
+            continue
+        if not MAPLE_HILL_PAGE_SHEET_RE.search(_name) and _name.strip().casefold() not in {
+            "options for home office",
+        }:
+            continue
+        for row in rows:
+            layout = _maple_hill_layout_cols(row)
+            if layout is None:
+                continue
+            base_col, _price_cols = layout
+            base = row[base_col] if len(row) > base_col else None
+            if not _is_wholesale_price(base):
+                continue
+            key = _maple_hill_source_key(row)
+            if not key:
+                continue
+            b = float(base)
+            expected[key] = [
+                retail_whole_dollar(quantize_maple_hill_wholesale(b, prem), multiplier)
+                for prem in MAPLE_HILL_WOOD_PREMIUMS
+            ]
+    mism = 0
+    for pr in rows_out:
+        if pr.kind != RowKind.WIDE or not pr.cells:
+            continue
+        key = _normalize_item_key(pr.cells[0])
+        exp = expected.get(key)
+        if not exp:
+            continue
+        got = [int(c.replace("$", "").replace(",", "")) for c in pr.cells if str(c).startswith("$")]
+        if got != exp:
+            mism += 1
+    return mism
+
+
+def meadow_lane_furniture_retail_mismatch_count(
+    path: Path, *, multiplier: float = MULTIPLIER_DEFAULT
+) -> int:
+    """MLF: prepared J–M rows must retail-match source; no dimension-as-price."""
+    from scripts.pricing_lib import retail_whole_dollar
+
+    sheets = load_workbook_sheets(path)
+    mism = 0
+    for _name, rows in sheets.items():
+        if _should_skip_sheet_day(_name, builder_key="meadow lane furniture"):
+            continue
+        work = _prepare_meadow_lane_furniture_rows(rows)
+        for raw, prep in zip(rows, work):
+            cols = tuple(
+                j for j in range(9, min(13, len(prep))) if _is_wholesale_price(prep[j])
+            )
+            if len(cols) < 3:
+                continue
+            exp = [retail_whole_dollar(float(prep[j]), multiplier) for j in cols]
+            dim_ret: list[int] = []
+            for j in (2, 3, 4):
+                if (
+                    j < len(raw)
+                    and isinstance(raw[j], (int, float))
+                    and not isinstance(raw[j], bool)
+                ):
+                    dim_ret.append(retail_whole_dollar(float(raw[j]), multiplier))
+            cells = _transform_row_prices(
+                prep, multiplier, cols, spots=[], item_hint=""
+            )
+            if not cells:
+                mism += 1
+                continue
+            got = [
+                int(c.replace("$", "").replace(",", ""))
+                for c in cells
+                if str(c).startswith("$")
+            ]
+            if got != exp:
+                mism += 1
+            elif any(d in got for d in dim_ret):
+                mism += 1
+    return mism
 
 
 def infer_for_viztech_files(files: list[Path]) -> _date_cls | None:

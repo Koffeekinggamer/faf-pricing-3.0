@@ -11,6 +11,7 @@ from scripts.dealer_book import RowKind
 from scripts.pricing_lib import retail_whole_dollar
 from scripts.viztech_day20261130 import (
     DAY20261130_PROFILE_BUILDERS,
+    _maple_hill_item_code_col,
     _maple_hill_row_has_item_code,
     _meadow_lane_wood_unfinished_start,
     _prepare_maple_hill_rows,
@@ -18,7 +19,10 @@ from scripts.viztech_day20261130 import (
     _strip_unfinished_column_values,
     infer_for_viztech_files,
     is_day_pack_builder,
+    maple_hill_retail_mismatch_count,
+    meadow_lane_furniture_retail_mismatch_count,
     meadow_lane_wood_is_same_as_meadow_wood,
+    quantize_maple_hill_wholesale,
     uses_compact_first_page,
 )
 
@@ -52,19 +56,51 @@ def test_maple_hill_base_times_premium_not_markup_factor():
     assert out[1][4] is None
     assert out[1][5] == 100.0
     assert out[1][7] == 105.0
-    assert out[1][9] == pytest.approx(112.0)
-    assert out[1][11] == pytest.approx(130.0)
+    assert out[1][9] == quantize_maple_hill_wholesale(100.0, 0.12)
+    assert out[1][11] == quantize_maple_hill_wholesale(100.0, 0.30)
     assert _r(100.0) == _r(out[1][5])
     assert _r(105.0) == _r(out[1][7])
 
 
-def test_mlf_true_band_only_look_alike():
+def test_maple_hill_col_a_layout_look_alike():
     rows = [
-        ["B-00", "Nightstand", "21", "23", 28, 222, 244, 261, 273, 100.0, 110.0, 118.0, 123.0],
+        ["Item #", "Description", 0, None, 0.05, None, 0.12],
+        ["KT-9999", "Sample bookcase", 430.0, 465.0, None, 488.0, None, 521.0],
+    ]
+    assert _maple_hill_item_code_col(rows[1]) == 0
+    out = _prepare_maple_hill_rows(rows)
+    assert out[1][2] is None
+    assert out[1][3] == 430.0
+    assert out[1][5] == quantize_maple_hill_wholesale(430.0, 0.05)
+    assert retail_whole_dollar(out[1][7], 2.7) == retail_whole_dollar(quantize_maple_hill_wholesale(430.0, 0.12), 2.7)
+
+
+def test_maple_hill_12pct_float_ceil_hs_9241_look_alike():
+    w = quantize_maple_hill_wholesale(1125.0, 0.12)
+    assert w == 1260.0
+    assert retail_whole_dollar(w, 2.7) == 3402
+    assert math.ceil(1125.0 * 1.12 * 2.7) == 3403
+
+
+def test_mlf_numeric_width_not_wholesale_look_alike():
+    rows = [
+        ["B-01", "Nightstand", 21.5, 24, 28, 282, 311, 333, 347, 282.45, 310.695, 333.291, 347.4135],
     ]
     out = _prepare_meadow_lane_furniture_rows(rows)
+    assert out[0][2] is None
+    assert out[0][3] is None
     assert out[0][4] is None
-    assert out[0][5] is None
+    assert out[0][9] == 282.45
+
+
+def test_mlf_string_dimensions_preserved_look_alike():
+    rows = [
+        ["B-00", "Nightstand", "21 ½", "23 ½", 28, 222, 244, 261, 273, 100.0, 110.0, 118.0, 123.0],
+    ]
+    out = _prepare_meadow_lane_furniture_rows(rows)
+    assert out[0][2] == "21 ½"
+    assert out[0][3] == "23 ½"
+    assert out[0][4] is None
     assert out[0][9] == 100.0
 
 
@@ -118,6 +154,20 @@ def test_mlf_skip_sheet_names_match_manifest():
     for name in ("notes", "Tax", "formula", "formula 2", "Cr Apl", "FRONT COVER", "page 5"):
         assert MLF_SKIP_SHEET_RE.search(name.strip())
     assert not MLF_SKIP_SHEET_RE.search("bradford")
+
+
+def test_maple_hill_and_mlf_formula_selfcheck_zero_mismatches_when_upload_present():
+    src = Path("/tmp/p3src/day20261130_v2")
+    if not src.is_dir():
+        pytest.skip("upload dir not present")
+    mh = src / "maple-hill__MHW_2026_Pricelist_0526-1.xlsx"
+    mlf = src / "meadow-lane-furniture__MLF_2026_Pricelist_1126.xlsx"
+    if not mh.is_file() or not mlf.is_file():
+        pytest.skip("workbooks missing")
+    mh_m = maple_hill_retail_mismatch_count(mh)
+    mlf_m = meadow_lane_furniture_retail_mismatch_count(mlf)
+    assert mh_m == 0, f"Maple Hill formula mismatches: {mh_m}"
+    assert mlf_m == 0, f"MLF formula mismatches: {mlf_m}"
 
 
 def test_day20261130_full_pricing_matches_upload_when_present():
