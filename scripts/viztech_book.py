@@ -2863,6 +2863,12 @@ def merge_builder_files(
     builder_name: str,
     multiplier: float,
 ) -> ViztechBuildResult:
+    from scripts import viztech_day20261129 as day_pack
+
+    if day_pack.is_day_pack_builder(builder_name):
+        return day_pack.merge_builder_files(
+            paths, builder_name=builder_name, multiplier=multiplier
+        )
     key = builder_name.casefold()
     if key == "kountry knob tables":
         mains = [p for p in paths if re.search(r"KKT_Pricelist", p.name, re.I)]
