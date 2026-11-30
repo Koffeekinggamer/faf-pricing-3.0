@@ -9,11 +9,15 @@ from scripts.dealer_book import ProcessedRow, RowKind
 from scripts.pricing_lib import retail_whole_dollar
 from scripts.pdf_builder import build_retail_pdf_processed
 from scripts.viztech_book import (
+    DAY20261129_PROFILE_BUILDERS,
     SKIP_SHEET_RE,
+    _builder_in_day_profile,
     _detect_finish_cost_layout,
     _drop_row,
+    _eval_round_product_formulas,
     _eval_vlookup_formulas,
     _is_na_cell,
+    _is_wholesale_price,
     _order_form_right_panel_start,
     _process_sheet,
     _stone_surface_price_cols,
@@ -23,9 +27,84 @@ from scripts.viztech_book import (
     section_title_from_path,
 )
 
+EXPECTED_DAY_PROFILE_BUILDERS = frozenset(
+    {
+        "Legendary Hardwoods",
+        "Lehman's Lawn Furniture",
+        "LR Furniture",
+        "M&M Enterprises",
+    }
+)
+
+JERICHO_MASTER_MAIN_SNAPSHOT = [
+    ("SUBHEAD", ["Master"]),
+    (
+        "WIDE",
+        [
+            "M38",
+            "Small Wedge Table",
+            '10" front x 18" back',
+            "$435",
+            "$500",
+            "$522",
+            "$543",
+            "$586",
+            "$630",
+        ],
+    ),
+]
+
 
 def _r(wholesale: float) -> str:
     return f"${retail_whole_dollar(wholesale, 2.7):,}"
+
+
+def test_day_profile_builder_allowlist_is_exact():
+    assert DAY20261129_PROFILE_BUILDERS == EXPECTED_DAY_PROFILE_BUILDERS
+    for name in EXPECTED_DAY_PROFILE_BUILDERS:
+        assert _builder_in_day_profile(name)
+    assert not _builder_in_day_profile("Jericho Woodworking")
+
+
+def test_wholesale_extensions_only_under_day_profile():
+    assert not _is_wholesale_price(-10)
+    assert not _is_wholesale_price(0.08)
+    with day20261129_rules_context("LR Furniture"):
+        assert _is_wholesale_price(-10)
+        assert not _is_wholesale_price(0.08)
+
+
+def test_jericho_parse_matches_main_without_profile():
+    headers = [
+        [None, None, "Size", "Oak", "Br. Maple", "RQSWO", "Ash", "Alder", "QSWO", "Finished\nPrices\nAdd"],
+        ["Item No.", "Description", None, None, "Sap Cherry", None, None, None, None, None],
+        [None, None, None, None, 1.15, 1.2, 1.25, 1.35, 1.45, None],
+    ]
+    master_rows = headers + [
+        ["M38", "Small Wedge Table", '10" front x 18" back', 161, None, None, None, None, None, 33],
+        ["    Tables"],
+    ]
+    formulas = [[None] * 10 for _ in headers] + [
+        [
+            None,
+            None,
+            None,
+            None,
+            "=ROUND(D4*$E$3,0)",
+            "=ROUND(D4*$F$3,0)",
+            "=ROUND(D4*$G$3,0)",
+            "=ROUND(D4*$H$3,0)",
+            "=ROUND(D4*$I$3,0)",
+            None,
+        ],
+        [None] * 10,
+    ]
+    _eval_round_product_formulas(
+        master_rows, formulas, sheet_name="Master", cross={"Master": master_rows}
+    )
+    out = _process_sheet("Master", master_rows, multiplier=2.7, spots=[])
+    snap = [(r.kind.name, list(r.cells)) for r in out]
+    assert snap == JERICHO_MASTER_MAIN_SNAPSHOT
 
 
 def test_finish_charge_composes_wood_plus_add():

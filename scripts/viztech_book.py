@@ -11,29 +11,16 @@ from typing import Any, Iterable
 
 DAY20261129_PROFILE_BUILDERS = frozenset(
     {
-        "legendary crafts",
-        "lehman furniture",
-        "lr furniture",
-        "m&m enterprises",
+        "Legendary Hardwoods",
+        "Lehman's Lawn Furniture",
+        "LR Furniture",
+        "M&M Enterprises",
     }
 )
 
 _viztech_builder_profile: ContextVar[str | None] = ContextVar(
     "viztech_builder_profile", default=None
 )
-
-
-def _day20261129_rules() -> bool:
-    name = _viztech_builder_profile.get()
-    return bool(name) and name.casefold() in DAY20261129_PROFILE_BUILDERS
-
-
-def _maybe_set_day_profile(builder_name: str | None) -> object | None:
-    if not builder_name:
-        return None
-    if builder_name.casefold() in DAY20261129_PROFILE_BUILDERS:
-        return _viztech_builder_profile.set(builder_name)
-    return None
 
 
 @contextmanager
@@ -119,6 +106,34 @@ def _strip_contact_pricing_phrases(text: str) -> str:
 def normalize_builder_name(name: str) -> str:
     n = (name or "").strip().lstrip("@")
     return n.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+
+
+def _day20261129_profile_names_normalized() -> frozenset[str]:
+    return frozenset(
+        normalize_builder_name(n).casefold() for n in DAY20261129_PROFILE_BUILDERS
+    )
+
+
+def _builder_in_day_profile(builder_name: str) -> bool:
+    return (
+        normalize_builder_name(builder_name).casefold()
+        in _day20261129_profile_names_normalized()
+    )
+
+
+def _day20261129_rules() -> bool:
+    name = _viztech_builder_profile.get()
+    if not name:
+        return False
+    return normalize_builder_name(name).casefold() in _day20261129_profile_names_normalized()
+
+
+def _maybe_set_day_profile(builder_name: str | None) -> object | None:
+    if not builder_name:
+        return None
+    if _builder_in_day_profile(builder_name):
+        return _viztech_builder_profile.set(builder_name)
+    return None
 
 
 def file_mmyy(path: Path) -> int:
@@ -272,7 +287,8 @@ def _cell_str(c: Any) -> str:
     return str(c).strip()
 
 
-def _is_wholesale_price(val: Any, *, allow_yearish: bool = False) -> bool:
+def _is_wholesale_price_main(val: Any) -> bool:
+    """Wholesale detection matching ``main`` (no day-pack extensions)."""
     if isinstance(val, str) and val.strip().upper() in {"#N/A", "N/A", "NA", "#NA"}:
         return False
     if is_percent_token(val):
@@ -280,9 +296,19 @@ def _is_wholesale_price(val: Any, *, allow_yearish: bool = False) -> bool:
     if not isinstance(val, (int, float)) or isinstance(val, bool):
         return False
     v = float(val)
-    # Calendar years in headers (e.g. INTEG "2026 Pricelist") are not prices.
-    # Real wholesale amounts can fall in 2015–2035 (L&N desks, LA Patio, Comfort);
-    # pass allow_yearish=True when the cell already sits in a finished price column.
+    if abs(v - round(v)) < 1e-9 and 2015 <= int(round(v)) <= 2035:
+        return False
+    return 1 <= v <= 250_000
+
+
+def _is_wholesale_price_day(val: Any, *, allow_yearish: bool = False) -> bool:
+    if isinstance(val, str) and val.strip().upper() in {"#N/A", "N/A", "NA", "#NA"}:
+        return False
+    if is_percent_token(val):
+        return False
+    if not isinstance(val, (int, float)) or isinstance(val, bool):
+        return False
+    v = float(val)
     if (
         not allow_yearish
         and abs(v - round(v)) < 1e-9
@@ -294,6 +320,12 @@ def _is_wholesale_price(val: Any, *, allow_yearish: bool = False) -> bool:
     if v < 0:
         return v >= -250_000
     return 1 <= v <= 250_000
+
+
+def _is_wholesale_price(val: Any, *, allow_yearish: bool = False) -> bool:
+    if _day20261129_rules():
+        return _is_wholesale_price_day(val, allow_yearish=allow_yearish)
+    return _is_wholesale_price_main(val)
 
 
 def _is_na_cell(val: Any) -> bool:
@@ -2012,8 +2044,11 @@ def _should_use_add_upcharge_transform(row: list) -> bool:
         or (
             isinstance(c, (int, float))
             and not isinstance(c, bool)
-            and float(c) != 0.0
-            and abs(float(c)) < 1
+            and (
+                (0 < float(c) < 1)
+                if not _day20261129_rules()
+                else float(c) != 0.0 and abs(float(c)) < 1
+            )
         )
         for c in row
     )
@@ -2311,7 +2346,7 @@ def _transform_row_prices(
             # Leave blank — do not invent a retail number for call-for cells.
             cells.append("")
             continue
-        if (
+        if _day20261129_rules() and (
             isinstance(v, (int, float))
             and not isinstance(v, bool)
             and abs(float(v)) < 1
@@ -2328,8 +2363,13 @@ def _transform_row_prices(
         ):
             cells.append("—")
             continue
-        # Price-column cells may legitimately be 2015–2035 wholesale amounts.
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and float(v) < 0:
+        # Price-column cells may legitimately be 2015–2035 wholesale amounts (day pack).
+        if (
+            _day20261129_rules()
+            and isinstance(v, (int, float))
+            and not isinstance(v, bool)
+            and float(v) < 0
+        ):
             wholesale = float(v)
             retail = f"-{retail_price_cell(abs(wholesale), multiplier)}"
             cells.append(retail)
@@ -2594,46 +2634,43 @@ def _infer_price_cols(rows: list[list], start: int) -> set[int]:
     cols: set[int] = set()
     # Prefer a nearby header row above the current line when present
     header_block, width = _header_block_near(rows, start)
-    item_cols = _item_code_cols(header_block, width)
-    excluded_early = _excluded_price_header_cols(header_block, width)
-    est_band = _estimated_finished_band_cols(header_block, width)
-    if est_band and _labeled_cols_have_prices(rows, start, est_band):
-        return est_band - item_cols - excluded_early
-    only_finished = _finished_only_wood_cols(rows, start)
-    if only_finished and _labeled_cols_have_prices(rows, start, only_finished):
-        return only_finished - item_cols - excluded_early
-    poly_cols = _poly_regular_premium_price_cols(header_block)
-    if poly_cols and _labeled_cols_have_prices(rows, start, poly_cols):
-        return poly_cols - item_cols - excluded_early
-    wood_band_early = (
-        _wood_cols_before_finished_add(rows, width) - excluded_early - item_cols
-    )
-    if wood_band_early and _labeled_cols_have_prices(rows, start, wood_band_early):
-        has_finished_add_header = any(
-            isinstance(c, str) and ADD_ON_PRICE_COL_RE.search(c)
-            for h in header_block
-            for c in h
+    if _day20261129_rules():
+        item_cols = _item_code_cols(header_block, width)
+        excluded_early = _excluded_price_header_cols(header_block, width)
+        est_band = _estimated_finished_band_cols(header_block, width)
+        if est_band and _labeled_cols_have_prices(rows, start, est_band):
+            return est_band - item_cols - excluded_early
+        only_finished = _finished_only_wood_cols(rows, start)
+        if only_finished and _labeled_cols_have_prices(rows, start, only_finished):
+            return only_finished - item_cols - excluded_early
+        poly_cols = _poly_regular_premium_price_cols(header_block)
+        if poly_cols and _labeled_cols_have_prices(rows, start, poly_cols):
+            return poly_cols - item_cols - excluded_early
+        wood_band_early = (
+            _wood_cols_before_finished_add(rows, width) - excluded_early - item_cols
         )
-        if _day20261129_rules() or has_finished_add_header:
+        if wood_band_early and _labeled_cols_have_prices(rows, start, wood_band_early):
             return wood_band_early
-    specie_cols = _labeled_wood_specie_price_cols(header_block, width)
-    if len(specie_cols) >= 2 and _labeled_cols_have_prices(rows, start, specie_cols):
-        return specie_cols - item_cols - excluded_early
+        specie_cols = _labeled_wood_specie_price_cols(header_block, width)
+        if len(specie_cols) >= 2 and _labeled_cols_have_prices(rows, start, specie_cols):
+            return specie_cols - item_cols - excluded_early
     width = max(
         width,
         max((len(r) for r in rows[: start + 1]), default=0),
         max((len(r) for r in rows[max(0, start - 60) : start + 1]), default=0),
     )
+    item_cols = _item_code_cols(header_block, width)
     excluded = _excluded_price_header_cols(header_block, width) | _addon_cols_above(
         rows, start, width
     )
-    hdr = _grid_price_header_row(header_block)
-    header_row = [hdr] if hdr else []
-    stone = _stone_surface_price_cols(header_row, width)
-    if stone:
-        excluded |= _dimension_measure_cols(header_row, width)
-        if _labeled_cols_have_prices(rows, start, stone):
-            return stone - item_cols - excluded
+    if _day20261129_rules():
+        hdr = _grid_price_header_row(header_block)
+        header_row = [hdr] if hdr else []
+        stone = _stone_surface_price_cols(header_row, width)
+        if stone:
+            excluded |= _dimension_measure_cols(header_row, width)
+            if _labeled_cols_have_prices(rows, start, stone):
+                return stone - item_cols - excluded
     wood_band = _wood_cols_before_finished_add(rows, width) - excluded - item_cols
     if wood_band and _labeled_cols_have_prices(rows, start, wood_band):
         return wood_band
@@ -3013,39 +3050,42 @@ def _process_sheet(
         ):
             i += 1
             continue
-        cat_band = sanitize_retail_text(_cell_str(row[0]), multiplier)
-        if (
-            cat_band
-            and 4 <= len(cat_band) <= 48
-            and cat_band not in {"Large", "Small", "Medium"}
-            and not any(_is_wholesale_price(c) for c in row)
-            and not ITEM_CODE_RE.match(cat_band.strip())
-            and not re.search(
-                r"quick\s+ship|only\s+available|note\b|please\s+read",
-                cat_band,
-                re.I,
-            )
-            and not (
-                re.fullmatch(r"[A-Z][A-Z0-9-]{1,8}", cat_band)
-                and cat_band.isupper()
-            )
-        ):
-            order_category = cat_band
-            notes = [
-                sanitize_retail_text(_cell_str(c), multiplier)
-                for c in row[1:]
-                if _cell_str(c) and not _is_wholesale_price(c)
-            ]
-            note_cells = [n for n in notes if n and len(n) > 2 and n != cat_band]
-            out.append(
-                ProcessedRow(
-                    RowKind.PROSE,
-                    [cat_band] + note_cells[:3] if note_cells else [cat_band],
+        if _day20261129_rules():
+            cat_band = sanitize_retail_text(_cell_str(row[0]), multiplier)
+            if (
+                cat_band
+                and 4 <= len(cat_band) <= 48
+                and cat_band not in {"Large", "Small", "Medium"}
+                and not any(_is_wholesale_price(c) for c in row)
+                and not ITEM_CODE_RE.match(cat_band.strip())
+                and not re.search(
+                    r"quick\s+ship|only\s+available|note\b|please\s+read",
+                    cat_band,
+                    re.I,
                 )
-            )
-            i += 1
-            continue
-        panel_at = _order_form_right_panel_start(row)
+                and not (
+                    re.fullmatch(r"[A-Z][A-Z0-9-]{1,8}", cat_band)
+                    and cat_band.isupper()
+                )
+            ):
+                order_category = cat_band
+                notes = [
+                    sanitize_retail_text(_cell_str(c), multiplier)
+                    for c in row[1:]
+                    if _cell_str(c) and not _is_wholesale_price(c)
+                ]
+                note_cells = [n for n in notes if n and len(n) > 2 and n != cat_band]
+                out.append(
+                    ProcessedRow(
+                        RowKind.PROSE,
+                        [cat_band] + note_cells[:3] if note_cells else [cat_band],
+                    )
+                )
+                i += 1
+                continue
+        panel_at = (
+            _order_form_right_panel_start(row) if _day20261129_rules() else None
+        )
         if panel_at is not None:
             left = row[:panel_at]
             right = [row[panel_at]] + list(row[panel_at + 1 :])
@@ -3090,15 +3130,17 @@ def _process_sheet(
             out.append(ProcessedRow(RowKind.WIDE, [label_early, opt_pcts[0]]))
             i += 1
             continue
-        fracs = [
-            float(c)
-            for c in row
-            if isinstance(c, (int, float))
-            and not isinstance(c, bool)
-            and float(c) != 0.0
-            and abs(float(c)) < 1
-            and not _is_percent_token(c)
-        ]
+        fracs: list[float] = []
+        if _day20261129_rules():
+            fracs = [
+                float(c)
+                for c in row
+                if isinstance(c, (int, float))
+                and not isinstance(c, bool)
+                and float(c) != 0.0
+                and abs(float(c)) < 1
+                and not _is_percent_token(c)
+            ]
         has_wholesale = any(_is_wholesale_price(c) for c in row)
         if fracs and not has_wholesale and label_early:
             code0 = sanitize_retail_text(_cell_str(row[0]), multiplier)
