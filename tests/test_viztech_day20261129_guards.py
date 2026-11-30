@@ -10,6 +10,7 @@ from scripts.pricing_lib import retail_whole_dollar
 from scripts.pdf_builder import build_retail_pdf_processed
 from scripts.viztech_book import (
     DAY20261129_PROFILE_BUILDERS,
+    SKIP_SHEET_DAY_EXTRA_RE,
     SKIP_SHEET_RE,
     _builder_in_day_profile,
     _detect_finish_cost_layout,
@@ -69,9 +70,18 @@ def test_day_profile_builder_allowlist_is_exact():
 def test_wholesale_extensions_only_under_day_profile():
     assert not _is_wholesale_price(-10)
     assert not _is_wholesale_price(0.08)
+    assert not _is_wholesale_price(2019.0)
+    assert _is_wholesale_price(2019.0, allow_yearish=True)
     with day20261129_rules_context("LR Furniture"):
         assert _is_wholesale_price(-10)
         assert not _is_wholesale_price(0.08)
+        assert _is_wholesale_price(2019.0, allow_yearish=True)
+
+
+def test_yearish_wholesale_prices_in_finished_column_off_profile():
+    row = ["KKT", "Chair", 2019.0, 2500.0]
+    cells = _transform_row_prices(row, 2.7, {2, 3}, spots=[], item_hint="")
+    assert cells[1] == _r(2019.0)
 
 
 def test_jericho_parse_matches_main_without_profile():
@@ -109,6 +119,7 @@ def test_jericho_parse_matches_main_without_profile():
 
 def test_finish_charge_composes_wood_plus_add():
     """Legendary-style: wood columns are unfinished; retail uses wood + FINISH CHARGE."""
+    # Finish-charge header matching is day-pack only.
     add = 11.0
     rows = [
         ["ID#", "Description", "Dimensions", "Oak", "Cherry", "Walnut", "FINISH CHARGE", "paint add"],
@@ -128,17 +139,20 @@ def test_finish_charge_composes_wood_plus_add():
         ],
         ["TOP36", "Vanity top", "36", 37, 1, 200.0, 201.0, 202.0, 203.0, 204.0, 205.0],
     ]
-    layout = _detect_finish_cost_layout(rows, 1)
+    with day20261129_rules_context("Legendary Hardwoods"):
+        layout = _detect_finish_cost_layout(rows, 1)
     assert layout is not None
     assert layout.stain_col == 6
     assert layout.paint_col is None
-    cells = _transform_finish_cost_row(
-        rows[1], layout, 2.7, spots=[], item_hint=""
-    )
+    with day20261129_rules_context("Legendary Hardwoods"):
+        cells = _transform_finish_cost_row(
+            rows[1], layout, 2.7, spots=[], item_hint=""
+        )
     assert cells[0] == "CV36"
     assert cells[1:] == [_r(111), _r(121), _r(131)]
 
-    layout2 = _detect_finish_cost_layout(rows, 1)
+    with day20261129_rules_context("Legendary Hardwoods"):
+        layout2 = _detect_finish_cost_layout(rows, 1)
     assert layout2 is not None
 
 
@@ -161,9 +175,11 @@ def test_finish_charge_survives_many_data_rows():
         ["LMMIR", "Mirror", None, 160.26, 173.33, 182.33, 197.54, 217.53, 49, 11.3],
         ["CELV60NT", "Vanity", "60", *woods, finish, 11.3],
     ]
-    layout = _detect_finish_cost_layout(rows, 2)
+    with day20261129_rules_context("Legendary Hardwoods"):
+        layout = _detect_finish_cost_layout(rows, 2)
     assert layout is not None
-    cells = _transform_finish_cost_row(rows[2], layout, 2.7, spots=[], item_hint="")
+    with day20261129_rules_context("Legendary Hardwoods"):
+        cells = _transform_finish_cost_row(rows[2], layout, 2.7, spots=[], item_hint="")
     expected = [_r(w + finish) for w in woods]
     assert cells[1:] == expected
     assert cells[1] == _r(450.0)
@@ -194,9 +210,11 @@ def test_solid_surface_tops_skip_length_and_sinks():
             *stone_prices,
         ],
     ]
-    stone = _stone_surface_price_cols([rows[0]], len(rows[0]))
+    with day20261129_rules_context("Legendary Hardwoods"):
+        stone = _stone_surface_price_cols([rows[0]], len(rows[0]))
     assert stone == {5, 6, 7, 8, 9, 10}
-    wide = _process_sheet("Price Sheet", rows, multiplier=2.7, spots=[])
+    with day20261129_rules_context("Legendary Hardwoods"):
+        wide = _process_sheet("Price Sheet", rows, multiplier=2.7, spots=[])
     priced = [r for r in wide if r.kind == RowKind.WIDE][0]
     prices = [c for c in priced.cells if c.startswith("$")]
     assert prices == [_r(w) for w in stone_prices]
@@ -304,11 +322,18 @@ def test_drop_client_portal_and_subtract_note():
     ]
     assert _drop_row(portal, " ".join(portal))
     disc = ["Subtract 10% for products"]
-    assert _drop_row(disc, " ".join(disc))
+    assert not _drop_row(disc, " ".join(disc))
+    with day20261129_rules_context("LR Furniture"):
+        assert _drop_row(disc, " ".join(disc))
 
 
 def test_skip_10_percent_list_sheet_name():
-    assert SKIP_SHEET_RE.search("10% List")
+    assert not SKIP_SHEET_RE.search("10% List")
+    assert SKIP_SHEET_DAY_EXTRA_RE.search("10% List")
+    with day20261129_rules_context("LR Furniture"):
+        from scripts.viztech_book import _skip_viztech_sheet_name
+
+        assert _skip_viztech_sheet_name("10% List")
 
 
 def test_section_title_from_lr_upload_name():
