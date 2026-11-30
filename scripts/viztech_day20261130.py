@@ -56,7 +56,15 @@ MAPLE_HILL_EXTRA_SKIP_RE = re.compile(
     re.I,
 )
 MAPLE_LANE_CODE_ROW_RE = re.compile(r"^[A-Z]{2,}[\dX]", re.I)
-MAPLE_LANE_DINER_PRICE_COLS: tuple[int, ...] = (7, 8, 9)
+MAPLE_LANE_SKU_RE = re.compile(
+    r"^(?:\dSPS\dR?|[A-Z]{2,}\d[\w-]*|[A-Z]{3,}PL|BENPTB)$",
+    re.I,
+)
+MAPLE_LANE_PRICE_START_COL = 7
+_MLW_BAND_HEADER_RE = re.compile(
+    r"^(?:F\s*I\s*N\s*I\s*S\s*H\s*E\s*D|U\s*N\s*F\s*I\s*N\s*I\s*S\s*H\s*E\s*D)$",
+    re.I,
+)
 MAPLE_HILL_COVER_MONTH_YEAR_RE = re.compile(
     r"(January|February|March|April|May|June|July|August|September|"
     r"October|November|December)\s+(20\d{2})",
@@ -132,6 +140,95 @@ def _strip_unfinished_column_values(rows: list[list]) -> list[list]:
     return out
 
 
+def _strip_meadow_lane_wood_band_header_cells(rows: list[list]) -> list[list]:
+    """Drop FINISHED / UNFINISHED band labels from the customer PDF (prices stay finished-only)."""
+    out: list[list] = []
+    for row in rows:
+        new = list(row)
+        for j, c in enumerate(new):
+            if isinstance(c, str) and _MLW_BAND_HEADER_RE.match(c.strip()):
+                new[j] = None
+        out.append(new)
+    return out
+
+
+def _maple_lane_is_sku(code: str) -> bool:
+    s = (code or "").strip().split()[0]
+    if not s or s.upper() == "CODE":
+        return False
+    return bool(MAPLE_LANE_SKU_RE.match(s) or MAPLE_LANE_CODE_ROW_RE.match(s))
+
+
+def _maple_lane_row_is_sku(row: list) -> bool:
+    if not row or not isinstance(row[0], str):
+        return False
+    return _maple_lane_is_sku(row[0])
+
+
+def _maple_lane_finished_price_columns(code_row: list) -> list[int]:
+    return [
+        j
+        for j, c in enumerate(code_row)
+        if isinstance(c, str) and c.strip().casefold() == "finished"
+    ]
+
+
+def _prepare_maple_lane_wholesale_rows(rows: list[list]) -> list[list]:
+    """Merge SKU + size rows; emit finished-only wholesales in column H onward."""
+    out: list[list] = []
+    i = 0
+    while i < len(rows):
+        row = list(rows[i])
+        if _maple_lane_row_is_sku(row):
+            sku = row[0].strip().split()[0].upper()
+            desc = row[1] if len(row) > 1 and isinstance(row[1], str) else ""
+            price_row = row
+            consumed_next = False
+            if i + 1 < len(rows):
+                nxt = list(rows[i + 1])
+                if not _maple_lane_row_is_sku(nxt):
+                    if isinstance(nxt[1], str) and nxt[1].strip():
+                        desc = f"{desc} — {nxt[1]}".strip(" —") if desc else nxt[1]
+                    if any(_is_wholesale_price(c) for c in nxt):
+                        price_row = nxt
+                        consumed_next = True
+            fin_cols = _maple_lane_finished_price_columns(row)
+            if fin_cols:
+                prices = [
+                    float(price_row[j])
+                    for j in fin_cols
+                    if j < len(price_row) and _is_wholesale_price(price_row[j])
+                ]
+            else:
+                prices = [
+                    float(price_row[j])
+                    for j in range(MAPLE_LANE_PRICE_START_COL, min(len(price_row), 20))
+                    if _is_wholesale_price(price_row[j])
+                ]
+            if prices:
+                merged: list = [sku, desc]
+                for k, wholesale in enumerate(prices):
+                    col = MAPLE_LANE_PRICE_START_COL + k
+                    while len(merged) <= col:
+                        merged.append(None)
+                    merged[col] = wholesale
+                out.append(merged)
+                i += 2 if consumed_next else 1
+                continue
+        out.append(row)
+        i += 1
+    return out
+
+
+def _maple_lane_price_cols_for_row(row: list) -> tuple[int, ...] | None:
+    cols = tuple(
+        j
+        for j in range(MAPLE_LANE_PRICE_START_COL, len(row))
+        if _is_wholesale_price(row[j])
+    )
+    return cols if cols else None
+
+
 def _maple_hill_cell_is_item_code(cell: object) -> bool:
     if not isinstance(cell, str) or not cell.strip():
         return False
@@ -188,38 +285,6 @@ def _prepare_maple_hill_rows(rows: list[list]) -> list[list]:
                 new[price_col] = quantize_maple_hill_wholesale(b, prem)
             new[base_col] = None
         out.append(new)
-    return out
-
-
-def _merge_maple_lane_code_price_rows(rows: list[list]) -> list[list]:
-    """Diner grids: merge SKU row with the following size row so all three wood prices emit."""
-    out: list[list] = []
-    i = 0
-    while i < len(rows):
-        row = list(rows[i])
-        if i + 1 < len(rows):
-            nxt = list(rows[i + 1])
-            code = row[0] if row else None
-            if isinstance(code, str) and MAPLE_LANE_CODE_ROW_RE.match(code.strip()):
-                nxt_prices = [j for j, c in enumerate(nxt) if _is_wholesale_price(c)]
-                diner_cols = [j for j in nxt_prices if 7 <= j <= 10]
-                if len(diner_cols) >= 2:
-                    nxt_prices = diner_cols
-                cur_prices = [j for j, c in enumerate(row) if _is_wholesale_price(c)]
-                if len(nxt_prices) >= 2 and not cur_prices:
-                    desc = row[1] if len(row) > 1 and row[1] else ""
-                    size = nxt[1] if len(nxt) > 1 and isinstance(nxt[1], str) else ""
-                    if size.strip():
-                        row[1] = f"{desc} — {size}".strip(" —") if desc else size
-                    for j in nxt_prices:
-                        while len(row) <= j:
-                            row.append(None)
-                        row[j] = nxt[j]
-                    out.append(row)
-                    i += 2
-                    continue
-        out.append(row)
-        i += 1
     return out
 
 
@@ -334,11 +399,15 @@ def _prepare_rows_for_builder(rows: list[list], *, builder_key: str, sheet_name:
     if builder_key == "maple hill woodworking":
         return _prepare_maple_hill_rows(rows)
     if builder_key == "maple lane woodshop" and sheet_name.strip().casefold() == "wholesale":
-        return _merge_maple_lane_code_price_rows(rows)
+        return _prepare_maple_lane_wholesale_rows(rows)
     if builder_key == "meadow lane furniture":
         return _prepare_meadow_lane_furniture_rows(rows)
-    if builder_key == "meadow lane wood" and sheet_name.strip().casefold() == "wholesale":
-        return _strip_unfinished_column_values(rows)
+    if builder_key == "meadow lane wood":
+        work = rows
+        if sheet_name.strip().casefold() in {"wholesale", "options 2"}:
+            work = _strip_unfinished_column_values(rows)
+            work = _strip_meadow_lane_wood_band_header_cells(work)
+        return work
     return rows
 
 
@@ -390,10 +459,8 @@ def _process_workbook_day(
                 multiplier,
                 spots,
                 source_key=_maple_lane_source_key,
-                row_pred=lambda r: bool(
-                    r and isinstance(r[0], str) and MAPLE_LANE_CODE_ROW_RE.match(r[0].strip())
-                ),
-                price_cols_for_row=lambda _r: MAPLE_LANE_DINER_PRICE_COLS,
+                row_pred=_maple_lane_row_is_sku,
+                price_cols_for_row=_maple_lane_price_cols_for_row,
             )
         out.extend(chunk)
         if len(out) > before:

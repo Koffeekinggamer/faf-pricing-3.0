@@ -13,15 +13,19 @@ from scripts.viztech_day20261130 import (
     DAY20261130_PROFILE_BUILDERS,
     _maple_hill_item_code_col,
     _maple_hill_row_has_item_code,
+    _maple_lane_is_sku,
     _meadow_lane_wood_unfinished_start,
     _prepare_maple_hill_rows,
+    _prepare_maple_lane_wholesale_rows,
     _prepare_meadow_lane_furniture_rows,
+    _strip_meadow_lane_wood_band_header_cells,
     _strip_unfinished_column_values,
     infer_for_viztech_files,
     is_day_pack_builder,
     maple_hill_retail_mismatch_count,
     meadow_lane_furniture_retail_mismatch_count,
     meadow_lane_wood_is_same_as_meadow_wood,
+    merge_builder_files,
     quantize_maple_hill_wholesale,
     uses_compact_first_page,
 )
@@ -154,6 +158,72 @@ def test_mlf_skip_sheet_names_match_manifest():
     for name in ("notes", "Tax", "formula", "formula 2", "Cr Apl", "FRONT COVER", "page 5"):
         assert MLF_SKIP_SHEET_RE.search(name.strip())
     assert not MLF_SKIP_SHEET_RE.search("bradford")
+
+
+def test_maple_lane_finished_pair_sku_pr40_look_alike():
+    rows = [
+        [
+            "PR40",
+            '40" Pet Ramp',
+            None,
+            None,
+            None,
+            None,
+            "Unfinished",
+            "Finished",
+            "Unfinished",
+            "Finished",
+            "Unfinished",
+            "Finished",
+        ],
+        [None, '17½"W x 40"L', None, None, None, None, "N/A", 310, "N/A", 321, "N/A", 339],
+    ]
+    out = _prepare_maple_lane_wholesale_rows(rows)
+    assert _maple_lane_is_sku("PASPL")
+    assert out[0][0] == "PR40"
+    assert out[0][7:10] == [310.0, 321.0, 339.0]
+    assert _r(310.0) == _r(out[0][7])
+
+
+def test_maple_lane_upload_all_catalog_skus_merge_when_present():
+    src = Path("/tmp/p3src/day20261130_v2/maple-lane-woodshop__MLW_2026_Pricelist_0226.xlsx")
+    if not src.is_file():
+        pytest.skip("upload missing")
+    res = merge_builder_files([src], builder_name="Maple Lane Woodshop", multiplier=2.7)
+    from scripts.dealer_book import RowKind
+
+    for needle, exp_first in (("PR40", "$837"), ("PASPL", "$557"), ("BENPTB", "$446")):
+        row = next(
+            (
+                r
+                for r in res.rows
+                if r.kind == RowKind.WIDE
+                and r.cells
+                and str(r.cells[0]).startswith(needle)
+            ),
+            None,
+        )
+        assert row is not None, needle
+        assert any(str(c) == exp_first for c in row.cells), (needle, row.cells)
+
+
+def test_meadow_lane_wood_band_headers_stripped_look_alike():
+    rows = [
+        ["HDR", None, None, "F I N I S H E D", None, "U N F I N I S H E D"],
+        [None, "SKU", None, 100.0, 110.0, 80.0],
+    ]
+    out = _strip_meadow_lane_wood_band_header_cells(rows)
+    assert out[0][3] is None
+    assert out[0][5] is None
+    mlw = Path("/tmp/p3src/day20261130_v2/meadow-lane-wood__MLWP_2026_Pricelist_0326.xlsx")
+    if not mlw.is_file():
+        pytest.skip("upload missing")
+    res = merge_builder_files([mlw], builder_name="Meadow Lane Wood", multiplier=2.7)
+    joined = " ".join(
+        c for pr in res.rows for c in pr.cells if isinstance(c, str)
+    )
+    assert "F I N I S H E D" not in joined
+    assert "U N F I N I S H E D" not in joined
 
 
 def test_maple_hill_and_mlf_formula_selfcheck_zero_mismatches_when_upload_present():
