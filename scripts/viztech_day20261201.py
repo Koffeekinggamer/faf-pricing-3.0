@@ -62,26 +62,22 @@ def uses_compact_first_page(builder_name: str) -> bool:
 
 _MARKUP_LABEL_RE = re.compile(r"^mark\s*-?\s*up$", re.I)
 _PRICE_CELL_RE = re.compile(r"^\$[\d,]+$")
+# Column 5 mirrors column 2 ("Wholesale Price") through the sheet's Markup
+# multiplier. For note/heading rows that carry no wholesale price, column 2
+# is empty but column 5 still evaluates to a lone 0.0, which the shared
+# engine's row-text builder joins onto the end of the note (e.g. "...add
+# $68 0", "...add $122 each 0" -- any number of words can sit between the
+# dollar amount and the trailing zero). Blanking that raw cell before the
+# shared engine ever sees it also removes a 1-character "something was
+# stripped" signal its own prose-vs-drop length heuristic relies on for a
+# few of these notes, which silently drops the whole note instead of just
+# the stray zero. So the fix has to stay at the rendered-text level: strip
+# the trailing " 0" from the final joined text instead, after the shared
+# engine's unmodified row classification has already decided to keep it.
+_TRAILING_ZERO_ARTIFACT_RE = re.compile(r"(?<=\S)\s+0$")
 # Suffix SKU codes too short for the shared engine's item-code heuristics
 # (e.g. "43A", "50A", "67C") so the price row keeps only the description.
 _SHORT_SUFFIX_CODE_RE = re.compile(r"^\d{1,3}[A-Za-z]{1,2}$")
-
-
-def _sanitize_meadowview_raw_rows(raw_rows: list[list]) -> list[list]:
-    """Column 5 mirrors column 2 ("Wholesale Price") through the sheet's
-    Markup multiplier. For note/heading rows that carry no wholesale price,
-    column 2 is empty but column 5 still evaluates to a lone 0.0, which the
-    shared engine's row-text builder joins onto the end of the note (e.g.
-    "...add $122 each 0"). Blank that mirror at the source whenever there is
-    no real price behind it, so nothing gets joined onto the note text."""
-    out: list[list] = []
-    for row in raw_rows:
-        row = list(row)
-        price_col = row[2] if len(row) > 2 else None
-        if len(row) > 5 and row[5] == 0 and price_col in (None, ""):
-            row[5] = None
-        out.append(row)
-    return out
 
 
 def _meadowview_missing_code_fixups(raw_rows: list[list], multiplier: float) -> dict[str, str]:
@@ -141,6 +137,10 @@ def _fix_meadowview_rows(
             "prices subject to change"
         ):
             continue
+        cells = [
+            _TRAILING_ZERO_ARTIFACT_RE.sub("", c) if isinstance(c, str) and "$" in c else c
+            for c in cells
+        ]
         if pr.kind == RowKind.WIDE:
             cells = _dedupe_single_price(cells)
             if cells and cells[0] in code_fixups:
@@ -153,14 +153,12 @@ def _merge_meadowview(
     paths: list[Path], builder_name: str, multiplier: float
 ) -> ViztechBuildResult:
     path = paths[0]
+    res = process_viztech_workbook(path, multiplier=multiplier, builder_name=builder_name)
     raw_rows = load_workbook_sheets(path).get("Sheet1") or []
-    sanitized_rows = _sanitize_meadowview_raw_rows(raw_rows)
-    spots: list[SpotSample] = []
-    processed = _process_sheet("Sheet1", sanitized_rows, multiplier=multiplier, spots=spots)
-    rows = _fix_meadowview_rows(processed, raw_rows, multiplier)
+    rows = _fix_meadowview_rows(res.rows, raw_rows, multiplier)
     title = f"{builder_name} Retail Price List"
     all_rows = [ProcessedRow(RowKind.TITLE, [title])] + rows
-    return ViztechBuildResult(collapse_blank_rows(all_rows), spots, [], [])
+    return ViztechBuildResult(collapse_blank_rows(all_rows), res.spots, res.skipped_sheets, res.warnings)
 
 
 # ---------------------------------------------------------------------------

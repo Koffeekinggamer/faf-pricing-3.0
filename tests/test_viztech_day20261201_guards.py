@@ -17,6 +17,7 @@ from scripts.viztech_day20261201 import (
     DAY20261201_PROFILE_BUILDERS,
     _dedupe_single_price,
     _drop_formula_error_rows,
+    _fix_meadowview_rows,
     _fix_miller_gliders_bare_oak_headers,
     _fix_miller_gliders_stranded_header,
     _FORMULA_ERROR_RE,
@@ -27,10 +28,10 @@ from scripts.viztech_day20261201 import (
     _miller_gliders_finished_band_overrides,
     _miller_gliders_title_date,
     _raw_bare_oak_header_labels,
-    _sanitize_meadowview_raw_rows,
     _season_from_filename,
     _split_early_wide_run,
     _SHORT_SUFFIX_CODE_RE,
+    _TRAILING_ZERO_ARTIFACT_RE,
     infer_for_viztech_files,
     is_day_pack_builder,
     merge_builder_files,
@@ -214,20 +215,39 @@ def test_millwood_occasional_tables_both_wood_prices_look_alike():
     assert "93-OUTSIDE" not in overrides  # outside the section boundary
 
 
-def test_meadowview_zero_markup_mirror_blanked_at_source_look_alike():
-    """Column 5 mirrors column 2 (Wholesale Price) through the Markup
-    multiplier. For note rows with no price, that mirror is a lone 0.0 that
-    must never reach the shared engine's row-text join — however many other
-    words (not just the dollar amount) come after it in the note."""
+def test_meadowview_trailing_zero_artifact_stripped_from_rendered_text_look_alike():
+    """A blank Markup mirror cell (column 5) can join a lone '0' onto the
+    end of a note's already-rendered text -- however many other words (not
+    just the dollar amount) sit before it, e.g. 'add $68 0' or
+    'add $122 each 0'. The fix strips that trailing zero from the rendered
+    text (never from the raw sheet) so the shared engine's own row-keep
+    heuristics, which some of these notes depend on, are never disturbed."""
+    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $77 0") == "add $77"
+    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $93 each 0") == "add $93 each"
+    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $93 each") == "add $93 each"
+    # Only strips a trailing "<text> 0", never a legitimate number mid-string.
+    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $93 each 105") == "add $93 each 105"
+
+
+def test_fix_meadowview_rows_keeps_every_note_and_strips_trailing_zero_look_alike():
+    """Regression guard for the drop a too-eager fix once caused: every
+    note row the shared engine decides to keep must still come out, with
+    no note's text ever removed, and no trailing stray zero either."""
     raw_rows = [
-        ["", "Sample Series add $25.00 each more words after the price", "", "", "", 0.0],
-        [19.0, "Sample Item", 100.0, "", "", 100.0],
+        ["", "Sample Series add $25 each", "", "", "", 0.0],
+        ["", "Sample Note Standard", "", "", "", 0.0],
+        ["", "Plain Note", "", "", "", ""],
     ]
-    sanitized = _sanitize_meadowview_raw_rows(raw_rows)
-    assert sanitized[0][5] is None  # no price behind this note -> blanked
-    assert sanitized[1][5] == 100.0  # a real price mirror is left untouched
-    # Original raw_rows must not be mutated in place.
-    assert raw_rows[0][5] == 0.0
+    rows = [
+        ProcessedRow(RowKind.PROSE, ["Sample Series add $25 each 0"]),
+        ProcessedRow(RowKind.PROSE, ["Sample Note Standard"]),
+        ProcessedRow(RowKind.PROSE, ["Plain Note"]),
+    ]
+    fixed = _fix_meadowview_rows(rows, raw_rows, 2.7)
+    cells = [c for pr in fixed for c in pr.cells]
+    assert "Sample Series add $25 each" in cells
+    assert "Sample Note Standard" in cells
+    assert "Plain Note" in cells
 
 
 def test_millers_furniture_formula_and_bogus_rows_dropped():
@@ -320,6 +340,38 @@ def test_day20261201_pdfs_have_dollar_content_on_page_one_when_built(pdf_name):
         assert not re.search(rf"\b{word}\b", full_text), (
             f"{pdf_name} leaks sheet-name word {word!r}"
         )
+
+
+def test_meadowview_pdf_restores_v3_notes_and_dollar_count():
+    """Regression guard for a v4 defect: a too-eager fix for the trailing
+    '0' artifact silently dropped several option notes that v3 (aed82e2)
+    printed correctly. Assert on each note's stable text (not the real
+    dollar figure, which is derived from real wholesale data) and on the
+    PDF's total '$' token count matching v3's baseline."""
+    pdf_path = REPO_ROOT / "sheets" / "Meadowview_Backyard_Furniture.pdf"
+    if not pdf_path.is_file():
+        pytest.skip("PDF not built in workspace")
+    pdfplumber = pytest.importorskip("pdfplumber")
+    import re
+
+    with pdfplumber.open(pdf_path) as pdf:
+        full_text = "\n".join(p.extract_text() or "" for p in pdf.pages)
+
+    v3_note_patterns = [
+        r"Sidemount Cupholders avail \$[\d,]+ each",
+        r"In Arm Cupholders avail \$[\d,]+ each",
+        r"Swingout Cupholders avail \$[\d,]+ each",
+        r"#66 Series 1\.75\" Skirt is Standard",
+        r"#66A Series 1\.75\" Skirt is Standard",
+        r"\bMiscellaneous\b",
+    ]
+    for pattern in v3_note_patterns:
+        assert re.search(pattern, full_text), f"v3 note missing from PDF: {pattern!r}"
+
+    dollar_count = full_text.count("$")
+    assert dollar_count >= 151, (
+        f"Meadowview PDF $ count regressed below v3's baseline: {dollar_count}"
+    )
 
 
 def test_meadowview_pdf_has_no_trailing_zero_after_dollar_note():
