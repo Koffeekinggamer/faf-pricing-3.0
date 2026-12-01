@@ -21,7 +21,8 @@ from scripts.pdf_builder import build_retail_pdf_processed
 from scripts.pdf_overlap_check import assert_pdfs_no_overlap
 from scripts.pdf_quality_check import assert_pdfs_quality
 from scripts.pricing_lib import assert_no_approx
-from scripts import viztech_day20261129 as day_pack
+from scripts import viztech_day20261129 as day_pack_29
+from scripts import viztech_day20261130 as day_pack_30
 from scripts.viztech_book import (
     merge_builder_files,
     normalize_builder_name,
@@ -74,8 +75,10 @@ def main() -> int:
             report["skipped"].append({"builder": builder_name, "reason": "no rows"})
             continue
 
-        if day_pack.is_day_pack_builder(builder_name):
-            incoming_pld = day_pack.infer_for_viztech_files(files)
+        if day_pack_30.is_day_pack_builder(builder_name):
+            incoming_pld = day_pack_30.infer_for_viztech_files(files)
+        elif day_pack_29.is_day_pack_builder(builder_name):
+            incoming_pld = day_pack_29.infer_for_viztech_files(files)
         else:
             incoming_pld = infer_for_viztech_files(files)
         existing = find_builder_by_name(builder_name)
@@ -101,7 +104,10 @@ def main() -> int:
             builder_name=builder_name,
             updated=args.date,
             output_path=pdf_path,
-            compact_first_page=builder_name.casefold() == "m&m enterprises",
+            compact_first_page=(
+                builder_name.casefold() == "m&m enterprises"
+                or day_pack_30.uses_compact_first_page(builder_name)
+            ),
         )
         pdf_paths.append(pdf_path)
         pld_iso = incoming_pld.isoformat() if incoming_pld else None

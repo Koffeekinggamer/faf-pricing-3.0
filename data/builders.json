@@ -474,6 +474,30 @@
     "price_list_date": "2025-11-01"
   },
   {
+    "name": "Maple Hill Woodworking",
+    "pdf": "sheets/Maple_Hill_Woodworking.pdf",
+    "updated": "2026-11-30",
+    "price_list_date": "2026-06-01"
+  },
+  {
+    "name": "Maple Lane Woodshop",
+    "pdf": "sheets/Maple_Lane_Woodshop.pdf",
+    "updated": "2026-11-30",
+    "price_list_date": "2026-02-01"
+  },
+  {
+    "name": "Meadow Lane Furniture",
+    "pdf": "sheets/Meadow_Lane_Furniture.pdf",
+    "updated": "2026-11-30",
+    "price_list_date": "2026-11-01"
+  },
+  {
+    "name": "Meadow Lane Wood",
+    "pdf": "sheets/Meadow_Lane_Wood.pdf",
+    "updated": "2026-11-30",
+    "price_list_date": "2026-03-01"
+  },
+  {
     "name": "Meadow Wood",
     "pdf": "sheets/Meadow_Wood.pdf",
     "updated": "2026-11-12",
