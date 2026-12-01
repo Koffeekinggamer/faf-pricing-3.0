@@ -34,7 +34,7 @@ except ImportError:
 MULTIPLIER_DEFAULT = 2.7
 
 SKIP_SHEET_RE = re.compile(
-    r"(?:^markup$|^mark-?up$|^multiplier$|^cover$|wholesale\s*markup|finished\s*wholesale\s*markup|"
+    r"(?:^markup$|^mark-?up$|^cover$|wholesale\s*markup|finished\s*wholesale\s*markup|"
     r"^finished\s*wholesale\s*markup$|instructions|^admin$|controls|header\s*selection|"
     r"supplement\s*markup|detail\s*prices|customer\s*letter|cheat\s*sheet|"
     r"do\s*not\s*print|\(for\s*wholesale\)|internet\s*policy.*wholesale|^pricing$|"
@@ -573,23 +573,6 @@ def _drop_row(row: list, joined: str) -> bool:
         )
     )
     probe = text_only or joined
-    # Excel formula errors and markup-workbook instruction sheets
-    if re.search(r"#VALUE!|#REF!|#NAME\?|#DIV/0!", probe, re.I):
-        return True
-    if re.search(
-        r"only\s+change\s+the\s+box\s+indicated\s+as\s+[\"']?markup|"
-        r"\b100\s*%\s*[\"']?\s*markup\s+reflects\s+our\s+prices|"
-        r"do\s+not\s+warrant\s+the\s+accuracy\s+or\s+formular|"
-        r"print\s+[\"']?entire\s+workbook",
-        probe,
-        re.I,
-    ):
-        return True
-    # Meadowview-style: "Prices subject to change" beside a markup factor cell (1.0 → $3)
-    if re.search(r"prices?\s+subject\s+to\s+change", probe, re.I):
-        return True
-    if re.fullmatch(r"mark\s*-?\s*up", probe.strip(), re.I):
-        return True
     # Product rows with item code + prices survive contact/dealer false positives
     # (Phone Holder descriptions, PHONE|FAX sidebar cells on chimes sheets).
     if _priced_product_survives_contact_false_positive(row, probe):
@@ -2301,15 +2284,6 @@ def _process_sheet(
     i = 0
     while i < len(rows):
         row = rows[i]
-        # Drop lone markup-factor labels (Meadowview "Mark up" beside shipping notes)
-        row = [
-            c
-            for c in row
-            if not (
-                isinstance(c, str)
-                and re.fullmatch(r"mark\s*-?\s*up", c.strip(), re.I)
-            )
-        ]
         if row_is_blank(row):
             out.append(ProcessedRow(RowKind.BLANK, []))
             i += 1
@@ -2592,38 +2566,17 @@ def _process_sheet(
             if cleaned:
                 prose_before_len += len(cleaned)
             t = _strip_contact_pricing_phrases(cleaned)
-            # Keep short wood labels (Oak/Ash/Elm) that sit above price columns.
-            if t and (
-                len(t) > 3
-                or re.fullmatch(
-                    r"(?:oak|ash|elm|pine|fir|alder|maple|cherry|walnut|"
-                    r"hickory|qswo|rqswo|qswO)",
-                    t,
-                    re.I,
-                )
-            ):
+            if t and len(t) > 3:
                 prose_cells.append(t)
         joined_prose = " ".join(prose_cells)
         # Keep normal long prose, or short leftovers after contact-phrase strip
         # (e.g. 'Only offered in 60" width.'), or section labels like
         # 'Rectangle Glass Tops:' after a call-for parenthetical is removed.
-        # Also keep Item + wood-species column headers (Miller Gliders Oak/QSWO).
-        wood_header_prose = any(
-            re.fullmatch(r"item(?:\s*#)?", c, re.I) for c in prose_cells
-        ) and any(
-            re.search(
-                r"\b(?:oak|maple|cherry|hickory|elm|qswo|walnut|ash|alder|"
-                r"bm-ch-hk-elm)\b",
-                c,
-                re.I,
-            )
-            for c in prose_cells
-        )
         keep_prose = len(joined_prose) > 40 or (
             prose_before_len > len(joined_prose) and len(joined_prose) > 12
         ) or any(
             len(c) > 8 and c.rstrip().endswith(":") for c in prose_cells
-        ) or wood_header_prose
+        )
         if (
             prose_cells
             and keep_prose
@@ -2912,7 +2865,12 @@ def merge_builder_files(
 ) -> ViztechBuildResult:
     from scripts import viztech_day20261129 as day_pack_29
     from scripts import viztech_day20261130 as day_pack_30
+    from scripts import viztech_day20261201 as day_pack_1201
 
+    if day_pack_1201.is_day_pack_builder(builder_name):
+        return day_pack_1201.merge_builder_files(
+            paths, builder_name=builder_name, multiplier=multiplier
+        )
     if day_pack_30.is_day_pack_builder(builder_name):
         return day_pack_30.merge_builder_files(
             paths, builder_name=builder_name, multiplier=multiplier
