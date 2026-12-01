@@ -8,9 +8,38 @@ from pathlib import Path
 from typing import Any
 
 _MONTH = (
-    r"January|February|March|April|May|June|July|August|September|"
-    r"October|November|December"
+    r"January|Jan\.?|February|Feb\.?|March|Mar\.?|April|Apr\.?|"
+    r"May|June|Jun\.?|July|Jul\.?|August|Aug\.?|"
+    r"September|Sept\.?|Sep\.?|October|Oct\.?|November|Nov\.?|"
+    r"December|Dec\.?"
 )
+
+_MONTH_CANON = {
+    "january": "January",
+    "jan": "January",
+    "february": "February",
+    "feb": "February",
+    "march": "March",
+    "mar": "March",
+    "april": "April",
+    "apr": "April",
+    "may": "May",
+    "june": "June",
+    "jun": "June",
+    "july": "July",
+    "jul": "July",
+    "august": "August",
+    "aug": "August",
+    "september": "September",
+    "sept": "September",
+    "sep": "September",
+    "october": "October",
+    "oct": "October",
+    "november": "November",
+    "nov": "November",
+    "december": "December",
+    "dec": "December",
+}
 
 EFFECTIVE_MONTH_DAY_YEAR = re.compile(
     rf"(?:Effective\s+)?({_MONTH})\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})",
@@ -27,11 +56,27 @@ FN_CHAIRS_TITLE = re.compile(
 )
 YEAR_ONLY = re.compile(r"^\s*(20\d{2})\s*$")
 MMYY_IN_NAME = re.compile(r"[_\s](\d{2})(\d{2})(?:-\d+)?\.(?:xlsx|xls|pdf)?", re.I)
+# Viztech 6-digit stamps (e.g. _082726 → Aug 27, 2026) before the extension.
+MMDDYY_IN_NAME = re.compile(
+    r"[_\s](\d{2})(\d{2})(\d{2})(?:-\d+)?\.(?:xlsx|xls|pdf)?", re.I
+)
+_SEASON_IN_UPLOAD = re.compile(
+    r"(20\d{2})[_-](Spring|Summer|Fall|Autumn|Winter)\b",
+    re.I,
+)
+_SEASON_MONTH = {
+    "spring": 3,
+    "summer": 6,
+    "fall": 9,
+    "autumn": 9,
+    "winter": 12,
+}
 
 
 def _month_day_year(month: str, day: int, year: int) -> date | None:
+    canon = _MONTH_CANON.get(month.strip().rstrip(".").casefold(), month.strip())
     try:
-        return datetime.strptime(f"{month} {day} {year}", "%B %d %Y").date()
+        return datetime.strptime(f"{canon} {day} {year}", "%B %d %Y").date()
     except ValueError:
         return None
 
@@ -74,7 +119,18 @@ def parse_iso_price_list_date(value: str) -> date | None:
 
 
 def mmyy_from_path(path: Path) -> date | None:
-    """Viztech-style version stamp in filenames (e.g. _0526 → May 1, 2026)."""
+    """Viztech-style version stamp in filenames (e.g. _0526 → May 1, 2026).
+
+    Also accepts MMDDYY stamps such as ``_082726`` → Aug 27, 2026.
+    """
+    m6 = MMDDYY_IN_NAME.search(path.name)
+    if m6:
+        mm, dd, yy = int(m6.group(1)), int(m6.group(2)), int(m6.group(3))
+        if 1 <= mm <= 12 and 1 <= dd <= 31 and 0 <= yy <= 99:
+            try:
+                return date(2000 + yy, mm, dd)
+            except ValueError:
+                pass
     m = MMYY_IN_NAME.search(path.name)
     if not m:
         return None
@@ -221,6 +277,12 @@ def _price_list_date_from_upload_name(path: Path) -> date | None:
             month, year_s = m.group(4), m.group(3)
         if month and year_s:
             return _month_day_year(month, 1, int(year_s))
+    season = _SEASON_IN_UPLOAD.search(path.name)
+    if season:
+        year_s, season_name = season.group(1), season.group(2)
+        month = _SEASON_MONTH.get(season_name.casefold())
+        if month:
+            return date(int(year_s), month, 1)
     m = _YEAR_IN_UPLOAD.search(path.name)
     if m:
         return date(int(m.group(1)), 1, 1)
