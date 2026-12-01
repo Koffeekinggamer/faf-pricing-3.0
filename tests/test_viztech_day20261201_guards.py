@@ -17,15 +17,19 @@ from scripts.viztech_day20261201 import (
     DAY20261201_PROFILE_BUILDERS,
     _dedupe_single_price,
     _drop_formula_error_rows,
+    _fix_miller_gliders_bare_oak_headers,
     _FORMULA_ERROR_RE,
     _meadowview_missing_code_fixups,
     _MARKUP_LABEL_RE,
+    _millwood_occasional_tables_overrides,
     _miller_custom_plastics_effective_date,
     _miller_gliders_finished_band_overrides,
     _miller_gliders_title_date,
+    _raw_bare_oak_header_labels,
     _season_from_filename,
     _split_early_wide_run,
     _SHORT_SUFFIX_CODE_RE,
+    _TRAILING_ZERO_ARTIFACT_RE,
     infer_for_viztech_files,
     is_day_pack_builder,
     merge_builder_files,
@@ -119,7 +123,7 @@ def test_miller_gliders_finished_band_overrides_look_alike():
         ["Sample Band", None, "Oak Finished", "BM-CH Finished", None],
         ["205 Sample Rocker", None, 100.0, 120.0, None],
         ["Other Band", None, "Oak Finished", "Oak Unfinished", None],
-        ["56 Sample Item", None, 150.0, 108.0, None],
+        ["56 Sample Item", None, 175.0, 123.0, None],
     ]
     overrides = _miller_gliders_finished_band_overrides(raw_rows, 2.7)
     assert overrides["205 Sample Rocker"] == [
@@ -130,10 +134,67 @@ def test_miller_gliders_finished_band_overrides_look_alike():
     # Unfinished column must never appear, even when it is the second column.
     assert overrides["56 Sample Item"] == [
         "56 Sample Item",
-        f"${retail_whole_dollar(150.0, 2.7):,}",
+        f"${retail_whole_dollar(175.0, 2.7):,}",
     ]
     joined = " ".join(str(c) for row in overrides.values() for c in row)
     assert "unfinished" not in joined.lower()
+
+
+def test_miller_gliders_bare_oak_header_label_restored_look_alike():
+    """A header shaped like ['Item', None, 'Oak', 'BM-CH', 'QSWO'] loses the
+    bare 'Oak' label during shared-engine processing, which then mislabels
+    every price column after it. Only a bare wood name is at risk — 'Oak
+    Finished'/'Oak Unfinished' phrases are unaffected."""
+    raw_rows = [
+        ["Sample Grid", None, "Oak", "BM-CH-HK-ELM", "QSWO"],
+        ["Sample Item A", None, 100, 110, 130],
+        ["Other Grid", None, "Oak Finished", "Oak Unfinished", None],
+        ["Sample Item B", None, 90, 70, None],
+    ]
+    assert _raw_bare_oak_header_labels(raw_rows) == ["Sample Grid"]
+
+    processed = [
+        ProcessedRow(RowKind.PROSE, ["Sample Grid", "BM-CH-HK-ELM", "QSWO"]),
+        ProcessedRow(RowKind.WIDE, ["Sample Item A", "$270", "$297", "$351"]),
+    ]
+    fixed = _fix_miller_gliders_bare_oak_headers(processed, raw_rows)
+    assert fixed[0].cells == ["Sample Grid", "Oak", "BM-CH-HK-ELM", "QSWO"]
+    # A header that already has its wood label (or isn't a bare-'Oak' header
+    # at all) must not be touched.
+    other = [ProcessedRow(RowKind.PROSE, ["Other Grid", "Oak Finished"])]
+    assert _fix_miller_gliders_bare_oak_headers(other, raw_rows) == other
+
+
+def test_millwood_occasional_tables_both_wood_prices_look_alike():
+    """Never derive one row's price from another row's — every SKU's two
+    price columns (raw cols 2 and 4) are read directly from its own row."""
+    raw_rows = [
+        ["93 Modern Shaker Collection Occasional Tables", None, None, "Oak", None, "Other Wood"],
+        ["93-SAMPLE1", "Sample End Table", 100.0, None, 140.0, None],
+        ["93-SAMPLE1D", "w/Drawer - Add $40", None, None, None, None],
+        ["93-SAMPLE2", "Sample Coffee Table", 100.0, None, 140.0, None],
+        [],
+        ["93-OUTSIDE", "Should not be touched (outside the section)", 500.0, None, 600.0, None],
+    ]
+    overrides = _millwood_occasional_tables_overrides(raw_rows, 2.7)
+    assert overrides["93-SAMPLE1"] == [
+        "93-SAMPLE1",
+        "Sample End Table",
+        f"${retail_whole_dollar(100.0, 2.7):,}",
+        f"${retail_whole_dollar(140.0, 2.7):,}",
+    ]
+    # Identical wholesale inputs on a different SKU must yield the same
+    # independently-computed prices, not a copy of another row's cells.
+    assert overrides["93-SAMPLE2"][2:] == overrides["93-SAMPLE1"][2:]
+    assert "93-SAMPLE1D" not in overrides  # no price cells, left alone
+    assert "93-OUTSIDE" not in overrides  # outside the section boundary
+
+
+def test_meadowview_trailing_zero_artifact_stripped():
+    assert _TRAILING_ZERO_ARTIFACT_RE.sub(r"\1", "add $68 0") == "add $68"
+    assert _TRAILING_ZERO_ARTIFACT_RE.sub(r"\1", "add $68") == "add $68"
+    # Only strips a bare trailing "<dollar> 0", never a legitimate number.
+    assert _TRAILING_ZERO_ARTIFACT_RE.sub(r"\1", "add $68 05") == "add $68 05"
 
 
 def test_millers_furniture_formula_and_bogus_rows_dropped():

@@ -62,6 +62,9 @@ def uses_compact_first_page(builder_name: str) -> bool:
 
 _MARKUP_LABEL_RE = re.compile(r"^mark\s*-?\s*up$", re.I)
 _PRICE_CELL_RE = re.compile(r"^\$[\d,]+$")
+# A trailing blank "Mark up" column (value 0.0) gets joined onto the end of
+# some upcharge notes, e.g. "...add $68 0" (should just be "...add $68").
+_TRAILING_ZERO_ARTIFACT_RE = re.compile(r"(\$[\d,]+)\s+0$")
 # Suffix SKU codes too short for the shared engine's item-code heuristics
 # (e.g. "43A", "50A", "67C") so the price row keeps only the description.
 _SHORT_SUFFIX_CODE_RE = re.compile(r"^\d{1,3}[A-Za-z]{1,2}$")
@@ -124,6 +127,10 @@ def _fix_meadowview_rows(
             "prices subject to change"
         ):
             continue
+        cells = [
+            _TRAILING_ZERO_ARTIFACT_RE.sub(r"\1", c) if isinstance(c, str) else c
+            for c in cells
+        ]
         if pr.kind == RowKind.WIDE:
             cells = _dedupe_single_price(cells)
             if cells and cells[0] in code_fixups:
@@ -163,8 +170,10 @@ def _merge_miller_custom_plastics(
     path = paths[0]
     sheets = load_workbook_sheets(path)
     spots: list[SpotSample] = []
-    # "Pricelist" is a priceless duplicate of "Master" (same items, blank price
-    # column); only "Master" carries the real finished wholesale prices.
+    # Despite its name, "Pricelist" carries no prices: it is row-for-row
+    # identical to "Master" (same item codes, descriptions, dimensions) but
+    # every row's price cell is empty across the whole sheet. Only "Master"
+    # has the real finished wholesale prices, so we read that sheet instead.
     master_rows = sheets.get("Master") or []
     rows = _process_sheet("Master", master_rows, multiplier=multiplier, spots=spots)
     rows = _strip_leading_subhead(rows)
@@ -244,6 +253,42 @@ def _miller_gliders_finished_band_overrides(
     return overrides
 
 
+def _raw_bare_oak_header_labels(raw_rows: list[list]) -> list[str]:
+    """Header rows shaped like ['Item', None, 'Oak', 'BM-CH-...', 'QSWO'] —
+    the stock engine's header-cell filter drops the bare 'Oak' token (it
+    only special-cases 'Oak Finished'/'Oak Unfinished'), which then
+    mislabels every price column after it. Collect those header row labels
+    (in sheet order) so we can re-insert 'Oak' at the right position."""
+    out: list[str] = []
+    for row in raw_rows:
+        if not row or not isinstance(row[0], str) or not row[0].strip():
+            continue
+        if len(row) > 2 and row[1] is None and isinstance(row[2], str) and row[2].strip() == "Oak":
+            out.append(row[0].strip())
+    return out
+
+
+def _fix_miller_gliders_bare_oak_headers(
+    rows: list[ProcessedRow], raw_rows: list[list]
+) -> list[ProcessedRow]:
+    queue = _raw_bare_oak_header_labels(raw_rows)
+    qi = 0
+    out: list[ProcessedRow] = []
+    for pr in rows:
+        if (
+            qi < len(queue)
+            and pr.kind == RowKind.PROSE
+            and pr.cells
+            and str(pr.cells[0]).strip() == queue[qi]
+            and "Oak" not in [str(c).strip() for c in pr.cells]
+        ):
+            out.append(ProcessedRow(pr.kind, [pr.cells[0], "Oak"] + list(pr.cells[1:])))
+            qi += 1
+        else:
+            out.append(pr)
+    return out
+
+
 def _merge_miller_gliders(
     paths: list[Path], builder_name: str, multiplier: float
 ) -> ViztechBuildResult:
@@ -257,6 +302,7 @@ def _merge_miller_gliders(
         else pr
         for pr in res.rows
     ]
+    rows = _fix_miller_gliders_bare_oak_headers(rows, wholesale_rows)
     title = f"{builder_name} Retail Price List"
     all_rows = [ProcessedRow(RowKind.TITLE, [title])] + rows
     return ViztechBuildResult(collapse_blank_rows(all_rows), res.spots, res.skipped_sheets, res.warnings)
@@ -353,6 +399,42 @@ def _drop_formula_error_rows(rows: list[ProcessedRow]) -> list[ProcessedRow]:
     ]
 
 
+def _millwood_occasional_tables_overrides(
+    raw_rows: list[list], multiplier: float
+) -> dict[str, list]:
+    """The '93 Modern Shaker Collection Occasional Tables' sub-section has two
+    price columns (raw cols 2 and 4 — col 2 is the first/'Oak' wood, col 4 the
+    second), but the shared engine's column tracking drops col 2's price for
+    some rows in this block (93-8, 93-11, 93-12) while keeping it for others
+    (93-13) — never derived from one row's price to fix another's. Recompute
+    both price columns straight from the raw sheet for every row in this
+    block so each SKU prints every finished wood price it actually has."""
+    overrides: dict[str, list] = {}
+    in_section = False
+    for row in raw_rows:
+        if not row or not any(c not in (None, "") for c in row):
+            if in_section:
+                break
+            continue
+        if isinstance(row[0], str) and "occasional tables" in row[0].lower():
+            in_section = True
+            continue
+        if not in_section:
+            continue
+        code = row[0]
+        if not isinstance(code, str) or not code.strip():
+            continue
+        desc = row[1] if len(row) > 1 and isinstance(row[1], str) else ""
+        prices = [
+            retail_price_cell(row[j], multiplier)
+            for j in (2, 4)
+            if j < len(row) and isinstance(row[j], (int, float)) and not isinstance(row[j], bool)
+        ]
+        if prices:
+            overrides[code.strip()] = [code.strip(), desc] + prices
+    return overrides
+
+
 def _merge_millwood(
     paths: list[Path], builder_name: str, multiplier: float
 ) -> ViztechBuildResult:
@@ -361,6 +443,10 @@ def _merge_millwood(
     # "Multiplier" is the markup-instructions sheet (Markup=1, Options=1 —
     # already-wholesale prices); it carries no products.
     sheets = {k: v for k, v in sheets.items() if k.strip().casefold() != "multiplier"}
+
+    occasional_tables_overrides = _millwood_occasional_tables_overrides(
+        sheets.get("Modern Shaker 93") or [], multiplier
+    )
 
     spots: list[SpotSample] = []
     skipped: list[str] = []
@@ -380,6 +466,16 @@ def _merge_millwood(
             continue
         out.extend(_process_sheet(name, rows, multiplier=multiplier, spots=spots))
 
+    out = [
+        ProcessedRow(pr.kind, occasional_tables_overrides[str(pr.cells[0]).strip()])
+        if (
+            pr.kind == RowKind.WIDE
+            and pr.cells
+            and str(pr.cells[0]).strip() in occasional_tables_overrides
+        )
+        else pr
+        for pr in out
+    ]
     out = _drop_formula_error_rows(out)
     title = f"{builder_name} Retail Price List"
     all_rows = [ProcessedRow(RowKind.TITLE, [title])] + out
