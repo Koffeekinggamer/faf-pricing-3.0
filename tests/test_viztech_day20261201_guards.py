@@ -18,6 +18,7 @@ from scripts.viztech_day20261201 import (
     _dedupe_single_price,
     _drop_formula_error_rows,
     _fix_miller_gliders_bare_oak_headers,
+    _fix_miller_gliders_stranded_header,
     _FORMULA_ERROR_RE,
     _meadowview_missing_code_fixups,
     _MARKUP_LABEL_RE,
@@ -26,10 +27,10 @@ from scripts.viztech_day20261201 import (
     _miller_gliders_finished_band_overrides,
     _miller_gliders_title_date,
     _raw_bare_oak_header_labels,
+    _sanitize_meadowview_raw_rows,
     _season_from_filename,
     _split_early_wide_run,
     _SHORT_SUFFIX_CODE_RE,
-    _TRAILING_ZERO_ARTIFACT_RE,
     infer_for_viztech_files,
     is_day_pack_builder,
     merge_builder_files,
@@ -165,6 +166,29 @@ def test_miller_gliders_bare_oak_header_label_restored_look_alike():
     assert _fix_miller_gliders_bare_oak_headers(other, raw_rows) == other
 
 
+def test_miller_gliders_third_header_promoted_to_wide_look_alike():
+    """Only the third 'Item/Oak/...' grid header is promoted to RowKind.WIDE
+    (folding it into the data table so the shared engine's own repeatRows
+    keeps it with its rows and reprints it on a page break) — the first two
+    grids are untouched since they never land at a page boundary."""
+    rows = [
+        ProcessedRow(RowKind.PROSE, ["Item", "Oak", "BM-CH-HK-ELM", "QSWO"]),
+        ProcessedRow(RowKind.WIDE, ["Sample A", "$100", "$110", "$130"]),
+        ProcessedRow(RowKind.PROSE, ["Item", "Oak", "BM-CH", "QSWO"]),
+        ProcessedRow(RowKind.WIDE, ["Sample B", "$90", "$95", "$102"]),
+        ProcessedRow(RowKind.PROSE, ["Item", "Oak", "BM-CH-HK-ELM", "QSWO"]),
+        ProcessedRow(RowKind.WIDE, ["Sample C", "$80", "$88", "$91"]),
+    ]
+    fixed = _fix_miller_gliders_stranded_header(rows)
+    assert fixed[0].kind == RowKind.PROSE
+    assert fixed[2].kind == RowKind.PROSE
+    assert fixed[4].kind == RowKind.WIDE
+    assert fixed[4].cells == ["Item", "Oak", "BM-CH-HK-ELM", "QSWO"]
+    # Fewer than 3 such headers: leave everything untouched.
+    only_two = rows[:4]
+    assert _fix_miller_gliders_stranded_header(only_two) == only_two
+
+
 def test_millwood_occasional_tables_both_wood_prices_look_alike():
     """Never derive one row's price from another row's — every SKU's two
     price columns (raw cols 2 and 4) are read directly from its own row."""
@@ -190,11 +214,20 @@ def test_millwood_occasional_tables_both_wood_prices_look_alike():
     assert "93-OUTSIDE" not in overrides  # outside the section boundary
 
 
-def test_meadowview_trailing_zero_artifact_stripped():
-    assert _TRAILING_ZERO_ARTIFACT_RE.sub(r"\1", "add $68 0") == "add $68"
-    assert _TRAILING_ZERO_ARTIFACT_RE.sub(r"\1", "add $68") == "add $68"
-    # Only strips a bare trailing "<dollar> 0", never a legitimate number.
-    assert _TRAILING_ZERO_ARTIFACT_RE.sub(r"\1", "add $68 05") == "add $68 05"
+def test_meadowview_zero_markup_mirror_blanked_at_source_look_alike():
+    """Column 5 mirrors column 2 (Wholesale Price) through the Markup
+    multiplier. For note rows with no price, that mirror is a lone 0.0 that
+    must never reach the shared engine's row-text join — however many other
+    words (not just the dollar amount) come after it in the note."""
+    raw_rows = [
+        ["", "Sample Series add $25.00 each more words after the price", "", "", "", 0.0],
+        [19.0, "Sample Item", 100.0, "", "", 100.0],
+    ]
+    sanitized = _sanitize_meadowview_raw_rows(raw_rows)
+    assert sanitized[0][5] is None  # no price behind this note -> blanked
+    assert sanitized[1][5] == 100.0  # a real price mirror is left untouched
+    # Original raw_rows must not be mutated in place.
+    assert raw_rows[0][5] == 0.0
 
 
 def test_millers_furniture_formula_and_bogus_rows_dropped():
@@ -287,3 +320,25 @@ def test_day20261201_pdfs_have_dollar_content_on_page_one_when_built(pdf_name):
         assert not re.search(rf"\b{word}\b", full_text), (
             f"{pdf_name} leaks sheet-name word {word!r}"
         )
+
+
+def test_meadowview_pdf_has_no_trailing_zero_after_dollar_note():
+    """Scan every line of the built Meadowview PDF for a stray lone '0'
+    trailing a '$'-amount note (e.g. 'add $68 0' or 'add $122 each 0') —
+    not just the exact '$<amount> 0' shape caught by an earlier, narrower
+    regex fix."""
+    pdf_path = REPO_ROOT / "sheets" / "Meadowview_Backyard_Furniture.pdf"
+    if not pdf_path.is_file():
+        pytest.skip("PDF not built in workspace")
+    pdfplumber = pytest.importorskip("pdfplumber")
+    import re
+
+    trailing_zero_re = re.compile(r"\$[\d,.]+\b.*\s0$")
+    with pdfplumber.open(pdf_path) as pdf:
+        for page_num, page in enumerate(pdf.pages, start=1):
+            for line in (page.extract_text() or "").splitlines():
+                line = line.rstrip()
+                assert not trailing_zero_re.search(line), (
+                    f"page {page_num} line has a stray trailing zero after a "
+                    f"$ note: {line!r}"
+                )

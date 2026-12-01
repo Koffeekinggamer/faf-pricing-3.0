@@ -62,12 +62,26 @@ def uses_compact_first_page(builder_name: str) -> bool:
 
 _MARKUP_LABEL_RE = re.compile(r"^mark\s*-?\s*up$", re.I)
 _PRICE_CELL_RE = re.compile(r"^\$[\d,]+$")
-# A trailing blank "Mark up" column (value 0.0) gets joined onto the end of
-# some upcharge notes, e.g. "...add $68 0" (should just be "...add $68").
-_TRAILING_ZERO_ARTIFACT_RE = re.compile(r"(\$[\d,]+)\s+0$")
 # Suffix SKU codes too short for the shared engine's item-code heuristics
 # (e.g. "43A", "50A", "67C") so the price row keeps only the description.
 _SHORT_SUFFIX_CODE_RE = re.compile(r"^\d{1,3}[A-Za-z]{1,2}$")
+
+
+def _sanitize_meadowview_raw_rows(raw_rows: list[list]) -> list[list]:
+    """Column 5 mirrors column 2 ("Wholesale Price") through the sheet's
+    Markup multiplier. For note/heading rows that carry no wholesale price,
+    column 2 is empty but column 5 still evaluates to a lone 0.0, which the
+    shared engine's row-text builder joins onto the end of the note (e.g.
+    "...add $122 each 0"). Blank that mirror at the source whenever there is
+    no real price behind it, so nothing gets joined onto the note text."""
+    out: list[list] = []
+    for row in raw_rows:
+        row = list(row)
+        price_col = row[2] if len(row) > 2 else None
+        if len(row) > 5 and row[5] == 0 and price_col in (None, ""):
+            row[5] = None
+        out.append(row)
+    return out
 
 
 def _meadowview_missing_code_fixups(raw_rows: list[list], multiplier: float) -> dict[str, str]:
@@ -127,10 +141,6 @@ def _fix_meadowview_rows(
             "prices subject to change"
         ):
             continue
-        cells = [
-            _TRAILING_ZERO_ARTIFACT_RE.sub(r"\1", c) if isinstance(c, str) else c
-            for c in cells
-        ]
         if pr.kind == RowKind.WIDE:
             cells = _dedupe_single_price(cells)
             if cells and cells[0] in code_fixups:
@@ -143,12 +153,14 @@ def _merge_meadowview(
     paths: list[Path], builder_name: str, multiplier: float
 ) -> ViztechBuildResult:
     path = paths[0]
-    res = process_viztech_workbook(path, multiplier=multiplier, builder_name=builder_name)
     raw_rows = load_workbook_sheets(path).get("Sheet1") or []
-    rows = _fix_meadowview_rows(res.rows, raw_rows, multiplier)
+    sanitized_rows = _sanitize_meadowview_raw_rows(raw_rows)
+    spots: list[SpotSample] = []
+    processed = _process_sheet("Sheet1", sanitized_rows, multiplier=multiplier, spots=spots)
+    rows = _fix_meadowview_rows(processed, raw_rows, multiplier)
     title = f"{builder_name} Retail Price List"
     all_rows = [ProcessedRow(RowKind.TITLE, [title])] + rows
-    return ViztechBuildResult(collapse_blank_rows(all_rows), res.spots, res.skipped_sheets, res.warnings)
+    return ViztechBuildResult(collapse_blank_rows(all_rows), spots, [], [])
 
 
 # ---------------------------------------------------------------------------
@@ -170,10 +182,13 @@ def _merge_miller_custom_plastics(
     path = paths[0]
     sheets = load_workbook_sheets(path)
     spots: list[SpotSample] = []
-    # Despite its name, "Pricelist" carries no prices: it is row-for-row
-    # identical to "Master" (same item codes, descriptions, dimensions) but
-    # every row's price cell is empty across the whole sheet. Only "Master"
-    # has the real finished wholesale prices, so we read that sheet instead.
+    # "Pricelist"'s price column isn't empty: each cell is a formula like
+    # '=ROUND(VLOOKUP(A10,Master!A:D,4,FALSE),0)*markup' that looks the
+    # price up from "Master" and multiplies it by the "markup" named range
+    # (the "Markup" sheet is 100%, i.e. no change). Our raw sheet read only
+    # sees cached formula results, not formulas, so this shows up as blank
+    # cells here -- but the real number is already sitting in "Master",
+    # so we read that sheet directly instead of re-deriving it.
     master_rows = sheets.get("Master") or []
     rows = _process_sheet("Master", master_rows, multiplier=multiplier, spots=spots)
     rows = _strip_leading_subhead(rows)
@@ -289,6 +304,30 @@ def _fix_miller_gliders_bare_oak_headers(
     return out
 
 
+def _fix_miller_gliders_stranded_header(rows: list[ProcessedRow]) -> list[ProcessedRow]:
+    """The third 'Item/Oak/.../QSWO' grid header (Sleighback) can land alone
+    at the bottom of a page with every one of its rows pushed to the next
+    page, leaving that continuation page's prices unlabeled. The shared
+    engine already has repeatRows machinery for a wide-table's own header
+    row (scripts/pdf_table_layout.wide_table_flowables), but only applies it
+    when the header is the first row of the data table itself (RowKind.WIDE)
+    rather than a separate prose line above it. Promote just this one header
+    (not the other two grids, which never land at a page boundary) so the
+    shared engine keeps it with its rows and reprints it if the table does
+    span a page break — no shared file is touched to do this."""
+    bare_oak_header_idxs = [
+        i
+        for i, pr in enumerate(rows)
+        if pr.kind == RowKind.PROSE and pr.cells[:1] == ["Item"] and "Oak" in pr.cells
+    ]
+    if len(bare_oak_header_idxs) < 3:
+        return rows
+    third = bare_oak_header_idxs[2]
+    out = list(rows)
+    out[third] = ProcessedRow(RowKind.WIDE, out[third].cells)
+    return out
+
+
 def _merge_miller_gliders(
     paths: list[Path], builder_name: str, multiplier: float
 ) -> ViztechBuildResult:
@@ -303,6 +342,7 @@ def _merge_miller_gliders(
         for pr in res.rows
     ]
     rows = _fix_miller_gliders_bare_oak_headers(rows, wholesale_rows)
+    rows = _fix_miller_gliders_stranded_header(rows)
     title = f"{builder_name} Retail Price List"
     all_rows = [ProcessedRow(RowKind.TITLE, [title])] + rows
     return ViztechBuildResult(collapse_blank_rows(all_rows), res.spots, res.skipped_sheets, res.warnings)
