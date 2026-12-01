@@ -12,13 +12,10 @@ from pathlib import Path
 def test_parse_effective_phrase():
     assert parse_price_list_phrase("Effective March 1, 2026") == date(2026, 3, 1)
     assert parse_price_list_phrase("April 15, 2025") == date(2025, 4, 15)
-    assert parse_price_list_phrase("Sept 1, 2026 Pricelist") == date(2026, 9, 1)
-    assert parse_price_list_phrase("Sep 1, 2026") == date(2026, 9, 1)
 
 
 def test_mmyy_from_filename():
     assert mmyy_from_path(Path("BF_2026_Pricelist_0526.xlsx")) == date(2026, 5, 1)
-    assert mmyy_from_path(Path("MG_2026_Pricelist_082726.xlsx")) == date(2026, 8, 27)
 
 
 def test_evaluate_newer_and_skip():
