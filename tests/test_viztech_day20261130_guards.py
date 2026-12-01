@@ -23,11 +23,19 @@ from scripts.viztech_day20261130 import (
     infer_for_viztech_files,
     is_day_pack_builder,
     maple_hill_retail_mismatch_count,
+    maple_lane_retail_mismatch_count,
     meadow_lane_furniture_retail_mismatch_count,
     meadow_lane_wood_is_same_as_meadow_wood,
     merge_builder_files,
     quantize_maple_hill_wholesale,
     uses_compact_first_page,
+)
+
+MH_PDF_SHA256_0E47736 = (
+    "8735ed3c006d104b102f6aad5b03f5b71b35b85b08d270d1551b44b7169f25f3"
+)
+MLF_PDF_SHA256_0E47736 = (
+    "9a310a12e678898bfdadb23fec07a6f4a660b1887160fb391808e6d68871a840"
 )
 
 
@@ -185,6 +193,51 @@ def test_maple_lane_finished_pair_sku_pr40_look_alike():
     assert _r(310.0) == _r(out[0][7])
 
 
+def test_maple_lane_diner_pas1_no_pack_ship_look_alike():
+    rows = [
+        ["PAS1", "Small Single Bowl Diner 1 pint bowl", None, None, None, None, None, "Regular", "Regular", "Premium"],
+        [None, '7½"W x 7½"D x 3½"H', None, None, None, None, None, 52, 52, 60, None, None, 32],
+    ]
+    out = _prepare_maple_lane_wholesale_rows(rows)
+    assert out[0][7:10] == [52.0, 52.0, 60.0]
+    assert 32 not in out[0]
+
+
+def test_maple_lane_lormel_inherit_finished_lmcoct_look_alike():
+    rows = [
+        [
+            "LMC24",
+            "LorMel Chairside Table",
+            None,
+            None,
+            None,
+            None,
+            "Unfinished",
+            "Finished",
+            "Unfinished",
+            "Finished",
+            "Unfinished",
+            "Finished",
+        ],
+        [None, '24"W', None, None, None, None, 295, 345, 317, 367, 364, 414],
+        ["LMCOCT", '36" Octagon x 18" H', None, None, None, None, 446, 507, 480, 541, 582, 643],
+    ]
+    out = _prepare_maple_lane_wholesale_rows(rows)
+    lmc = next(r for r in out if r and r[0] == "LMCOCT")
+    assert lmc[7:10] == [507.0, 541.0, 643.0]
+
+
+def test_maple_lane_mppcds_finished_woods_look_alike():
+    rows = [
+        ["MPPCDS", "Multi Purpose Pet Cabinet with Door and Shelf"],
+        [None, '21¼"W x 14"D x 52½"H', None, None, None, 506, 569, 543, 606, 627, 690, 41, 76],
+    ]
+    assert _maple_lane_is_sku("MPPCDS")
+    out = _prepare_maple_lane_wholesale_rows(rows)
+    mpp = next(r for r in out if r and r[0] == "MPPCDS")
+    assert mpp[7:10] == [569.0, 606.0, 690.0]
+
+
 def test_maple_lane_upload_all_catalog_skus_merge_when_present():
     src = Path("/tmp/p3src/day20261130_v2/maple-lane-woodshop__MLW_2026_Pricelist_0226.xlsx")
     if not src.is_file():
@@ -192,7 +245,14 @@ def test_maple_lane_upload_all_catalog_skus_merge_when_present():
     res = merge_builder_files([src], builder_name="Maple Lane Woodshop", multiplier=2.7)
     from scripts.dealer_book import RowKind
 
-    for needle, exp_first in (("PR40", "$837"), ("PASPL", "$557"), ("BENPTB", "$446")):
+    for needle, exp_first in (
+        ("PR40", "$837"),
+        ("PASPL", "$557"),
+        ("BENPTB", "$446"),
+        ("MPPCDS", "$1,537"),
+        ("PAS1", "$141"),
+        ("LMCOCT", "$1,369"),
+    ):
         row = next(
             (
                 r
@@ -224,6 +284,25 @@ def test_meadow_lane_wood_band_headers_stripped_look_alike():
     )
     assert "F I N I S H E D" not in joined
     assert "U N F I N I S H E D" not in joined
+
+
+def test_maple_lane_selfcheck_zero_mismatches_when_upload_present():
+    src = Path("/tmp/p3src/day20261130_v2/maple-lane-woodshop__MLW_2026_Pricelist_0226.xlsx")
+    if not src.is_file():
+        pytest.skip("workbook missing")
+    assert maple_lane_retail_mismatch_count(src) == 0
+
+
+def test_day_pack_mh_mlf_pdf_sha256_guard_when_pdfs_present():
+    root = Path(__file__).resolve().parents[1] / "sheets"
+    mh = root / "Maple_Hill_Woodworking.pdf"
+    mlf = root / "Meadow_Lane_Furniture.pdf"
+    if not mh.is_file() or not mlf.is_file():
+        pytest.skip("PDFs not built in workspace")
+    import hashlib
+
+    assert hashlib.sha256(mh.read_bytes()).hexdigest() == MH_PDF_SHA256_0E47736
+    assert hashlib.sha256(mlf.read_bytes()).hexdigest() == MLF_PDF_SHA256_0E47736
 
 
 def test_maple_hill_and_mlf_formula_selfcheck_zero_mismatches_when_upload_present():
