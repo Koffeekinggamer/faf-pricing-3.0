@@ -237,6 +237,38 @@ def test_header_never_orphaned_from_first_data_row_look_alike():
     assert kinds[header_idx + 1] == RowKind.SKU
 
 
+def test_isolated_one_size_accessory_in_grid_gets_no_size_label_look_alike():
+    """An accessory that happens to land in one of the grid's size columns
+    (mirrors the real 'Leggett & Platt headboard bracket' SKU 4B9630,
+    which sat under the TwinXL column of a Motion bases grid) must get a
+    blank/"—" Size — not the grid's size label — because it is a
+    standalone one-size item, not a size-specific product variant. It is
+    recognizable because, unlike every real per-size grid row, it sits
+    alone after a sheet gap (a blank row) with data in only one slot."""
+    labels = ["Twin", "TwinXL (x2 for split king)", "Full"]
+    rows = [
+        _grid_header_row(labels),
+        _grid_subheader_row(len(labels)),
+        # A real per-size motion-base-style row: genuinely available in
+        # only one size, but *not* isolated — immediately follows the
+        # header/subheader with no blank-row gap. Must keep its size label.
+        _grid_data_row("Motion base model", [(None, None), ("MB-3X", 400.0), (None, None)]),
+        [None, None, None, None, None, None],  # sheet gap
+        # The accessory: also only one populated slot, but isolated by the
+        # blank row above with no new header/mode trigger in between.
+        _grid_data_row("Headboard bracket accessory", [(None, None), ("HB-9999", 45.0), (None, None)]),
+    ]
+    result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
+    skus = _sku_rows(result)
+
+    motion_row = next(s for s in skus if s.cells[2] == "MB-3X")
+    assert motion_row.cells[1] == "TwinXL (x2 for split king)"
+
+    bracket_row = next(s for s in skus if s.cells[2] == "HB-9999")
+    assert bracket_row.cells[1] == "—"
+    assert bracket_row.cells[3] == f"${retail_whole_dollar(45.0, 2.82):,}"
+
+
 def test_split_queen_look_alike():
     labels = ["Twin", "Full", "Queen"]
     rows = [

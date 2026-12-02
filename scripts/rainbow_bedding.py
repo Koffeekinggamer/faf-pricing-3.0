@@ -225,10 +225,21 @@ def parse_rainbow_bedding_sheet(
         retail = retail_whole_dollar(float(wholesale), multiplier)
         result.rows.append(ProcessedRow(RowKind.SKU, [item, size, "—", f"${retail:,}"]))
 
+    # True while the immediately preceding raw row was blank — i.e. this
+    # row sits in its own isolated block, separated by a sheet gap from
+    # whatever table/grid was last active. Used below to recognize a
+    # one-size accessory (e.g. a headboard bracket) that happens to land
+    # in one of the active grid's size columns purely by sheet layout,
+    # not because it is actually a size-specific product variant.
+    prev_blank = True
+
     for raw_row in rows:
         row = _clean_row(list(raw_row))
         if _row_is_blank(row):
+            prev_blank = True
             continue
+        isolated = prev_blank
+        prev_blank = False
 
         if mode == "upcharge":
             label0 = row[0] if isinstance(row[0], str) else ""
@@ -282,11 +293,26 @@ def parse_rainbow_bedding_sheet(
 
         if mode == "grid" and size_labels:
             description = _cell_str(row[0])
+            populated = []
             for pos in sorted(size_labels):
                 item_col, price_col = pos, pos + 1
                 sku = row[item_col] if item_col < len(row) else None
                 price = row[price_col] if price_col < len(row) else None
                 if _looks_like_item(sku) and _is_priced(price):
+                    populated.append((pos, sku, price))
+            if isolated and len(populated) == 1:
+                # A single row, by itself after a sheet gap, with data in
+                # only one of the grid's size columns — e.g. a headboard
+                # bracket sitting under the "TwinXL" column purely because
+                # that is where the sheet author happened to type it, not
+                # because it is a TwinXL-specific product. Real per-size
+                # grid rows are never isolated like this, so give it the
+                # same blank/"—" size treatment as the one-size tables.
+                _, sku, price = populated[0]
+                emit_sku_row(description, "—", sku, price)
+                recorded = True
+            else:
+                for pos, sku, price in populated:
                     emit_sku_row(description, size_labels[pos], sku, price)
                     recorded = True
 
