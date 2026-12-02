@@ -7,6 +7,7 @@ all sample prices and dims are made-up look-alike data.
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 
 import pytest
@@ -99,15 +100,15 @@ def test_nisley_item_groups_single_block_recovers_all_dims_look_alike():
     all three, not just the first two."""
     raw_rows = [
         ["Item #", "Width", "Height", "Depth", "Wood A", "Wood B"],
-        ["SB-1001", "40''", "30''", "18''", 100.0, 120.0],
+        ["SB-1001", "40''", "30''", "18''", 103.17, 121.29],
     ]
     groups = _nisley_item_groups(raw_rows, 2.7)
     assert len(groups) == 1
     [(code, cells)] = groups[0]
     assert code == "SB-1001"
     assert cells[:4] == ["SB-1001", "40''", "30''", "18''"]
-    assert cells[4] == f"${retail_whole_dollar(100.0, 2.7):,}"
-    assert cells[5] == f"${retail_whole_dollar(120.0, 2.7):,}"
+    assert cells[4] == f"${retail_whole_dollar(103.17, 2.7):,}"
+    assert cells[5] == f"${retail_whole_dollar(121.29, 2.7):,}"
 
 
 def test_nisley_item_groups_splits_two_up_grid_look_alike():
@@ -117,7 +118,7 @@ def test_nisley_item_groups_splits_two_up_grid_look_alike():
     derived from the other's."""
     raw_rows = [
         ["Item #", "Width", None, None, "Item #", "Width", None, None],
-        ["SB-2001", "40''", 100.0, 140.0, "SB-9001", "52''", 90.0, 130.0],
+        ["SB-2001", "40''", 103.17, 143.51, "SB-9001", "52''", 93.41, 133.43],
     ]
     groups = _nisley_item_groups(raw_rows, 2.7)
     assert len(groups) == 1
@@ -127,13 +128,13 @@ def test_nisley_item_groups_splits_two_up_grid_look_alike():
     second = pairs["SB-9001"]
     assert first[0] == "SB-2001"
     assert first[-2:] == [
-        f"${retail_whole_dollar(100.0, 2.7):,}",
-        f"${retail_whole_dollar(140.0, 2.7):,}",
+        f"${retail_whole_dollar(103.17, 2.7):,}",
+        f"${retail_whole_dollar(143.51, 2.7):,}",
     ]
     assert second[0] == "SB-9001"
     assert second[-2:] == [
-        f"${retail_whole_dollar(90.0, 2.7):,}",
-        f"${retail_whole_dollar(130.0, 2.7):,}",
+        f"${retail_whole_dollar(93.41, 2.7):,}",
+        f"${retail_whole_dollar(133.43, 2.7):,}",
     ]
     # Never cross-contaminated: neither item's price list equals the other's.
     assert first[-2:] != second[-2:]
@@ -147,7 +148,7 @@ def test_nisley_item_groups_peeks_ahead_for_two_up_dims_only_when_inline_is_empt
     note) are never swallowed as if they were dims."""
     raw_rows = [
         ["Item #", None, "Item #", None],
-        ["VA-100", 50.0, "VA-900", 60.0],
+        ["VA-100", 47.37, "VA-900", 61.19],
         ["24''W x 35''H", None, "48''W x 35''H", None],
     ]
     groups = _nisley_item_groups(raw_rows, 2.7)
@@ -160,25 +161,25 @@ def test_nisley_item_groups_peeks_ahead_for_two_up_dims_only_when_inline_is_empt
     # found a real dimension.
     raw_rows_single = [
         ["Item #", "Width"],
-        ["SB-3001", "40''", 100.0],
+        ["SB-3001", "40''", 103.17],
         ["Option: add $54", None],
     ]
     groups_single = _nisley_item_groups(raw_rows_single, 2.7)
     [(code, cells)] = groups_single[0]
     assert code == "SB-3001"
-    assert cells == ["SB-3001", "40''", f"${retail_whole_dollar(100.0, 2.7):,}"]
+    assert cells == ["SB-3001", "40''", f"${retail_whole_dollar(103.17, 2.7):,}"]
 
 
 def test_apply_nisley_item_fix_replaces_merged_wide_row_with_split_rows():
     raw_rows = [
         ["Item #", "Width", None, None, "Item #", "Width", None, None],
-        ["SB-2001", "40''", 100.0, 140.0, "SB-9001", "52''", 90.0, 130.0],
+        ["SB-2001", "40''", 103.17, 143.51, "SB-9001", "52''", 93.41, 133.43],
     ]
     # Simulates the shared engine's buggy output: one WIDE row carrying only
     # the first item's code with all 4 prices merged onto it.
     rows = [
         ProcessedRow(RowKind.SECTION, ["Sample"]),
-        ProcessedRow(RowKind.WIDE, ["SB-2001", "40''", "$270", "$378", "$243", "$351"]),
+        ProcessedRow(RowKind.WIDE, ["SB-2001", "40''", "$279", "$388", "$253", "$361"]),
     ]
     fixed = _apply_nisley_item_fix(rows, raw_rows, 2.7)
     wide_rows = [pr for pr in fixed if pr.kind == RowKind.WIDE]
@@ -243,12 +244,35 @@ def test_nisley_cabinet_pdf_has_no_forbidden_terms_when_built():
     for term in forbidden_terms:
         assert term not in lower_text, f"Nisley_Cabinet_LLC.pdf leaks forbidden term {term!r}"
 
-    import re
-
     for word in ("pricelist", "master", "customer"):
         assert not re.search(rf"\b{word}\b", lower_text), (
             f"Nisley_Cabinet_LLC.pdf leaks sheet-name word {word!r}"
         )
+
+
+def test_nisley_cabinet_pdf_has_all_platform_beds_pf_skus_when_built():
+    """The 'Platform Beds' tab is a priced product line like any other --
+    all 23 of its PF-### SKUs must be present on the retail sheet, finished
+    at the standard Nisley multiplier."""
+    pdf_path = REPO_ROOT / "sheets" / "Nisley_Cabinet_LLC.pdf"
+    if not pdf_path.is_file():
+        pytest.skip("PDF not built in workspace")
+    pdfplumber = pytest.importorskip("pdfplumber")
+    with pdfplumber.open(pdf_path) as pdf:
+        full_text = "\n".join(p.extract_text() or "" for p in pdf.pages)
+    expected_skus = {
+        "PF-401", "PF-402", "PF-403", "PF-404", "PF-405", "PF-406",
+        "PF-411", "PF-412", "PF-413", "PF-414", "PF-415", "PF-416",
+        "PF-421", "PF-422", "PF-423", "PF-424", "PF-425", "PF-426",
+        "PF-431", "PF-432", "PF-433", "PF-434", "PF-435",
+    }
+    assert len(expected_skus) == 23
+    found_skus = set(re.findall(r"\bPF-\d+", full_text))
+    missing = expected_skus - found_skus
+    assert not missing, f"Nisley_Cabinet_LLC.pdf is missing Platform Beds SKUs: {sorted(missing)}"
+    assert "Platform Bed" in full_text, (
+        "Nisley_Cabinet_LLC.pdf is missing the Platform Beds heading"
+    )
 
 
 def test_nisley_cabinet_pdf_has_no_unsupported_eighths_glyph_when_built():
