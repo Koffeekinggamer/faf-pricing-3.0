@@ -125,13 +125,15 @@ def test_multiplier_is_2_82_not_2_7():
 
 
 def test_retail_ceil_decimal_no_float_no_banker_rounding_look_alike():
-    # 100 * 2.82 = 282.00 exactly -> 282 (no rounding ambiguity).
-    assert retail_whole_dollar(100.0, 2.82) == 282
+    # 400 * 2.82 = 1128.00 exactly -> 1128 (no rounding ambiguity).
+    # (400.0 is an invented look-alike cost, not a real Rainbow value.)
+    assert retail_whole_dollar(400.0, 2.82) == 1128
     # 100.01 * 2.82 = 282.0282 -> ceil to 283, never truncated/floored.
     assert retail_whole_dollar(100.01, 2.82) == 283
     # A value landing exactly on a dollar boundary must not get bumped by
-    # float noise (classic 0.1 + 0.2 != 0.3 trap): ceil(50 * 2.82) == 141.
-    assert retail_whole_dollar(50.0, 2.82) == 141
+    # float noise (classic 0.1 + 0.2 != 0.3 trap): ceil(300 * 2.82) == 846.
+    # (300.0 is an invented look-alike cost, not a real Rainbow value.)
+    assert retail_whole_dollar(300.0, 2.82) == 846
     # Banker's rounding would round 0.5 to even; ceil must always round up
     # regardless of parity.
     assert retail_whole_dollar(100.5, 2.82) == 284  # 283.41 -> 284
@@ -193,7 +195,11 @@ def _grid_data_row(desc: str, entries: list[tuple]) -> list:
 
 
 def test_grid_sheet_look_alike_prints_every_priced_sku_by_size():
-    """Six-size grid with made-up SKUs/prices; one made-up 'Not available' cell."""
+    """Six-size grid with made-up SKUs/prices; one made-up 'Not available' cell.
+
+    115.0/143.0/163.0/102.0/210.0 are invented look-alike costs, not real
+    Rainbow Bedding wholesale values.
+    """
     labels = ["Twin", "TwinXL", "Full", "Queen", "King", "California King"]
     rows = [
         _grid_header_row(labels),
@@ -201,10 +207,10 @@ def test_grid_sheet_look_alike_prints_every_priced_sku_by_size():
         _grid_data_row(
             "Sample Firm",
             [
-                ("ZZ-FF-33", 100.0),
+                ("ZZ-FF-33", 115.0),
                 ("ZZ-FF-3X", 102.0),
-                ("ZZ-FF-46", 140.0),
-                ("ZZ-FF-50", 160.0),
+                ("ZZ-FF-46", 143.0),
+                ("ZZ-FF-50", 163.0),
                 ("Not available", None),
                 ("ZZ-FF-60", 210.0),
             ],
@@ -215,7 +221,7 @@ def test_grid_sheet_look_alike_prints_every_priced_sku_by_size():
     # King column was "Not available" -> omitted entirely, never printed.
     assert {s.cells[2] for s in skus} == {"ZZ-FF-33", "ZZ-FF-3X", "ZZ-FF-46", "ZZ-FF-50", "ZZ-FF-60"}
     assert len(skus) == 5
-    assert result.sku_retail["ZZ-FF-33"] == retail_whole_dollar(100.0, 2.82)
+    assert result.sku_retail["ZZ-FF-33"] == retail_whole_dollar(115.0, 2.82)
     assert result.sku_retail["ZZ-FF-60"] == retail_whole_dollar(210.0, 2.82)
     assert not any("Not available" in str(c) for pr in result.rows for c in pr.cells)
 
@@ -228,12 +234,14 @@ def test_header_never_orphaned_from_first_data_row_look_alike():
     # ``_is_size_header_row`` requires >= 3 size-word hits at the fixed
     # SIZE_COLUMNS positions, so every grid look-alike below needs >= 3
     # size labels even when only testing a subset of the real six.
+    # 53.0/73.0/83.0 are invented look-alike costs, not real Rainbow
+    # Bedding wholesale values.
     labels = ["Twin", "Full", "Queen"]
     rows = [
         _grid_header_row(labels),
         _grid_subheader_row(len(labels)),
         ["Category label with no price"],
-        _grid_data_row("Sample item", [("YY-33", 50.0), ("YY-46", 70.0), ("YY-50", 80.0)]),
+        _grid_data_row("Sample item", [("YY-33", 53.0), ("YY-46", 73.0), ("YY-50", 83.0)]),
     ]
     result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
     kinds = [pr.kind for pr in result.rows]
@@ -276,32 +284,38 @@ def test_isolated_one_size_accessory_in_grid_gets_no_size_label_look_alike():
 
 
 def test_split_queen_look_alike():
+    # 33.0/43.0/53.0/47.0 are invented look-alike costs, not real Rainbow
+    # Bedding wholesale values.
     labels = ["Twin", "Full", "Queen"]
     rows = [
         _grid_header_row(labels),
         _grid_subheader_row(len(labels)),
-        _grid_data_row("Sample base", [("YB-33", 30.0), ("YB-46", 40.0), ("YB-50", 50.0)]),
+        _grid_data_row("Sample base", [("YB-33", 33.0), ("YB-46", 43.0), ("YB-50", 53.0)]),
         [None, None, None, None, None, "Split Queen"],
-        ["Sample base", None, None, None, None, "YB-50S", 45.0],
+        ["Sample base", None, None, None, None, "YB-50S", 47.0],
     ]
     result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
     skus = _sku_rows(result)
     split_queen_rows = [s for s in skus if s.cells[1] == "Split Queen"]
     assert len(split_queen_rows) == 1
     assert split_queen_rows[0].cells[2] == "YB-50S"
-    assert split_queen_rows[0].cells[3] == f"${retail_whole_dollar(45.0, 2.82):,}"
+    assert split_queen_rows[0].cells[3] == f"${retail_whole_dollar(47.0, 2.82):,}"
 
 
 def test_onesize_items_look_alike_including_no_digit_sku():
-    """A one-size table with a no-digit SKU (mirrors the real 'adj-leg')."""
+    """A one-size table with a no-digit SKU (mirrors the real 'adj-leg').
+
+    11.0/13.0 are invented look-alike costs, not real Rainbow Bedding
+    wholesale values.
+    """
     rows = [
         ["Accessories"],
         # "Item Number" header column has a description column before it,
         # just like the real one-size tables (e.g. Frames & Accessories).
         [None, "Item Number", "Price"],
-        ["Widget stand", "WS-1", 10.0],
+        ["Widget stand", "WS-1", 11.0],
         # A real-world look-alike: an accessory code with no digits at all.
-        ["Leg extender", "leg-ext", 12.0],
+        ["Leg extender", "leg-ext", 13.0],
     ]
     result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
     skus = {s.cells[2] for s in _sku_rows(result)}
@@ -309,25 +323,27 @@ def test_onesize_items_look_alike_including_no_digit_sku():
 
 
 def test_cool_touch_upcharge_table_look_alike_no_invented_skus():
+    # 115.0/143.0/163.0/23.0/41.0/49.0 are invented look-alike costs, not
+    # real Rainbow Bedding wholesale values.
     labels = ["Twin", "Full", "Queen"]
     rows = [
         _grid_header_row(labels),
         _grid_subheader_row(len(labels)),
         _grid_data_row(
-            "Sample Firm", [("QQ-FF-33", 100.0), ("QQ-FF-46", 140.0), ("QQ-FF-50", 160.0)]
+            "Sample Firm", [("QQ-FF-33", 115.0), ("QQ-FF-46", 143.0), ("QQ-FF-50", 163.0)]
         ),
         ["Cool touch cover options"],
         ["Upcharge", "Twin", "Full", "Queen"],
         # Upcharge price sits at the same (pos + 1) column as the grid's
         # price column for each size; the item-number column is unused.
-        ["one side – C1 suffix (e.g. QQ-FF-46-C1)", None, 25.0, None, None, 40.0, None, None, 45.0],
+        ["one side – C1 suffix (e.g. QQ-FF-46-C1)", None, 23.0, None, None, 41.0, None, None, 49.0],
     ]
     result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
     skus = _sku_rows(result)
     upcharge_rows = [s for s in skus if s.cells[2] == "—"]
     assert len(upcharge_rows) == 3
     assert {s.cells[1] for s in upcharge_rows} == {"Twin", "Full", "Queen"}
-    assert any(s.cells[3] == f"${retail_whole_dollar(25.0, 2.82):,}" for s in upcharge_rows)
+    assert any(s.cells[3] == f"${retail_whole_dollar(23.0, 2.82):,}" for s in upcharge_rows)
     # The upcharge table never invents a concrete SKU for the cover itself.
     assert not any(s.cells[2].startswith("QQ-FF") and "C1" in s.cells[2] for s in skus)
 
@@ -341,10 +357,12 @@ def test_mark_up_sheet_text_never_reaches_output():
 
 
 def test_forbidden_wording_absent_from_look_alike_sheets():
+    # 93.0 is an invented look-alike cost, not a real Rainbow Bedding
+    # wholesale value.
     rows = [
         ["Item", "Twin", None],
         [None, "Item number", "PRICE"],
-        ["Sample item", "AA-11", 90.0],
+        ["Sample item", "AA-11", 93.0],
         ["Call for pricing on special orders"],
         ["Dealer cost sheet — wholesale only, contact rep@example.com 555-123-4567"],
     ]
@@ -363,9 +381,11 @@ def test_process_workbook_look_alike_end_to_end(tmp_path: Path):
     labels = ["Twin", "Full", "Queen"]
     ws.append(_grid_header_row(labels))
     ws.append(_grid_subheader_row(len(labels)))
+    # 115.0/143.0/163.0 are invented look-alike costs, not real Rainbow
+    # Bedding wholesale values.
     ws.append(
         _grid_data_row(
-            "Sample Firm", [("LA-FF-33", 100.0), ("LA-FF-46", 140.0), ("LA-FF-50", 160.0)]
+            "Sample Firm", [("LA-FF-33", 115.0), ("LA-FF-46", 143.0), ("LA-FF-50", 163.0)]
         )
     )
 
@@ -382,9 +402,9 @@ def test_process_workbook_look_alike_end_to_end(tmp_path: Path):
     assert is_rainbow_bedding_workbook(p)
     result = process_rainbow_bedding_workbook(p, multiplier=2.82)
     assert result.sku_retail == {
-        "LA-FF-33": retail_whole_dollar(100.0, 2.82),
-        "LA-FF-46": retail_whole_dollar(140.0, 2.82),
-        "LA-FF-50": retail_whole_dollar(160.0, 2.82),
+        "LA-FF-33": retail_whole_dollar(115.0, 2.82),
+        "LA-FF-46": retail_whole_dollar(143.0, 2.82),
+        "LA-FF-50": retail_whole_dollar(163.0, 2.82),
     }
     assert not rainbow_bedding_forbidden_text(result.rows)
     joined = " ".join(str(c) for pr in result.rows for c in pr.cells)
