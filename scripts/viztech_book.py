@@ -2866,7 +2866,12 @@ def merge_builder_files(
     from scripts import viztech_day20261129 as day_pack_29
     from scripts import viztech_day20261130 as day_pack_30
     from scripts import viztech_day20261201 as day_pack_1201
+    from scripts import viztech_day20261202 as day_pack_1202
 
+    if day_pack_1202.is_day_pack_builder(builder_name):
+        return day_pack_1202.merge_builder_files(
+            paths, builder_name=builder_name, multiplier=multiplier
+        )
     if day_pack_1201.is_day_pack_builder(builder_name):
         return day_pack_1201.merge_builder_files(
             paths, builder_name=builder_name, multiplier=multiplier
