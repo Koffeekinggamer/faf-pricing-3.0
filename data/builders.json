@@ -540,6 +540,12 @@
     "price_list_date": "2026-06-01"
   },
   {
+    "name": "Rainbow Bedding",
+    "pdf": "sheets/Rainbow_Bedding.pdf",
+    "updated": "2026-12-01",
+    "price_list_date": "2027-01-01"
+  },
+  {
     "name": "Red Barn Woodworking",
     "pdf": "sheets/Red_Barn_Woodworking.pdf",
     "updated": "2026-11-12"

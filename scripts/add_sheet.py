@@ -101,6 +101,11 @@ from scripts.rh_yoder_book import (
     process_rh_yoder_workbook,
     rh_yoder_forbidden_text,
 )
+from scripts.rainbow_bedding import (
+    is_rainbow_bedding_workbook,
+    process_rainbow_bedding_workbook,
+    rainbow_bedding_forbidden_text,
+)
 from scripts.pdf_builder import build_retail_pdf, build_retail_pdf_processed
 from scripts.pricing_lib import assert_no_approx
 from scripts.read_dealer_file import (
@@ -434,6 +439,26 @@ def main() -> int:
             output_path=pdf_path,
         )
         print(f"Wrote {pages}-page retail PDF", file=sys.stderr)
+    elif is_rainbow_bedding_workbook(source):
+        result = process_rainbow_bedding_workbook(source, multiplier=multiplier)
+        bad = rainbow_bedding_forbidden_text(result.rows)
+        if bad:
+            print(
+                "Retail PDF would contain dealer-only wording: "
+                + "; ".join(bad[:3]),
+                file=sys.stderr,
+            )
+            return 1
+        pages = build_retail_pdf_processed(
+            result.rows,
+            builder_name=builder_name,
+            updated=updated,
+            output_path=pdf_path,
+        )
+        print(
+            f"Wrote {pages}-page retail PDF ({len(result.sku_retail)} unique SKUs @ {multiplier})",
+            file=sys.stderr,
+        )
     else:
         try:
             grid = read_dealer_file(source, sheet_name=args.sheet)

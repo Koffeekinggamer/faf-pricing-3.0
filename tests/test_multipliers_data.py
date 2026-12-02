@@ -67,5 +67,7 @@ def test_backfill_matches_builders_json():
     for name, mult in m.items():
         if name == "Smith Brothers":
             assert mult == 1.0
+        elif name == "Rainbow Bedding":
+            assert mult == 2.82
         else:
             assert mult == 2.7

@@ -1,0 +1,417 @@
+"""Isolation guards + made-up look-alike data tests for the Rainbow Bedding builder.
+
+These tests never load the real uploaded workbook or any real wholesale
+number — only synthetic, look-alike grids built in-line. The real workbook
+(never committed to this repo) is only used manually, outside of tests, to
+validate the 565-unique-SKU extraction count against the actual upload.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import pytest
+
+from scripts.builders_data import load_builders, save_builders, sort_key
+from scripts.dealer_book import RowKind
+from scripts.multipliers_data import load_multipliers, save_multipliers
+from scripts.pricing_lib import retail_whole_dollar
+from scripts.rainbow_bedding import (
+    BUILDER_NAME,
+    MULTIPLIER_DEFAULT,
+    is_rainbow_bedding_workbook,
+    parse_rainbow_bedding_sheet,
+    process_rainbow_bedding_workbook,
+    rainbow_bedding_forbidden_text,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# Hashes of the shared files/entries as they existed on `main` *before* this
+# builder was added — computed once, hardcoded here, and never derived from
+# a git ref at test time (CI's checkout is shallow/single-ref, so there is
+# no local `origin/main` to diff against).
+SHARED_SCRIPT_SHA256 = {
+    "pdf_builder.py": "dc1c85e11261a5f1a649b93603cda3090aca5700e4506fb44e3112c6c6fbdd59",
+    "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
+    "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
+    "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
+    "multipliers_data.py": "2ac9f9720368049fb243f4a3fb3c63862278869a5b689a8d92fd468d803a9bf5",
+    "read_dealer_file.py": "b71c37e00fc892045260bfb0438bf79c99b62e9f3602938e2b66ed4acac1409d",
+    "pdf_table_layout.py": "11f85d79438bc1f442beb0bbec77f7e4a34427559cad7f1b6f16319d33e658df",
+    "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
+    # Updated when main merged PR #37 (5 new Viztech day20261201 builders),
+    # which legitimately touched viztech_book.py upstream of this branch.
+    "viztech_book.py": "c2351eaff8d8981e58c8290e545acee007903c9c95e721ff3535f18ce3932b17",
+}
+
+# data/builders.json and data/multipliers.json with the Rainbow Bedding
+# entry removed, re-serialized via the shared save_* helpers — i.e. `main`
+# as of the Viztech day20261201 merge (5 new builders), before Rainbow
+# Bedding existed.
+BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
+    "ac128748d467335ac3b5d57829ce9e0b8967741f8097ad9ff3bbfc6e98263e6c"
+)
+MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
+    "282f7d351286c5501b349f6e64062d4d633e98b95ed37b995a1b31423fc89aa2"
+)
+
+# Every other builder's sheets/*.pdf (now 101, after the 5 new Viztech
+# day20261201 builders merged in from main), sorted by filename,
+# filename+bytes concatenated then hashed — before Rainbow_Bedding.pdf.
+OTHER_PDFS_SHA256 = "900db8039bb19d05450dcea59718fe52203f62021ade6d4f14fb236b1a2de5a9"
+
+
+def test_shared_scripts_byte_identical_to_pre_change_baseline():
+    """pdf_builder.py / price_list_date.py / viztech_book.py / etc. are untouched."""
+    for name, expected in SHARED_SCRIPT_SHA256.items():
+        path = REPO_ROOT / "scripts" / name
+        got = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert got == expected, f"scripts/{name} changed from its pre-Rainbow-Bedding content"
+
+
+def test_builders_json_adds_only_rainbow_bedding():
+    builders = load_builders(REPO_ROOT / "data" / "builders.json")
+    names = [b["name"] for b in builders]
+    assert names.count(BUILDER_NAME) == 1
+    without = [b for b in builders if b["name"] != BUILDER_NAME]
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        out = Path(td) / "builders.json"
+        save_builders(without, path=out)
+        got = hashlib.sha256(out.read_bytes()).hexdigest()
+    assert got == BUILDERS_JSON_WITHOUT_RAINBOW_SHA256, (
+        "data/builders.json changed something other than adding Rainbow Bedding"
+    )
+
+
+def test_multipliers_json_adds_only_rainbow_bedding():
+    multipliers = load_multipliers(REPO_ROOT / "data" / "multipliers.json")
+    assert multipliers.get(BUILDER_NAME) == MULTIPLIER_DEFAULT
+    without = {k: v for k, v in multipliers.items() if k != BUILDER_NAME}
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        out = Path(td) / "multipliers.json"
+        save_multipliers(without, path=out)
+        got = hashlib.sha256(out.read_bytes()).hexdigest()
+    assert got == MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256, (
+        "data/multipliers.json changed something other than adding Rainbow Bedding"
+    )
+
+
+def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
+    sheets_dir = REPO_ROOT / "sheets"
+    rainbow_pdf = sheets_dir / "Rainbow_Bedding.pdf"
+    if not rainbow_pdf.is_file():
+        pytest.skip("sheets/Rainbow_Bedding.pdf not built in this workspace")
+
+    others = sorted(p for p in sheets_dir.glob("*.pdf") if p.name != "Rainbow_Bedding.pdf")
+    h = hashlib.sha256()
+    for p in others:
+        h.update(p.name.encode())
+        h.update(p.read_bytes())
+    assert h.hexdigest() == OTHER_PDFS_SHA256, (
+        "an existing builder's PDF changed; only sheets/Rainbow_Bedding.pdf should be new"
+    )
+
+
+def test_multiplier_is_2_82_not_2_7():
+    assert MULTIPLIER_DEFAULT == 2.82
+
+
+def test_retail_ceil_decimal_no_float_no_banker_rounding_look_alike():
+    # 417.0 is an invented, deliberately non-round look-alike cost (not a
+    # real Rainbow value on any sheet, visible or hidden): ceil(417 x 2.82)
+    # = ceil(1175.94) = 1176, never truncated/floored.
+    assert retail_whole_dollar(417.0, 2.82) == 1176
+    # 100.01 * 2.82 = 282.0282 -> ceil to 283, never truncated/floored.
+    assert retail_whole_dollar(100.01, 2.82) == 283
+    # 313.0 is likewise an invented, non-round look-alike cost: ceil(313 x
+    # 2.82) = ceil(882.66) = 883. Non-round values are used throughout this
+    # file (rather than round multiples of 5, which is how every real
+    # Rainbow Bedding wholesale cost is expressed) to avoid any coincidental
+    # collision with a real value on a sheet this test can't inspect.
+    assert retail_whole_dollar(313.0, 2.82) == 883
+    # Banker's rounding would round 0.5 to even; ceil must always round up
+    # regardless of parity.
+    assert retail_whole_dollar(100.5, 2.82) == 284  # 283.41 -> 284
+    assert retail_whole_dollar(101.5, 2.82) == 287  # 286.23 -> 287
+
+
+def test_is_rainbow_bedding_workbook_signature(tmp_path: Path):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.active.title = "Quiet Night"
+    for extra in ("Elite", "Chrysalis", "frames & protectors"):
+        wb.create_sheet(extra)
+    p = tmp_path / "rainbow-bedding__look_alike.xlsx"
+    wb.save(p)
+    wb.close()
+    assert is_rainbow_bedding_workbook(p) is True
+
+    not_rainbow = tmp_path / "other__look_alike.xlsx"
+    wb2 = openpyxl.Workbook()
+    wb2.active.title = "Sheet1"
+    wb2.save(not_rainbow)
+    wb2.close()
+    assert is_rainbow_bedding_workbook(not_rainbow) is False
+
+
+def _sku_rows(result):
+    return [pr for pr in result.rows if pr.kind == RowKind.SKU]
+
+
+# Real sheets place each size's (item-number, price) pair 3 columns apart,
+# starting at column 1 (column 0 holds the row's description) — see
+# ``SIZE_COLUMNS`` in scripts/rainbow_bedding.py. These helpers build
+# look-alike rows with that exact spacing so the column-position checks
+# (``_is_size_header_row``, ``_is_item_number_subheader_row``) fire the
+# same way they do against the real workbook.
+def _grid_header_row(labels: list[str]) -> list:
+    row: list = [None] * (1 + 3 * len(labels))
+    for i, label in enumerate(labels):
+        row[1 + 3 * i] = label
+    return row
+
+
+def _grid_subheader_row(n: int) -> list:
+    row: list = [None] * (1 + 3 * n)
+    for i in range(n):
+        row[1 + 3 * i] = "Item number"
+        row[2 + 3 * i] = "PRICE"
+    return row
+
+
+def _grid_data_row(desc: str, entries: list[tuple]) -> list:
+    row: list = [None] * (1 + 3 * len(entries))
+    row[0] = desc
+    for i, (sku, price) in enumerate(entries):
+        row[1 + 3 * i] = sku
+        row[2 + 3 * i] = price
+    return row
+
+
+def test_grid_sheet_look_alike_prints_every_priced_sku_by_size():
+    """Six-size grid with made-up SKUs/prices; one made-up 'Not available' cell.
+
+    117.0/143.0/163.0/102.0/211.0 are invented, deliberately non-round
+    look-alike costs, not real Rainbow Bedding wholesale values (real
+    costs are always round multiples of 5).
+    """
+    labels = ["Twin", "TwinXL", "Full", "Queen", "King", "California King"]
+    rows = [
+        _grid_header_row(labels),
+        _grid_subheader_row(len(labels)),
+        _grid_data_row(
+            "Sample Firm",
+            [
+                ("ZZ-FF-33", 117.0),
+                ("ZZ-FF-3X", 102.0),
+                ("ZZ-FF-46", 143.0),
+                ("ZZ-FF-50", 163.0),
+                ("Not available", None),
+                ("ZZ-FF-60", 211.0),
+            ],
+        ),
+    ]
+    result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
+    skus = _sku_rows(result)
+    # King column was "Not available" -> omitted entirely, never printed.
+    assert {s.cells[2] for s in skus} == {"ZZ-FF-33", "ZZ-FF-3X", "ZZ-FF-46", "ZZ-FF-50", "ZZ-FF-60"}
+    assert len(skus) == 5
+    assert result.sku_retail["ZZ-FF-33"] == retail_whole_dollar(117.0, 2.82)
+    assert result.sku_retail["ZZ-FF-60"] == retail_whole_dollar(211.0, 2.82)
+    assert not any("Not available" in str(c) for pr in result.rows for c in pr.cells)
+
+
+def test_header_never_orphaned_from_first_data_row_look_alike():
+    """A bare category label sits between a grid header and its first data
+    row (mirrors the real Trundle sheet's "Foam mattress with..." labels).
+    The first TABLE_HEADER row must always be immediately followed by a
+    SKU row, never left dangling before a SUBHEAD."""
+    # ``_is_size_header_row`` requires >= 3 size-word hits at the fixed
+    # SIZE_COLUMNS positions, so every grid look-alike below needs >= 3
+    # size labels even when only testing a subset of the real six.
+    # 53.0/73.0/83.0 are invented look-alike costs, not real Rainbow
+    # Bedding wholesale values.
+    labels = ["Twin", "Full", "Queen"]
+    rows = [
+        _grid_header_row(labels),
+        _grid_subheader_row(len(labels)),
+        ["Category label with no price"],
+        _grid_data_row("Sample item", [("YY-33", 53.0), ("YY-46", 73.0), ("YY-50", 83.0)]),
+    ]
+    result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
+    kinds = [pr.kind for pr in result.rows]
+    header_idx = kinds.index(RowKind.TABLE_HEADER)
+    assert kinds[header_idx + 1] == RowKind.SKU
+
+
+def test_isolated_one_size_accessory_in_grid_gets_no_size_label_look_alike():
+    """An accessory that happens to land in one of the grid's size columns
+    (mirrors the real 'Leggett & Platt headboard bracket' SKU 4B9630,
+    which sat under the TwinXL column of a Motion bases grid) must get a
+    blank/"—" Size — not the grid's size label — because it is a
+    standalone one-size item, not a size-specific product variant. It is
+    recognizable because, unlike every real per-size grid row, it sits
+    alone after a sheet gap (a blank row) with data in only one slot."""
+    labels = ["Twin", "TwinXL (x2 for split king)", "Full"]
+    rows = [
+        _grid_header_row(labels),
+        _grid_subheader_row(len(labels)),
+        # A real per-size motion-base-style row: genuinely available in
+        # only one size, but *not* isolated — immediately follows the
+        # header/subheader with no blank-row gap. Must keep its size label.
+        _grid_data_row("Motion base model", [(None, None), ("MB-3X", 419.0), (None, None)]),
+        [None, None, None, None, None, None],  # sheet gap
+        # The accessory: also only one populated slot, but isolated by the
+        # blank row above with no new header/mode trigger in between.
+        # 37.0 is an invented look-alike cost, not any real Rainbow
+        # Bedding wholesale value.
+        _grid_data_row("Headboard bracket accessory", [(None, None), ("HB-9999", 37.0), (None, None)]),
+    ]
+    result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
+    skus = _sku_rows(result)
+
+    motion_row = next(s for s in skus if s.cells[2] == "MB-3X")
+    assert motion_row.cells[1] == "TwinXL (x2 for split king)"
+
+    bracket_row = next(s for s in skus if s.cells[2] == "HB-9999")
+    assert bracket_row.cells[1] == "—"
+    assert bracket_row.cells[3] == f"${retail_whole_dollar(37.0, 2.82):,}"
+
+
+def test_split_queen_look_alike():
+    # 33.0/43.0/53.0/47.0 are invented look-alike costs, not real Rainbow
+    # Bedding wholesale values.
+    labels = ["Twin", "Full", "Queen"]
+    rows = [
+        _grid_header_row(labels),
+        _grid_subheader_row(len(labels)),
+        _grid_data_row("Sample base", [("YB-33", 33.0), ("YB-46", 43.0), ("YB-50", 53.0)]),
+        [None, None, None, None, None, "Split Queen"],
+        ["Sample base", None, None, None, None, "YB-50S", 47.0],
+    ]
+    result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
+    skus = _sku_rows(result)
+    split_queen_rows = [s for s in skus if s.cells[1] == "Split Queen"]
+    assert len(split_queen_rows) == 1
+    assert split_queen_rows[0].cells[2] == "YB-50S"
+    assert split_queen_rows[0].cells[3] == f"${retail_whole_dollar(47.0, 2.82):,}"
+
+
+def test_onesize_items_look_alike_including_no_digit_sku():
+    """A one-size table with a no-digit SKU (mirrors the real 'adj-leg').
+
+    11.0/13.0 are invented look-alike costs, not real Rainbow Bedding
+    wholesale values.
+    """
+    rows = [
+        ["Accessories"],
+        # "Item Number" header column has a description column before it,
+        # just like the real one-size tables (e.g. Frames & Accessories).
+        [None, "Item Number", "Price"],
+        ["Widget stand", "WS-1", 11.0],
+        # A real-world look-alike: an accessory code with no digits at all.
+        ["Leg extender", "leg-ext", 13.0],
+    ]
+    result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
+    skus = {s.cells[2] for s in _sku_rows(result)}
+    assert skus == {"WS-1", "leg-ext"}
+
+
+def test_cool_touch_upcharge_table_look_alike_no_invented_skus():
+    # 117.0/143.0/163.0/23.0/41.0/49.0 are invented, deliberately
+    # non-round look-alike costs, not real Rainbow Bedding wholesale
+    # values.
+    labels = ["Twin", "Full", "Queen"]
+    rows = [
+        _grid_header_row(labels),
+        _grid_subheader_row(len(labels)),
+        _grid_data_row(
+            "Sample Firm", [("QQ-FF-33", 117.0), ("QQ-FF-46", 143.0), ("QQ-FF-50", 163.0)]
+        ),
+        ["Cool touch cover options"],
+        ["Upcharge", "Twin", "Full", "Queen"],
+        # Upcharge price sits at the same (pos + 1) column as the grid's
+        # price column for each size; the item-number column is unused.
+        ["one side – C1 suffix (e.g. QQ-FF-46-C1)", None, 23.0, None, None, 41.0, None, None, 49.0],
+    ]
+    result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
+    skus = _sku_rows(result)
+    upcharge_rows = [s for s in skus if s.cells[2] == "—"]
+    assert len(upcharge_rows) == 3
+    assert {s.cells[1] for s in upcharge_rows} == {"Twin", "Full", "Queen"}
+    assert any(s.cells[3] == f"${retail_whole_dollar(23.0, 2.82):,}" for s in upcharge_rows)
+    # The upcharge table never invents a concrete SKU for the cover itself.
+    assert not any(s.cells[2].startswith("QQ-FF") and "C1" in s.cells[2] for s in skus)
+
+
+def test_mark_up_sheet_text_never_reaches_output():
+    from scripts.rainbow_bedding import SKIP_SHEET_RE
+
+    assert SKIP_SHEET_RE.match("mark-up")
+    assert SKIP_SHEET_RE.match("markup")
+    assert not SKIP_SHEET_RE.match("Quiet Night")
+
+
+def test_forbidden_wording_absent_from_look_alike_sheets():
+    # 93.0 is an invented look-alike cost, not a real Rainbow Bedding
+    # wholesale value.
+    rows = [
+        ["Item", "Twin", None],
+        [None, "Item number", "PRICE"],
+        ["Sample item", "AA-11", 93.0],
+        ["Call for pricing on special orders"],
+        ["Dealer cost sheet — wholesale only, contact rep@example.com 555-123-4567"],
+    ]
+    result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
+    bad = rainbow_bedding_forbidden_text(result.rows)
+    assert not bad, bad
+
+
+def test_process_workbook_look_alike_end_to_end(tmp_path: Path):
+    """Build a tiny synthetic workbook (not the real upload) end to end."""
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Quiet Night"
+    labels = ["Twin", "Full", "Queen"]
+    ws.append(_grid_header_row(labels))
+    ws.append(_grid_subheader_row(len(labels)))
+    # 117.0/143.0/163.0 are invented, deliberately non-round look-alike
+    # costs, not real Rainbow Bedding wholesale values.
+    ws.append(
+        _grid_data_row(
+            "Sample Firm", [("LA-FF-33", 117.0), ("LA-FF-46", 143.0), ("LA-FF-50", 163.0)]
+        )
+    )
+
+    wb.create_sheet("Elite")
+    wb.create_sheet("Chrysalis")
+    wb.create_sheet("frames & protectors")
+    markup = wb.create_sheet("mark-up")
+    markup.append(["Dealer wholesale margin calculator — call for quote"])
+
+    p = tmp_path / "rainbow-bedding__look_alike.xlsx"
+    wb.save(p)
+    wb.close()
+
+    assert is_rainbow_bedding_workbook(p)
+    result = process_rainbow_bedding_workbook(p, multiplier=2.82)
+    assert result.sku_retail == {
+        "LA-FF-33": retail_whole_dollar(117.0, 2.82),
+        "LA-FF-46": retail_whole_dollar(143.0, 2.82),
+        "LA-FF-50": retail_whole_dollar(163.0, 2.82),
+    }
+    assert not rainbow_bedding_forbidden_text(result.rows)
+    joined = " ".join(str(c) for pr in result.rows for c in pr.cells)
+    assert "mark-up" not in joined.lower()
+    assert "margin calculator" not in joined.lower()
