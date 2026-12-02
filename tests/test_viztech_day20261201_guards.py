@@ -218,15 +218,15 @@ def test_millwood_occasional_tables_both_wood_prices_look_alike():
 def test_meadowview_trailing_zero_artifact_stripped_from_rendered_text_look_alike():
     """A blank Markup mirror cell (column 5) can join a lone '0' onto the
     end of a note's already-rendered text -- however many other words (not
-    just the dollar amount) sit before it, e.g. 'add $68 0' or
-    'add $122 each 0'. The fix strips that trailing zero from the rendered
+    just the dollar amount) sit before it, e.g. 'add $528 0' or
+    'add $845 each 0'. The fix strips that trailing zero from the rendered
     text (never from the raw sheet) so the shared engine's own row-keep
     heuristics, which some of these notes depend on, are never disturbed."""
-    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $77 0") == "add $77"
-    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $93 each 0") == "add $93 each"
-    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $93 each") == "add $93 each"
+    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $583 0") == "add $583"
+    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $266 each 0") == "add $266 each"
+    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $266 each") == "add $266 each"
     # Only strips a trailing "<text> 0", never a legitimate number mid-string.
-    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $93 each 105") == "add $93 each 105"
+    assert _TRAILING_ZERO_ARTIFACT_RE.sub("", "add $266 each 759") == "add $266 each 759"
 
 
 def test_fix_meadowview_rows_keeps_every_note_and_strips_trailing_zero_look_alike():
@@ -234,18 +234,18 @@ def test_fix_meadowview_rows_keeps_every_note_and_strips_trailing_zero_look_alik
     note row the shared engine decides to keep must still come out, with
     no note's text ever removed, and no trailing stray zero either."""
     raw_rows = [
-        ["", "Sample Series add $25 each", "", "", "", 0.0],
+        ["", "Sample Series add $356 each", "", "", "", 0.0],
         ["", "Sample Note Standard", "", "", "", 0.0],
         ["", "Plain Note", "", "", "", ""],
     ]
     rows = [
-        ProcessedRow(RowKind.PROSE, ["Sample Series add $25 each 0"]),
+        ProcessedRow(RowKind.PROSE, ["Sample Series add $356 each 0"]),
         ProcessedRow(RowKind.PROSE, ["Sample Note Standard"]),
         ProcessedRow(RowKind.PROSE, ["Plain Note"]),
     ]
     fixed = _fix_meadowview_rows(rows, raw_rows, 2.7)
     cells = [c for pr in fixed for c in pr.cells]
-    assert "Sample Series add $25 each" in cells
+    assert "Sample Series add $356 each" in cells
     assert "Sample Note Standard" in cells
     assert "Plain Note" in cells
 
@@ -376,7 +376,7 @@ def test_meadowview_pdf_restores_v3_notes_and_dollar_count():
 
 def test_meadowview_pdf_has_no_trailing_zero_after_dollar_note():
     """Scan every line of the built Meadowview PDF for a stray lone '0'
-    trailing a '$'-amount note (e.g. 'add $68 0' or 'add $122 each 0') —
+    trailing a '$'-amount note (e.g. 'add $528 0' or 'add $845 each 0') —
     not just the exact '$<amount> 0' shape caught by an earlier, narrower
     regex fix."""
     pdf_path = REPO_ROOT / "sheets" / "Meadowview_Backyard_Furniture.pdf"
