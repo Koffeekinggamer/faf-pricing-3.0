@@ -256,7 +256,9 @@ def test_isolated_one_size_accessory_in_grid_gets_no_size_label_look_alike():
         [None, None, None, None, None, None],  # sheet gap
         # The accessory: also only one populated slot, but isolated by the
         # blank row above with no new header/mode trigger in between.
-        _grid_data_row("Headboard bracket accessory", [(None, None), ("HB-9999", 45.0), (None, None)]),
+        # 37.0 is an invented look-alike cost, not any real Rainbow
+        # Bedding wholesale value.
+        _grid_data_row("Headboard bracket accessory", [(None, None), ("HB-9999", 37.0), (None, None)]),
     ]
     result = parse_rainbow_bedding_sheet("Look-alike", rows, multiplier=2.82)
     skus = _sku_rows(result)
@@ -266,7 +268,7 @@ def test_isolated_one_size_accessory_in_grid_gets_no_size_label_look_alike():
 
     bracket_row = next(s for s in skus if s.cells[2] == "HB-9999")
     assert bracket_row.cells[1] == "—"
-    assert bracket_row.cells[3] == f"${retail_whole_dollar(45.0, 2.82):,}"
+    assert bracket_row.cells[3] == f"${retail_whole_dollar(37.0, 2.82):,}"
 
 
 def test_split_queen_look_alike():
