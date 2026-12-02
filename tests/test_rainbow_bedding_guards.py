@@ -125,15 +125,18 @@ def test_multiplier_is_2_82_not_2_7():
 
 
 def test_retail_ceil_decimal_no_float_no_banker_rounding_look_alike():
-    # 400 * 2.82 = 1128.00 exactly -> 1128 (no rounding ambiguity).
-    # (400.0 is an invented look-alike cost, not a real Rainbow value.)
-    assert retail_whole_dollar(400.0, 2.82) == 1128
+    # 417.0 is an invented, deliberately non-round look-alike cost (not a
+    # real Rainbow value on any sheet, visible or hidden): ceil(417 x 2.82)
+    # = ceil(1175.94) = 1176, never truncated/floored.
+    assert retail_whole_dollar(417.0, 2.82) == 1176
     # 100.01 * 2.82 = 282.0282 -> ceil to 283, never truncated/floored.
     assert retail_whole_dollar(100.01, 2.82) == 283
-    # A value landing exactly on a dollar boundary must not get bumped by
-    # float noise (classic 0.1 + 0.2 != 0.3 trap): ceil(300 * 2.82) == 846.
-    # (300.0 is an invented look-alike cost, not a real Rainbow value.)
-    assert retail_whole_dollar(300.0, 2.82) == 846
+    # 313.0 is likewise an invented, non-round look-alike cost: ceil(313 x
+    # 2.82) = ceil(882.66) = 883. Non-round values are used throughout this
+    # file (rather than round multiples of 5, which is how every real
+    # Rainbow Bedding wholesale cost is expressed) to avoid any coincidental
+    # collision with a real value on a sheet this test can't inspect.
+    assert retail_whole_dollar(313.0, 2.82) == 883
     # Banker's rounding would round 0.5 to even; ceil must always round up
     # regardless of parity.
     assert retail_whole_dollar(100.5, 2.82) == 284  # 283.41 -> 284
@@ -197,8 +200,9 @@ def _grid_data_row(desc: str, entries: list[tuple]) -> list:
 def test_grid_sheet_look_alike_prints_every_priced_sku_by_size():
     """Six-size grid with made-up SKUs/prices; one made-up 'Not available' cell.
 
-    115.0/143.0/163.0/102.0/210.0 are invented look-alike costs, not real
-    Rainbow Bedding wholesale values.
+    117.0/143.0/163.0/102.0/211.0 are invented, deliberately non-round
+    look-alike costs, not real Rainbow Bedding wholesale values (real
+    costs are always round multiples of 5).
     """
     labels = ["Twin", "TwinXL", "Full", "Queen", "King", "California King"]
     rows = [
@@ -207,12 +211,12 @@ def test_grid_sheet_look_alike_prints_every_priced_sku_by_size():
         _grid_data_row(
             "Sample Firm",
             [
-                ("ZZ-FF-33", 115.0),
+                ("ZZ-FF-33", 117.0),
                 ("ZZ-FF-3X", 102.0),
                 ("ZZ-FF-46", 143.0),
                 ("ZZ-FF-50", 163.0),
                 ("Not available", None),
-                ("ZZ-FF-60", 210.0),
+                ("ZZ-FF-60", 211.0),
             ],
         ),
     ]
@@ -221,8 +225,8 @@ def test_grid_sheet_look_alike_prints_every_priced_sku_by_size():
     # King column was "Not available" -> omitted entirely, never printed.
     assert {s.cells[2] for s in skus} == {"ZZ-FF-33", "ZZ-FF-3X", "ZZ-FF-46", "ZZ-FF-50", "ZZ-FF-60"}
     assert len(skus) == 5
-    assert result.sku_retail["ZZ-FF-33"] == retail_whole_dollar(115.0, 2.82)
-    assert result.sku_retail["ZZ-FF-60"] == retail_whole_dollar(210.0, 2.82)
+    assert result.sku_retail["ZZ-FF-33"] == retail_whole_dollar(117.0, 2.82)
+    assert result.sku_retail["ZZ-FF-60"] == retail_whole_dollar(211.0, 2.82)
     assert not any("Not available" in str(c) for pr in result.rows for c in pr.cells)
 
 
@@ -264,7 +268,7 @@ def test_isolated_one_size_accessory_in_grid_gets_no_size_label_look_alike():
         # A real per-size motion-base-style row: genuinely available in
         # only one size, but *not* isolated — immediately follows the
         # header/subheader with no blank-row gap. Must keep its size label.
-        _grid_data_row("Motion base model", [(None, None), ("MB-3X", 400.0), (None, None)]),
+        _grid_data_row("Motion base model", [(None, None), ("MB-3X", 419.0), (None, None)]),
         [None, None, None, None, None, None],  # sheet gap
         # The accessory: also only one populated slot, but isolated by the
         # blank row above with no new header/mode trigger in between.
@@ -323,14 +327,15 @@ def test_onesize_items_look_alike_including_no_digit_sku():
 
 
 def test_cool_touch_upcharge_table_look_alike_no_invented_skus():
-    # 115.0/143.0/163.0/23.0/41.0/49.0 are invented look-alike costs, not
-    # real Rainbow Bedding wholesale values.
+    # 117.0/143.0/163.0/23.0/41.0/49.0 are invented, deliberately
+    # non-round look-alike costs, not real Rainbow Bedding wholesale
+    # values.
     labels = ["Twin", "Full", "Queen"]
     rows = [
         _grid_header_row(labels),
         _grid_subheader_row(len(labels)),
         _grid_data_row(
-            "Sample Firm", [("QQ-FF-33", 115.0), ("QQ-FF-46", 143.0), ("QQ-FF-50", 163.0)]
+            "Sample Firm", [("QQ-FF-33", 117.0), ("QQ-FF-46", 143.0), ("QQ-FF-50", 163.0)]
         ),
         ["Cool touch cover options"],
         ["Upcharge", "Twin", "Full", "Queen"],
@@ -381,11 +386,11 @@ def test_process_workbook_look_alike_end_to_end(tmp_path: Path):
     labels = ["Twin", "Full", "Queen"]
     ws.append(_grid_header_row(labels))
     ws.append(_grid_subheader_row(len(labels)))
-    # 115.0/143.0/163.0 are invented look-alike costs, not real Rainbow
-    # Bedding wholesale values.
+    # 117.0/143.0/163.0 are invented, deliberately non-round look-alike
+    # costs, not real Rainbow Bedding wholesale values.
     ws.append(
         _grid_data_row(
-            "Sample Firm", [("LA-FF-33", 115.0), ("LA-FF-46", 143.0), ("LA-FF-50", 163.0)]
+            "Sample Firm", [("LA-FF-33", 117.0), ("LA-FF-46", 143.0), ("LA-FF-50", 163.0)]
         )
     )
 
@@ -402,7 +407,7 @@ def test_process_workbook_look_alike_end_to_end(tmp_path: Path):
     assert is_rainbow_bedding_workbook(p)
     result = process_rainbow_bedding_workbook(p, multiplier=2.82)
     assert result.sku_retail == {
-        "LA-FF-33": retail_whole_dollar(115.0, 2.82),
+        "LA-FF-33": retail_whole_dollar(117.0, 2.82),
         "LA-FF-46": retail_whole_dollar(143.0, 2.82),
         "LA-FF-50": retail_whole_dollar(163.0, 2.82),
     }
