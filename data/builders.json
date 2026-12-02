@@ -504,10 +504,40 @@
     "price_list_date": "2026-07-01"
   },
   {
+    "name": "Meadowview Backyard Furniture",
+    "pdf": "sheets/Meadowview_Backyard_Furniture.pdf",
+    "updated": "2026-12-01",
+    "price_list_date": "2026-03-01"
+  },
+  {
     "name": "Millcraft",
     "pdf": "sheets/Millcraft.pdf",
     "updated": "2026-11-12",
     "price_list_date": "2027-01-11"
+  },
+  {
+    "name": "Miller Custom Plastics",
+    "pdf": "sheets/Miller_Custom_Plastics.pdf",
+    "updated": "2026-12-01",
+    "price_list_date": "2026-03-15"
+  },
+  {
+    "name": "Miller Gliders (Gliders by Miller)",
+    "pdf": "sheets/Miller_Gliders_Gliders_by_Miller.pdf",
+    "updated": "2026-12-01",
+    "price_list_date": "2026-09-01"
+  },
+  {
+    "name": "Miller's Furniture",
+    "pdf": "sheets/Miller_s_Furniture.pdf",
+    "updated": "2026-12-01",
+    "price_list_date": "2022-06-01"
+  },
+  {
+    "name": "Millwood Quality Furniture",
+    "pdf": "sheets/Millwood_Quality_Furniture.pdf",
+    "updated": "2026-12-01",
+    "price_list_date": "2026-06-01"
   },
   {
     "name": "Red Barn Woodworking",
