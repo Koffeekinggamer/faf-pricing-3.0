@@ -41,22 +41,26 @@ SHARED_SCRIPT_SHA256 = {
     "read_dealer_file.py": "b71c37e00fc892045260bfb0438bf79c99b62e9f3602938e2b66ed4acac1409d",
     "pdf_table_layout.py": "11f85d79438bc1f442beb0bbec77f7e4a34427559cad7f1b6f16319d33e658df",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
-    "viztech_book.py": "15c4be02ef02b5817791a71baa6f8343a39fbd6f4cef94b704128b1e4d9d4dea",
+    # Updated when main merged PR #37 (5 new Viztech day20261201 builders),
+    # which legitimately touched viztech_book.py upstream of this branch.
+    "viztech_book.py": "c2351eaff8d8981e58c8290e545acee007903c9c95e721ff3535f18ce3932b17",
 }
 
 # data/builders.json and data/multipliers.json with the Rainbow Bedding
-# entry removed, re-serialized via the shared save_* helpers — before this
-# builder existed on `main`.
+# entry removed, re-serialized via the shared save_* helpers — i.e. `main`
+# as of the Viztech day20261201 merge (5 new builders), before Rainbow
+# Bedding existed.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "e4655ff9d45a211390c55315e94a85a36cf5b444e79e2a95577de6caccd03197"
+    "ac128748d467335ac3b5d57829ce9e0b8967741f8097ad9ff3bbfc6e98263e6c"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "4c34b74a27a0fb49ee2bbd8dacb932b9e1bb1711fb4063ad50e69bd70e817407"
+    "282f7d351286c5501b349f6e64062d4d633e98b95ed37b995a1b31423fc89aa2"
 )
 
-# Every other builder's sheets/*.pdf, sorted by filename, filename+bytes
-# concatenated then hashed — before this builder's PDF was added.
-OTHER_PDFS_SHA256 = "0da0f214d903893f911e627272b3eae41ffd48dd1a48bdfe66b9a361879d234f"
+# Every other builder's sheets/*.pdf (now 101, after the 5 new Viztech
+# day20261201 builders merged in from main), sorted by filename,
+# filename+bytes concatenated then hashed — before Rainbow_Bedding.pdf.
+OTHER_PDFS_SHA256 = "900db8039bb19d05450dcea59718fe52203f62021ade6d4f14fb236b1a2de5a9"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
@@ -100,7 +104,7 @@ def test_multipliers_json_adds_only_rainbow_bedding():
     )
 
 
-def test_only_one_new_pdf_and_other_96_pdfs_are_byte_identical():
+def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
     sheets_dir = REPO_ROOT / "sheets"
     rainbow_pdf = sheets_dir / "Rainbow_Bedding.pdf"
     if not rainbow_pdf.is_file():
