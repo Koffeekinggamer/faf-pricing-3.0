@@ -75,6 +75,16 @@ _SUBTRACT_BANNER_RE = re.compile(
     re.I,
 )
 _MMDDYY_SUFFIX_RE = re.compile(r"_(\d{2})(\d{2})(\d{2})\.(?:xlsx|xls)$", re.I)
+# "add 2% to the cost" is a percent of that item's finished cost, not a flat dollar.
+_COST_PERCENT_RE = re.compile(
+    r"\badd\s+(\d+(?:\.\d+)?)\s*%\s+to\s+(?:the\s+)?cost\b",
+    re.I,
+)
+# Staff notes about how the book was built. Not customer copy.
+_PROCESS_NOTE_RE = re.compile(
+    r"supplied\s+scans|were\s+not\s+present|separate\s+source\s+sheet",
+    re.I,
+)
 
 
 def normalize_builder_name(name: str) -> str:
@@ -102,6 +112,18 @@ def retail_from_amount(
     """ceil(amount x upcharge x multiplier) with Decimal math, whole dollars."""
     product = Decimal(str(amount)) * upcharge * Decimal(str(multiplier))
     return int(product.to_integral_value(rounding=ROUND_UP))
+
+
+def option_add_from_finished(
+    finished: Decimal | int | float | str,
+    percent: Decimal | int | float | str,
+    multiplier: float,
+) -> int:
+    """ceil(finished x percent x multiplier). percent is a fraction, such as 0.02."""
+    return retail_from_amount(
+        Decimal(str(finished)) * Decimal(str(percent)),
+        multiplier,
+    )
 
 
 def finished_wholesale(unfinished: Decimal | int | float | str, finish_cost: Decimal | int | float | str) -> Decimal:
@@ -210,13 +232,12 @@ def customer_text(
     cleaned = re.sub(r"\bwholesale\b", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\bpreferred\s+dealer\b", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\bdealer\b", "", cleaned, flags=re.I)
-    # "add N% to the cost" / mark-up notes are dealer math, not a retail price.
-    cleaned = re.sub(
-        r"\badd\s+\d+(?:\.\d+)?\s*%\s+to\s+(?:the\s+)?cost\b",
-        "",
-        cleaned,
-        flags=re.I,
-    )
+    if _PROCESS_NOTE_RE.search(cleaned):
+        return ""
+    # Keep the percent. A flat dollar beside this phrase is not that percent.
+    cleaned = _COST_PERCENT_RE.sub(lambda m: f"+{m.group(1)}%", cleaned)
+    cleaned = re.sub(r"\(\s*source\s+price\s+groups[^)]*\)", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"\bsource\s+(?=price\s+groups\b)", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\bmark-?ups?\b", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\(\s*\)", "", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
@@ -469,6 +490,7 @@ def parse_two_up_grid(
             continue
         texts = []
         seen: set[str] = set()
+        saw_cost_percent = False
         for c in row:
             if not isinstance(c, str) or not c.strip():
                 continue
@@ -476,11 +498,16 @@ def parse_two_up_grid(
                 continue
             if _looks_like_code(c):
                 continue
+            if _COST_PERCENT_RE.search(c):
+                saw_cost_percent = True
             bit = customer_text(c, multiplier, upcharge=upcharge)
             key = bit.casefold()
             if bit and key not in seen and not _HEADER_LABEL_RE.match(bit):
                 seen.add(key)
                 texts.append(bit)
+        if saw_cost_percent:
+            # The percent is the option. A sibling "add: $…" is not that percent.
+            texts = [bit for bit in texts if not re.search(r"\badd:\s*\$", bit, re.I)]
         if not texts:
             continue
         joined = " ".join(texts)

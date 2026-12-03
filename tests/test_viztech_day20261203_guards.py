@@ -9,6 +9,7 @@ Decimal ceil, including Outdoor Retreat's 1.05 upcharge.
 from __future__ import annotations
 
 import hashlib
+import re
 from decimal import Decimal
 from pathlib import Path
 
@@ -28,8 +29,10 @@ from scripts.viztech_day20261203 import (
     parse_oakwood_master,
     parse_old_town_wholesale,
     parse_simple_price_rows,
+    option_add_from_finished,
     parse_two_up_grid,
     retail_from_amount,
+    customer_text,
     uses_compact_first_page,
 )
 
@@ -245,6 +248,61 @@ def test_filename_stamp_and_printed_date():
     assert infer_for_viztech_files([printed]).isoformat() == "2026-12-01"
     stamped.unlink()
     printed.unlink()
+
+
+def test_cost_percent_stays_a_percent_of_finished_cost():
+    note = customer_text("Optional sample tops add 2% to the cost", 2.7)
+    assert note == "Optional sample tops +2%"
+    assert "cost" not in note.casefold()
+    assert option_add_from_finished(MAPLE, Decimal("0.02"), 2.7) == retail_from_amount(
+        MAPLE * Decimal("0.02"), 2.7
+    )
+    rows = [
+        ["Item #", "Description", "Oak", "Item #", "Description", "Oak"],
+        [
+            "Optional sample tops add 2% to the cost",
+            "For a sample extra add: $" + format(SUBTRACT, "f"),
+            None,
+            "Optional sample tops add 2% to the cost",
+            "For a sample extra add: $" + format(SUBTRACT, "f"),
+            OAK_N,
+        ],
+        ["QX-7A", "Sample night stand", None, "QX-7A", "Sample night stand", OAK_N],
+    ]
+    parsed = parse_two_up_grid(rows, 2.7)
+    blob = "\n".join(" | ".join(r.cells) for r in parsed)
+    assert "+2%" in blob
+    assert "add:" not in blob.casefold()
+    assert "cost" not in blob.casefold()
+
+
+def test_process_notes_are_not_customer_text():
+    assert customer_text("Sample prices were not present in the supplied scans.", 2.7) == ""
+    assert customer_text("See the separate source sheet.", 2.7) == ""
+    kept = customer_text("Sample table (source price groups)", 2.7)
+    assert "source" not in kept.casefold()
+    assert "Sample table" in kept
+
+
+_PROCESS_LANGUAGE_RE = re.compile(r"scan|source|supplied|not present|agent", re.I)
+_DAY_PDFS = (
+    "Northpole_Furniture.pdf",
+    "Oakland_Wood.pdf",
+    "Oakwood_Designs.pdf",
+    "Old_Town_Oak.pdf",
+    "Outdoor_Retreat.pdf",
+)
+
+
+def test_day_pdfs_have_no_process_language():
+    import pdfplumber
+
+    for name in _DAY_PDFS:
+        path = REPO_ROOT / "sheets" / name
+        with pdfplumber.open(path) as pdf:
+            text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+        match = _PROCESS_LANGUAGE_RE.search(text)
+        assert match is None, f"{name} contains {match.group()!r}"
 
 
 def test_unknown_builder_is_not_parsed_here():
