@@ -45,8 +45,26 @@ SHARED_SCRIPT_SHA256 = {
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of
     # this branch with one more additive, no-op-for-other-builders dispatch
     # hook (same pattern as the day20261201 update noted above).
-    "viztech_book.py": "be93c3cd72e8fce8b5cc59ea4ee7a725ebf8d4cdc1a09682519803e68ec26c80",
+    # Re-pinned again for the day20261203 dispatch hook only.
+    "viztech_book.py": "259528d0ac7784ecc4579cde4c907a6945a568505d22d7c30fc69d2bea0ff97e",
 }
+
+# Builders added after Rainbow Bedding. Stripped alongside Rainbow so the
+# pinned hashes below still prove every older entry and PDF is unchanged.
+DAY20261203_BUILDERS = (
+    "Northpole Furniture",
+    "Oakland Wood",
+    "Oakwood Designs",
+    "Old Town Oak",
+    "Outdoor Retreat",
+)
+DAY20261203_PDFS = (
+    "Northpole_Furniture.pdf",
+    "Oakland_Wood.pdf",
+    "Oakwood_Designs.pdf",
+    "Old_Town_Oak.pdf",
+    "Outdoor_Retreat.pdf",
+)
 
 # data/builders.json and data/multipliers.json with the Rainbow Bedding
 # entry removed, re-serialized via the shared save_* helpers — i.e. `main`
@@ -78,7 +96,10 @@ def test_builders_json_adds_only_rainbow_bedding():
     builders = load_builders(REPO_ROOT / "data" / "builders.json")
     names = [b["name"] for b in builders]
     assert names.count(BUILDER_NAME) == 1
-    without = [b for b in builders if b["name"] != BUILDER_NAME]
+    for name in DAY20261203_BUILDERS:
+        assert names.count(name) == 1
+    added = {BUILDER_NAME, *DAY20261203_BUILDERS}
+    without = [b for b in builders if b["name"] not in added]
 
     import tempfile
 
@@ -87,14 +108,17 @@ def test_builders_json_adds_only_rainbow_bedding():
         save_builders(without, path=out)
         got = hashlib.sha256(out.read_bytes()).hexdigest()
     assert got == BUILDERS_JSON_WITHOUT_RAINBOW_SHA256, (
-        "data/builders.json changed something other than adding Rainbow Bedding"
+        "data/builders.json changed an entry other than Rainbow Bedding or the day20261203 builders"
     )
 
 
 def test_multipliers_json_adds_only_rainbow_bedding():
     multipliers = load_multipliers(REPO_ROOT / "data" / "multipliers.json")
     assert multipliers.get(BUILDER_NAME) == MULTIPLIER_DEFAULT
-    without = {k: v for k, v in multipliers.items() if k != BUILDER_NAME}
+    for name in DAY20261203_BUILDERS:
+        assert multipliers.get(name) == 2.7
+    added = {BUILDER_NAME, *DAY20261203_BUILDERS}
+    without = {k: v for k, v in multipliers.items() if k not in added}
 
     import tempfile
 
@@ -103,7 +127,7 @@ def test_multipliers_json_adds_only_rainbow_bedding():
         save_multipliers(without, path=out)
         got = hashlib.sha256(out.read_bytes()).hexdigest()
     assert got == MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256, (
-        "data/multipliers.json changed something other than adding Rainbow Bedding"
+        "data/multipliers.json changed an entry other than Rainbow Bedding or the day20261203 builders"
     )
 
 
@@ -113,13 +137,16 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
     if not rainbow_pdf.is_file():
         pytest.skip("sheets/Rainbow_Bedding.pdf not built in this workspace")
 
-    others = sorted(p for p in sheets_dir.glob("*.pdf") if p.name != "Rainbow_Bedding.pdf")
+    for name in DAY20261203_PDFS:
+        assert (sheets_dir / name).is_file(), name
+    excluded = {"Rainbow_Bedding.pdf", *DAY20261203_PDFS}
+    others = sorted(p for p in sheets_dir.glob("*.pdf") if p.name not in excluded)
     h = hashlib.sha256()
     for p in others:
         h.update(p.name.encode())
         h.update(p.read_bytes())
     assert h.hexdigest() == OTHER_PDFS_SHA256, (
-        "an existing builder's PDF changed; only sheets/Rainbow_Bedding.pdf should be new"
+        "an existing builder's PDF changed; only Rainbow Bedding and the day20261203 PDFs should be new"
     )
 
 
