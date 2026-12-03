@@ -43,7 +43,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # Pinned content hashes for the shared engine files day20261201 must not touch
 # beyond a minimal no-op dispatch hook. Any change to these files (including
 # new day-pack logic creeping back in) should be deliberate and re-pin this.
-VIZTECH_BOOK_SHA256 = "c2351eaff8d8981e58c8290e545acee007903c9c95e721ff3535f18ce3932b17"
+#
+# viztech_book.py was re-pinned when main merged the Viztech day20261202
+# builder (Nisley Cabinet LLC), which added one more additive, no-op-for
+# -other-builders dispatch hook ahead of day20261201's own hook (same
+# pattern as this file's own hook over day20261130's).
+VIZTECH_BOOK_SHA256 = "be93c3cd72e8fce8b5cc59ea4ee7a725ebf8d4cdc1a09682519803e68ec26c80"
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 
 

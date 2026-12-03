@@ -41,26 +41,29 @@ SHARED_SCRIPT_SHA256 = {
     "read_dealer_file.py": "b71c37e00fc892045260bfb0438bf79c99b62e9f3602938e2b66ed4acac1409d",
     "pdf_table_layout.py": "11f85d79438bc1f442beb0bbec77f7e4a34427559cad7f1b6f16319d33e658df",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
-    # Updated when main merged PR #37 (5 new Viztech day20261201 builders),
-    # which legitimately touched viztech_book.py upstream of this branch.
-    "viztech_book.py": "c2351eaff8d8981e58c8290e545acee007903c9c95e721ff3535f18ce3932b17",
+    # Updated when main merged the Viztech day20261202 builder (Nisley
+    # Cabinet LLC), which legitimately touched viztech_book.py upstream of
+    # this branch with one more additive, no-op-for-other-builders dispatch
+    # hook (same pattern as the day20261201 update noted above).
+    "viztech_book.py": "be93c3cd72e8fce8b5cc59ea4ee7a725ebf8d4cdc1a09682519803e68ec26c80",
 }
 
 # data/builders.json and data/multipliers.json with the Rainbow Bedding
 # entry removed, re-serialized via the shared save_* helpers — i.e. `main`
-# as of the Viztech day20261201 merge (5 new builders), before Rainbow
-# Bedding existed.
+# as of the Viztech day20261202 merge (Nisley Cabinet LLC added upstream of
+# this branch), before Rainbow Bedding existed.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "ac128748d467335ac3b5d57829ce9e0b8967741f8097ad9ff3bbfc6e98263e6c"
+    "869401e3c591bb4d1758988e21edaa7ed70cdf6d1b34f5b40220e3d0bf9f893c"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "282f7d351286c5501b349f6e64062d4d633e98b95ed37b995a1b31423fc89aa2"
+    "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
 )
 
-# Every other builder's sheets/*.pdf (now 101, after the 5 new Viztech
-# day20261201 builders merged in from main), sorted by filename,
-# filename+bytes concatenated then hashed — before Rainbow_Bedding.pdf.
-OTHER_PDFS_SHA256 = "900db8039bb19d05450dcea59718fe52203f62021ade6d4f14fb236b1a2de5a9"
+# Every other builder's sheets/*.pdf (now 102, after the Viztech
+# day20261202 builder (Nisley Cabinet LLC) merged in from main), sorted by
+# filename, filename+bytes concatenated then hashed — before
+# Rainbow_Bedding.pdf.
+OTHER_PDFS_SHA256 = "fcbb0325492a37273ef418bc4a886cf70f5542f2db98e1c44b9133263a4c70bd"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
