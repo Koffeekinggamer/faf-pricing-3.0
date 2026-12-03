@@ -21,7 +21,10 @@ from scripts.dealer_book import RowKind
 from scripts.viztech_day20261203 import (
     DAY20261203_PROFILE_BUILDERS,
     OUTDOOR_RETAIL_UPCHARGE,
+    _eval_display_formula,
     _parse_finished_master,
+    _parse_oakland_chair,
+    _wrap_wood_header,
     finished_wholesale,
     five_percent_already_included,
     infer_for_viztech_files,
@@ -126,7 +129,7 @@ def test_two_up_keeps_print_sku_and_drops_seats_and_subtract():
         [
             "NPX-King Bed",
             "Sample night stand",
-            "41 x 53",
+            "34 x 46",
             SEATS,
             SUBTRACT_N,
             "NPX-King Bed",
@@ -142,7 +145,7 @@ def test_two_up_keeps_print_sku_and_drops_seats_and_subtract():
     cells = items[0].cells
     assert cells[0] == "NPX-King Bed"
     assert "Sample night stand" in cells[1]
-    assert "41 x 53" in cells
+    assert "34 x 46" in cells
     assert str(SEATS) in cells
     blob = " | ".join(cells)
     assert str(SUBTRACT) not in blob
@@ -177,7 +180,7 @@ def test_dining_master_hides_unfinished_subtract_column():
         ["SAMPLE CHAIRS (COLUMN C = UNFINISHED SUBTRACT)"],
         ["QX-7A", "Side chair", SUBTRACT_N, OAK_N, MAPLE_N],
         ["SAMPLE TABLES"],
-        ["QX-7B", "Square top", "41 x 53", OAK_N, None],
+        ["QX-7B", "Square top", "34 x 46", OAK_N, None],
     ]
     parsed = _parse_finished_master(rows, 2.7)
     blob = "\n".join(" | ".join(r.cells) for r in parsed)
@@ -188,7 +191,7 @@ def test_dining_master_hides_unfinished_subtract_column():
     assert chair.cells[2] == ""
     assert f"${retail_from_amount(OAK, 2.7):,}" in chair.cells
     table = next(r for r in _wide(parsed) if r.cells[0] == "QX-7B")
-    assert "41 x 53" in table.cells
+    assert "34 x 46" in table.cells
     assert any(r.kind == RowKind.SUBHEAD and r.cells[0] == "SAMPLE CHAIRS" for r in parsed)
 
 
@@ -416,6 +419,69 @@ def test_option_note_with_a_leftover_number_is_not_swallowed():
     assert f"${retail_from_amount(SUBTRACT, 2.7):,}" not in " ".join(item.cells)
 
 
+def test_option_row_prices_each_wood_column():
+    rows = [
+        ["Item #", "Description", "Oak", "Maple", "Cherry", "Finish", "Item #", "Description", "Oak", "Maple", "Cherry", "Finish"],
+        ["QX-7A", "Sample side chair", None, None, None, None, "QX-7A", "Sample side chair", OAK_N, MAPLE_N, CHERRY_N, SUBTRACT_N],
+        [
+            "Sample gas lift base - Add",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "Sample gas lift base - Add",
+            None,
+            OAK_N,
+            MAPLE_N,
+            CHERRY_N,
+            SUBTRACT_N,
+        ],
+    ]
+    parsed = parse_two_up_grid(rows, 2.7)
+    option = next(row for row in _wide(parsed) if "gas lift" in " ".join(row.cells).casefold())
+    assert option.cells[0] == ""
+    assert option.cells[1] == "Sample gas lift base - Add"
+    assert option.cells[2:] == [
+        f"${retail_from_amount(OAK, 2.7):,}",
+        f"${retail_from_amount(MAPLE, 2.7):,}",
+        f"${retail_from_amount(CHERRY, 2.7):,}",
+        f"${retail_from_amount(SUBTRACT, 2.7):,}",
+    ]
+
+
+def test_display_formula_keeps_a_priced_option_sentence():
+    factors = {"options_markup": Decimal("0"), "markup": Decimal("0")}
+    formula = '="Sample 2-tone finish - Add "&TEXT(' + format(SUBTRACT, "f") + '*(1+options_markup),"$#,##0.00")'
+    shown = _eval_display_formula(formula, factors)
+    assert shown == "Sample 2-tone finish - Add $" + format(SUBTRACT, "f")
+    assert customer_text(str(shown), 2.7) == (
+        "Sample 2-tone finish - Add " + f"${retail_from_amount(SUBTRACT, 2.7):,}"
+    )
+
+
+def test_wood_header_breaks_before_a_long_word():
+    assert _wrap_wood_header("All WoodGrain") == "All\nWood\nGrain"
+    wrapped = _wrap_wood_header("Standard - WoodGrain / Tropical")
+    assert "WoodGrain" not in wrapped
+    assert "\n" in wrapped
+    assert "Tropical" in wrapped
+
+
+def test_sheet_title_is_not_repeated_as_the_first_line(tmp_path):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Options"
+    ws.append(["Options"])
+    ws.append(["Sample wood option - Add $" + format(MAPLE, "f")])
+    path = tmp_path / "oakland-wood__sample.xlsx"
+    wb.save(path)
+    parsed = _parse_oakland_chair(path, 2.7)
+    texts = [row.cells[0] for row in parsed if row.kind in {RowKind.SUBHEAD, RowKind.PROSE}]
+    assert texts.count("Options") == 1
+    assert any("Sample wood option - Add" in text for text in texts)
+
+
 def test_collection_option_keeps_a_neighboring_amount():
     rows = [
         ["Item #", "Description", "Oak", "Item #", "Description", "Oak"],
@@ -513,11 +579,20 @@ def test_committed_day_pdfs_keep_split_option_notes():
     assert "For Wood Seat - Same Price as Fabric Seat" in oakland
     assert "For Hoof Legs" in oakland
     assert "Hickory Bark" in oakland
-    assert "2-Tone Finish" in oakland
+    assert "2-Tone Finish - Add" in oakland
+    assert "Gas Lift Desk Chair Base" in oakland
+    for line in oakland.splitlines():
+        if "Gas Lift Desk Chair Base" in line:
+            assert "$" in line
     with pdfplumber.open(REPO_ROOT / "sheets" / "Oakland_Wood.pdf") as pdf:
         first = pdf.pages[0].extract_text() or ""
+        option_lines = [line.strip() for line in first.splitlines() if line.strip().casefold() == "options"]
+        assert option_lines == ["Options"]
         assert "Metal Ring" not in first
         assert any("Metal Ring" in (page.extract_text() or "") for page in pdf.pages[1:])
+        for page in pdf.pages:
+            body = page.extract_text() or ""
+            assert not re.search(r"(?m)^Oracle\s*$", body) or "2-Tone Finish - Add" in body
     outdoor = _text("Outdoor_Retreat.pdf")
     for collection in (
         "Galvaston",
@@ -533,6 +608,8 @@ def test_committed_day_pdfs_keep_split_option_notes():
             for line in outdoor.splitlines()
         )
     assert "For Round Tables Upcharge" in outdoor
+    assert "WoodGrain" not in outdoor
+    assert "Wood" in outdoor and "Grain" in outdoor
     old_town = _text("Old_Town_Oak.pdf")
     assert "soft close" in old_town.casefold()
 

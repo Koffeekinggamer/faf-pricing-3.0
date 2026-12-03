@@ -107,6 +107,23 @@ _ROUND_MARKUP_RE = re.compile(
 )
 _CURRENT_LIST_HDR_RE = re.compile(r"\b(?:current|list\s*price|retail)\b", re.I)
 _PRIOR_PRICE_HDR_RE = re.compile(r"\b(?:base|wholesale|previous|prior|old|source)\b", re.I)
+# =TEXT(135*(1+markup),"$#,##0") and the concatenation form of the same factor.
+_TEXT_FACTOR_RE = re.compile(
+    r"""^=TEXT\(\s*(?P<amt>\d+(?:\.\d+)?)\s*\*\s*\(\s*1\s*\+\s*"""
+    r"""(?P<name>markup|options_markup)\s*\)\s*,\s*"\$#,##0(?:\.00)?"\s*\)$""",
+    re.I,
+)
+_CONCAT_TEXT_RE = re.compile(
+    r"""^="(?P<pre>.*?)"\s*&\s*TEXT\(\s*(?P<amt>\d+(?:\.\d+)?)\s*\*\s*\(\s*1\s*\+\s*"""
+    r"""(?P<name>markup|options_markup)\s*\)\s*,\s*"\$#,##0(?:\.00)?"\s*\)"""
+    r"""(?P<dot>\s*&\s*"\.")?\s*$""",
+    re.I,
+)
+_DOLLAR_FACTOR_RE = re.compile(
+    r"""^="\$"\s*&\s*"(?P<amt>\d+(?:\.\d+)?)"\s*\*\s*\(\s*1\s*\+\s*"""
+    r"""(?P<name>markup|options_markup)\s*\)$""",
+    re.I,
+)
 
 
 def normalize_builder_name(name: str) -> str:
@@ -681,10 +698,37 @@ def parse_two_up_grid(
             continue
         # A dollar option on its own row is a note, even when a leftover
         # number (an unfinished subtract, a twin price) shares the row.
+        # Several wood-column amounts stay on those columns (gas-lift base).
         option_blob = " ".join(_as_text(c) for c in row if isinstance(c, str))
         if _COLLECTION_OPTION_RE.search(option_blob):
             _flush()
             pending = None
+            priced: list[str] = []
+            filled = 0
+            for col in price_cols:
+                raw = _cell(row, col)
+                if _is_number(raw) and float(raw) > 0:
+                    priced.append(_money(Decimal(str(raw)), multiplier, upcharge=upcharge))
+                    filled += 1
+                else:
+                    priced.append("")
+            if filled >= 2:
+                label = ""
+                seen_labels: set[str] = set()
+                for cell in row:
+                    if not isinstance(cell, str) or not cell.strip():
+                        continue
+                    bit = customer_text(cell, multiplier, upcharge=upcharge)
+                    key = bit.casefold()
+                    if not bit or key in seen_labels:
+                        continue
+                    seen_labels.add(key)
+                    label = bit
+                    break
+                if label:
+                    extras = [""] * len(text_cols)
+                    out.append(ProcessedRow(RowKind.WIDE, ["", label, *extras, *priced]))
+                    continue
         elif pending is not None:
             extra_desc = _as_text(_cell(row, desc_col)) or _as_text(_cell(row, price_desc_col))
             extra_desc = customer_text(extra_desc, multiplier, upcharge=upcharge)
@@ -1158,6 +1202,193 @@ def _sheet_texts(sheets: dict[str, list[list]]) -> list[str]:
     return texts
 
 
+def _wrap_wood_header(label: str) -> str:
+    """Stack a wood header on spaces so a narrow column does not clip a word.
+
+    The shared table painter will not break WoodGrain, and a slash keeps the
+    whole label on one line. Newlines are already how that painter wraps.
+    """
+    text = re.sub(r"wood\s*grain", "Wood Grain", label or "", flags=re.I)
+    parts = [part for part in re.split(r"\s+", text.strip()) if part]
+    if len(parts) <= 1:
+        return text.strip()
+    return "\n".join(parts)
+
+
+def _formula_text(value: object) -> str | None:
+    if isinstance(value, str) and value.startswith("="):
+        return value.strip()
+    text = getattr(value, "text", None)
+    if isinstance(text, str) and text.startswith("="):
+        return text.strip()
+    return None
+
+
+def _named_factor(sheets: dict[str, list[list]], name: str) -> Decimal:
+    """Markup named ranges on the Oakland dining book. An empty box is 0."""
+    coord = {"markup": (1, 3), "options_markup": (5, 3)}
+    col, row = coord[name]
+    raw = _sheet_cell(sheets, "Markup", col, row)
+    if raw in (None, ""):
+        return Decimal("0")
+    if isinstance(raw, str) and raw.strip().endswith("%"):
+        try:
+            return Decimal(raw.strip().rstrip("%")) / Decimal("100")
+        except InvalidOperation:
+            return Decimal("0")
+    if _is_number(raw):
+        return Decimal(str(raw))
+    return Decimal("0")
+
+
+def _eval_display_formula(formula: str, factors: dict[str, Decimal]) -> object | None:
+    """Evaluate a cached-empty TEXT or dollar factor. Other formulas stay empty."""
+    text = formula.strip()
+    match = _TEXT_FACTOR_RE.match(text)
+    if match:
+        factor = factors.get(match.group("name").lower(), Decimal("0"))
+        amount = Decimal(match.group("amt")) * (Decimal("1") + factor)
+        if amount == amount.to_integral_value():
+            return int(amount)
+        return float(amount)
+    match = _CONCAT_TEXT_RE.match(text)
+    if match:
+        factor = factors.get(match.group("name").lower(), Decimal("0"))
+        amount = Decimal(match.group("amt")) * (Decimal("1") + factor)
+        tail = "." if match.group("dot") else ""
+        return (match.group("pre") + f"${amount:,.2f}" + tail).strip()
+    match = _DOLLAR_FACTOR_RE.match(text)
+    if match:
+        factor = factors.get(match.group("name").lower(), Decimal("0"))
+        amount = Decimal(match.group("amt")) * (Decimal("1") + factor)
+        if amount == amount.to_integral_value():
+            return f"${int(amount):,}"
+        return f"${amount:,.2f}"
+    return None
+
+
+def _fill_oakland_display_formulas(path: Path, sheets: dict[str, list[list]]) -> None:
+    """Write unevaluated option formulas (2-tone add, gas-lift woods) into cells."""
+    import openpyxl
+
+    factors = {
+        "markup": _named_factor(sheets, "markup"),
+        "options_markup": _named_factor(sheets, "options_markup"),
+    }
+    workbook = openpyxl.load_workbook(path, data_only=False)
+    try:
+        for name in workbook.sheetnames:
+            rows = sheets.get(name)
+            if rows is None:
+                continue
+            for row_index, excel_row in enumerate(workbook[name].iter_rows()):
+                for col_index, cell in enumerate(excel_row):
+                    formula = _formula_text(cell.value)
+                    if not formula:
+                        continue
+                    value = _eval_display_formula(formula, factors)
+                    if value is None:
+                        continue
+                    while len(rows) <= row_index:
+                        rows.append([])
+                    while len(rows[row_index]) <= col_index:
+                        rows[row_index].append(None)
+                    if rows[row_index][col_index] in (None, ""):
+                        rows[row_index][col_index] = value
+    finally:
+        workbook.close()
+
+
+def _collection_option_rows(parsed: list[ProcessedRow]) -> list[ProcessedRow]:
+    """Option prose, plus a wide option row turned into one priced sentence."""
+    kept: list[ProcessedRow] = []
+    for pr in parsed:
+        if not pr.cells:
+            continue
+        if pr.kind == RowKind.WIDE and str(pr.cells[0]).strip().casefold() == "item":
+            continue
+        blob = " ".join(str(cell) for cell in pr.cells)
+        if not _COLLECTION_OPTION_RE.search(blob):
+            continue
+        if pr.kind == RowKind.WIDE:
+            label = ""
+            dollars: list[str] = []
+            for cell in pr.cells:
+                text = str(cell).strip()
+                if not text or text in {"—", "-"}:
+                    continue
+                if "$" in text:
+                    dollars.append(text)
+                elif not label:
+                    label = text
+            if label and dollars:
+                sentence = label.rstrip(" :") + ": " + " / ".join(dollars)
+                kept.append(ProcessedRow(RowKind.PROSE, [sentence]))
+            continue
+        if pr.kind in {RowKind.PROSE, RowKind.SUBHEAD}:
+            kept.append(pr)
+    return kept
+
+
+def _drop_bare_when_priced(notes: list[ProcessedRow]) -> list[ProcessedRow]:
+    """A heading with no dollar yields to the same words once they carry a price."""
+    texts = [" ".join(str(cell) for cell in note.cells).strip() for note in notes]
+    kept: list[ProcessedRow] = []
+    seen: set[tuple] = set()
+    for note, text in zip(notes, texts):
+        if "$" not in text and "%" not in text:
+            if any(other != text and other.startswith(text) and "$" in other for other in texts):
+                continue
+        key = (note.kind, tuple(str(cell) for cell in note.cells))
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(note)
+    return kept
+
+
+def _sheet_option_notes(rows: list[list], multiplier: float) -> list[ProcessedRow]:
+    parsed = parse_two_up_grid(rows, multiplier)
+    notes = _collection_option_rows(parsed)
+    if not any(pr.kind == RowKind.PROSE and "$" in " ".join(pr.cells) for pr in notes):
+        prose = [
+            pr
+            for pr in _parse_prose_only(rows, multiplier)
+            if pr.cells and _COLLECTION_OPTION_RE.search(str(pr.cells[0]))
+        ]
+        notes = notes + [pr for pr in prose if pr not in notes]
+    return _drop_bare_when_priced(notes)
+
+
+def _splice_collection_notes(
+    rows: list[ProcessedRow], notes_by_name: dict[str, list[ProcessedRow]]
+) -> list[ProcessedRow]:
+    """Put each sheet's notes on that collection. Unmatched notes are not a trailing page."""
+    pending = {name.casefold(): notes for name, notes in notes_by_name.items() if notes}
+    if not pending:
+        return rows
+    sub_indexes = [
+        index
+        for index, row in enumerate(rows)
+        if row.kind == RowKind.SUBHEAD and row.cells
+    ]
+    insert_at: dict[str, int] = {}
+    for name in pending:
+        token = name.split()[0].casefold().strip("*:")
+        last: int | None = None
+        for pos, index in enumerate(sub_indexes):
+            head = str(rows[index].cells[0]).split()[0].casefold().strip("*:")
+            if head != token:
+                continue
+            last = sub_indexes[pos + 1] if pos + 1 < len(sub_indexes) else len(rows)
+        if last is not None:
+            insert_at[name] = last
+    out = list(rows)
+    for name, at in sorted(insert_at.items(), key=lambda item: item[1], reverse=True):
+        out[at:at] = pending[name]
+    return out
+
+
 def _outdoor_wood_names(master_rows: list[list]) -> list[str]:
     for row in master_rows[:8]:
         if any(re.search(r"item\s*#", _as_text(c), re.I) for c in row):
@@ -1228,13 +1459,24 @@ def _parse_oakland_chair(path: Path, multiplier: float) -> list[ProcessedRow]:
                 if len(uniq) == 1 and not _ANCHOR_RE.match(uniq[0]) and "price list" not in uniq[0].lower():
                     label = uniq[0]
                     break
-        out.append(ProcessedRow(RowKind.SUBHEAD, [customer_text(label, multiplier) or label]))
+        label = customer_text(label, multiplier) or label
+        if (
+            parsed
+            and parsed[0].cells
+            and parsed[0].kind in {RowKind.SUBHEAD, RowKind.PROSE}
+            and str(parsed[0].cells[0]).casefold() == label.casefold()
+        ):
+            parsed = parsed[1:]
+        if not parsed:
+            continue
+        out.append(ProcessedRow(RowKind.SUBHEAD, [label]))
         out.extend(parsed)
     return out
 
 
 def _parse_oakland_table(path: Path, multiplier: float) -> list[ProcessedRow]:
     sheets = load_workbook_sheets(path)
+    _fill_oakland_display_formulas(path, sheets)
     master = None
     for name, rows in sheets.items():
         if name.strip().casefold() == "master":
@@ -1245,6 +1487,7 @@ def _parse_oakland_table(path: Path, multiplier: float) -> list[ProcessedRow]:
         # Finished labels sit on the row under the wood names. Read the wood header.
         parsed = _parse_finished_master(master, multiplier)
         out.extend(parsed)
+    notes_by_name: dict[str, list[ProcessedRow]] = {}
     for name, rows in sheets.items():
         key = name.strip().casefold()
         if key in {"master", "markup", "cover", "index", "seating guide"}:
@@ -1256,38 +1499,12 @@ def _parse_oakland_table(path: Path, multiplier: float) -> list[ProcessedRow]:
                 out.append(ProcessedRow(RowKind.SUBHEAD, ["Table Options"]))
                 out.extend(pr for pr in notes if pr.kind != RowKind.WIDE)
             continue
-        # Collection sheets repeat the Master grid. Keep their own option notes
-        # (Oracle 2-tone, hoof, hickory bark, and the rest) on that collection.
-        parsed = parse_two_up_grid(rows, multiplier)
-        notes = [
-            pr
-            for pr in parsed
-            if pr.kind in {RowKind.PROSE, RowKind.SUBHEAD}
-            and pr.cells
-            and _COLLECTION_OPTION_RE.search(str(pr.cells[0]))
-        ]
-        # Notes above the item header never enter the grid walk.
-        seen_notes: set[str] = set()
-        preamble: list[ProcessedRow] = []
-        for row in rows[:30]:
-            if any(isinstance(c, str) and _ANCHOR_RE.match(c.strip()) for c in row):
-                break
-            for bit in _option_asides(row, multiplier, seen=seen_notes):
-                if _COLLECTION_OPTION_RE.search(bit):
-                    preamble.append(ProcessedRow(RowKind.PROSE, [bit]))
-        notes = preamble + notes
-        if not notes:
-            notes = [
-                pr
-                for pr in _parse_prose_only(rows, multiplier)
-                if pr.cells and _COLLECTION_OPTION_RE.search(str(pr.cells[0]))
-            ]
-        if not notes:
-            continue
-        label = customer_text(name, multiplier) or name.strip()
-        out.append(ProcessedRow(RowKind.SUBHEAD, [label]))
-        out.extend(notes)
-    return out
+        # Collection sheets repeat the Master grid. Their option notes belong
+        # on that collection, not on a trailing page of orphan headings.
+        notes = _sheet_option_notes(rows, multiplier)
+        if notes:
+            notes_by_name[name.strip()] = notes
+    return _splice_collection_notes(out, notes_by_name)
 
 
 def _parse_finished_master(rows: list[list], multiplier: float) -> list[ProcessedRow]:
@@ -1411,7 +1628,10 @@ def _parse_outdoor(path: Path, multiplier: float) -> list[ProcessedRow]:
     )
     master_rows = sheets.get("Master") or []
     price_map = _master_price_map(master_rows)
-    wood_names = [customer_text(n, multiplier) or n for n in _outdoor_wood_names(master_rows)]
+    wood_names = [
+        _wrap_wood_header(customer_text(name, multiplier) or name)
+        for name in _outdoor_wood_names(master_rows)
+    ]
     out: list[ProcessedRow] = []
     shown: set[str] = set()
     for name, rows in sheets.items():
