@@ -503,16 +503,35 @@ def test_committed_day_pdfs_keep_split_option_notes():
             assert "+2%" in line
             assert "Sliding Top" not in line
     assert len(re.findall(r"For Sliding Top on Night Stand add:", north)) >= 9
-    assert "Low Footboard deduct" in north
+    assert "low footboard, Deduct:" in north
+    assert "pedestal" in north.casefold()
     oakland = _text("Oakland_Wood.pdf")
     assert "at the same price" in oakland.casefold()
     assert "at the same cost" not in oakland.casefold()
     assert "For Paint - Add" in oakland
     assert "For Wood Seat - Deduct" in oakland
     assert "For Wood Seat - Same Price as Fabric Seat" in oakland
-    assert "Metal Ring" in oakland
+    assert "For Hoof Legs" in oakland
+    assert "Hickory Bark" in oakland
+    assert "2-Tone Finish" in oakland
+    with pdfplumber.open(REPO_ROOT / "sheets" / "Oakland_Wood.pdf") as pdf:
+        first = pdf.pages[0].extract_text() or ""
+        assert "Metal Ring" not in first
+        assert any("Metal Ring" in (page.extract_text() or "") for page in pdf.pages[1:])
     outdoor = _text("Outdoor_Retreat.pdf")
-    assert "screwless" in outdoor.casefold()
+    for collection in (
+        "Galvaston",
+        "Lindor",
+        "Madison",
+        "Paradise",
+        "Shaker",
+        "Talieson",
+        "Williamson",
+    ):
+        assert any(
+            collection in line and "screwless" in line.casefold()
+            for line in outdoor.splitlines()
+        )
     assert "For Round Tables Upcharge" in outdoor
     old_town = _text("Old_Town_Oak.pdf")
     assert "soft close" in old_town.casefold()
