@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 from datetime import date as _date_cls
-from decimal import Decimal, ROUND_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, ROUND_UP
 from pathlib import Path
 
 from scripts.dealer_book import ProcessedRow, RowKind, collapse_blank_rows
@@ -92,8 +92,21 @@ _UNFINISHED_SUBTRACT_CLAUSE_RE = re.compile(
     r"\bfor\s+unfinished\b(?:\s*[-–:])?\s*(?:subtract|deduct)\s*\$[\d,.]+",
     re.I,
 )
-_OPTION_ASIDE_RE = re.compile(r"\b(?:option|upcharge|deduct|add)\b", re.I)
-_ROUND_TABLE_RE = re.compile(r"round\s+tables", re.I)
+_OPTION_ASIDE_RE = re.compile(r"\b(?:option|upcharge|deduct|add|screwless)\b", re.I)
+# Collection-sheet adds whose dollar sits in a neighboring cell, not in the sentence.
+_COLLECTION_OPTION_RE = re.compile(
+    r"\b(?:add|deduct|upcharge|option|paint|tones?|hoofs?|bark|rings?|screwless)\b",
+    re.I,
+)
+# Print-side list: =ROUND(H3+(H3*Markup!$C$6),0)
+_ROUND_MARKUP_RE = re.compile(
+    r"^=\s*ROUND\s*\(\s*(?P<base>\$?[A-Z]+\$?\d+)\s*\+\s*\(\s*(?P=base)\s*\*\s*"
+    r"(?:(?P<msheet>'[^']+'|[A-Za-z0-9_ ]+)\s*!)?"
+    r"(?P<mcell>\$?[A-Z]+\$?\d+)\s*\)\s*,\s*0\s*\)\s*$",
+    re.I,
+)
+_CURRENT_LIST_HDR_RE = re.compile(r"\b(?:current|list\s*price|retail)\b", re.I)
+_PRIOR_PRICE_HDR_RE = re.compile(r"\b(?:base|wholesale|previous|prior|old|source)\b", re.I)
 
 
 def normalize_builder_name(name: str) -> str:
@@ -334,20 +347,148 @@ def _option_asides(
     return found
 
 
-def _round_table_amounts(label: str, nums: list[tuple[int, object]]) -> list[Decimal]:
-    """Keep the whole-dollar upcharge when a quarter-dollar sibling sits on the row."""
-    values = [Decimal(str(value)) for _, value in nums]
-    if not _ROUND_TABLE_RE.search(label):
+def _excel_round_whole(value: Decimal) -> Decimal:
+    """Excel ROUND to a whole dollar (half away from zero)."""
+    return value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+
+def _a1_index(a1: str) -> tuple[int, int]:
+    match = re.match(r"\$?([A-Z]+)\$?(\d+)$", a1.strip(), re.I)
+    if not match:
+        raise ValueError(a1)
+    col = 0
+    for ch in match.group(1).upper():
+        col = col * 26 + (ord(ch) - 64)
+    return col - 1, int(match.group(2)) - 1
+
+
+def _sheet_cell(sheets: dict[str, list[list]], sheet: str, col: int, row: int) -> object:
+    for name, rows in sheets.items():
+        if name.casefold() != sheet.casefold():
+            continue
+        if row < 0 or row >= len(rows) or col >= len(rows[row]):
+            return None
+        return rows[row][col]
+    return None
+
+
+def _list_amounts(
+    nums: list[tuple[int, object]],
+    *,
+    skip_cells: set[tuple[int, int]] | None = None,
+    row_index: int = -1,
+    keep_cols: set[int] | None = None,
+) -> list[Decimal]:
+    """One price per option.
+
+    A header-named current-list column wins. Otherwise a cell that is the
+    Excel round of another cell on the row is the print-side list, and the
+    unrounded input is dropped. Formula inputs already recorded in skip_cells
+    are not prices.
+    """
+    kept_nums = []
+    for col, value in nums:
+        if skip_cells and (row_index, col) in skip_cells:
+            continue
+        if keep_cols is not None and col not in keep_cols:
+            continue
+        kept_nums.append((col, Decimal(str(value))))
+    values = [value for _, value in kept_nums]
+    if keep_cols is not None:
         return values
-    whole = [value for value in values if value == value.to_integral_value()]
-    if not whole:
-        return values
-    trimmed = [
+    unrounded = [
         value
         for value in values
-        if not any(value == base + Decimal("0.25") for base in whole)
+        if _excel_round_whole(value) != value and _excel_round_whole(value) in values
     ]
+    if not unrounded:
+        return values
+    drop = set(unrounded)
+    trimmed = [value for value in values if value not in drop]
     return trimmed or values
+
+
+def _header_keep_cols(rows: list[list]) -> set[int] | None:
+    """When price headers disagree, keep the column headed as the current list."""
+    if not rows:
+        return None
+    width = _row_width(rows)
+    labels = [""] * width
+    for row in rows[:3]:
+        if any(_is_number(c) and float(c) > 1 for c in row):
+            break
+        for col in range(min(width, len(row))):
+            text = _as_text(row[col])
+            if text and not labels[col]:
+                labels[col] = text
+    current = [col for col, label in enumerate(labels) if label and _CURRENT_LIST_HDR_RE.search(label)]
+    prior = [col for col, label in enumerate(labels) if label and _PRIOR_PRICE_HDR_RE.search(label)]
+    if current and prior and set(current).isdisjoint(prior):
+        return set(current)
+    return None
+
+
+def _fill_outdoor_option_list_prices(
+    path: Path, sheets: dict[str, list[list]]
+) -> set[tuple[int, int]]:
+    """Write the print-side ROUND formula into an empty cell and mark its input.
+
+    Outdoor Options is two blocks, both headed Options. The print block's price
+    is ROUND(input + input * markup, 0). That result is the current list. The
+    input cell (column H on this book) is the unrounded sibling and is skipped.
+    """
+    import openpyxl
+
+    skip: set[tuple[int, int]] = set()
+    workbook = openpyxl.load_workbook(path, data_only=False, read_only=True)
+    try:
+        options = None
+        for name in workbook.sheetnames:
+            if name.strip().casefold() == "options":
+                options = workbook[name]
+                sheet_name = name
+                break
+        if options is None:
+            return skip
+        rows = sheets.get(sheet_name)
+        if rows is None:
+            return skip
+        for row_index, excel_row in enumerate(options.iter_rows()):
+            for col_index, cell in enumerate(excel_row):
+                formula = cell.value
+                if not isinstance(formula, str):
+                    continue
+                match = _ROUND_MARKUP_RE.match(formula.strip())
+                if not match:
+                    continue
+                base_col, base_row = _a1_index(match.group("base"))
+                mark_sheet = (match.group("msheet") or sheet_name).strip().strip("'")
+                mark_col, mark_row = _a1_index(match.group("mcell"))
+                base = _sheet_cell(sheets, sheet_name, base_col, base_row)
+                markup = _sheet_cell(sheets, mark_sheet, mark_col, mark_row)
+                if isinstance(markup, str) and markup.strip().endswith("%"):
+                    try:
+                        markup = Decimal(markup.strip().rstrip("%")) / Decimal("100")
+                    except (ValueError, InvalidOperation):
+                        markup = None
+                # An empty markup cell is the workbook's unset "enter your markup" box.
+                if markup in (None, ""):
+                    markup = 0
+                if not _is_number(base) or not _is_number(markup):
+                    continue
+                listed = _excel_round_whole(
+                    Decimal(str(base)) * (Decimal("1") + Decimal(str(markup)))
+                )
+                while len(rows) <= row_index:
+                    rows.append([])
+                while len(rows[row_index]) <= col_index:
+                    rows[row_index].append(None)
+                if rows[row_index][col_index] in (None, ""):
+                    rows[row_index][col_index] = int(listed)
+                skip.add((base_row, base_col))
+    finally:
+        workbook.close()
+    return skip
 
 
 def parse_two_up_grid(
@@ -538,7 +679,13 @@ def parse_two_up_grid(
                 "prices": prices if any_price else [],
             }
             continue
-        if pending is not None:
+        # A dollar option on its own row is a note, even when a leftover
+        # number (an unfinished subtract, a twin price) shares the row.
+        option_blob = " ".join(_as_text(c) for c in row if isinstance(c, str))
+        if _COLLECTION_OPTION_RE.search(option_blob):
+            _flush()
+            pending = None
+        elif pending is not None:
             extra_desc = _as_text(_cell(row, desc_col)) or _as_text(_cell(row, price_desc_col))
             extra_desc = customer_text(extra_desc, multiplier, upcharge=upcharge)
             # A price wrap or a description wrap continues the open item.
@@ -569,6 +716,21 @@ def parse_two_up_grid(
                 if bit and key not in seen and not _HEADER_LABEL_RE.match(bit):
                     seen.add(key)
                     notes.append(bit)
+        if (
+            notes
+            and _COLLECTION_OPTION_RE.search(option_blob)
+            and not any("$" in bit or "%" in bit for bit in notes)
+        ):
+            raw_nums = [
+                (col, cell)
+                for col, cell in enumerate(row)
+                if _is_number(cell) and float(cell) > 1
+            ]
+            amounts = _list_amounts(raw_nums)
+            if len(amounts) == 1 and amounts[0] < Decimal("100"):
+                notes = [
+                    f"{notes[0]} - Add {_money(amounts[0], multiplier, upcharge=upcharge)}"
+                ]
         if not notes:
             continue
         if len(notes) == 1 and len(notes[0]) <= 80 and "$" not in notes[0] and "%" not in notes[0]:
@@ -824,11 +986,13 @@ def parse_simple_price_rows(
     multiplier: float,
     *,
     upcharge: Decimal = Decimal("1"),
+    skip_cells: set[tuple[int, int]] | None = None,
 ) -> list[ProcessedRow]:
-    """Description plus the numeric cells on that row (option add-ons)."""
+    """Description plus the current-list price on that row (option add-ons)."""
     out: list[ProcessedRow] = []
     header: list[str] | None = None
-    for row in rows:
+    keep_cols = _header_keep_cols(rows)
+    for row_index, row in enumerate(rows):
         nums = [(j, c) for j, c in enumerate(row) if _is_number(c) and float(c) > 1]
         texts = [_as_text(c) for c in row if isinstance(c, str) and c.strip()]
         if not nums:
@@ -854,7 +1018,14 @@ def parse_simple_price_rows(
                 break
         if not label:
             continue
-        amounts = _round_table_amounts(label, nums)
+        amounts = _list_amounts(
+            nums,
+            skip_cells=skip_cells,
+            row_index=row_index,
+            keep_cols=keep_cols,
+        )
+        if not amounts:
+            continue
         prices = [_money(amount, multiplier, upcharge=upcharge) for amount in amounts]
         if header is None or len(header) != 1 + len(prices):
             header = ["Item"] + [f"Price {n}" if len(prices) > 1 else "Price" for n in range(1, len(prices) + 1)]
@@ -1075,15 +1246,47 @@ def _parse_oakland_table(path: Path, multiplier: float) -> list[ProcessedRow]:
         parsed = _parse_finished_master(master, multiplier)
         out.extend(parsed)
     for name, rows in sheets.items():
-        if name.strip().casefold() in {"master", "markup", "cover", "index", "seating guide"}:
+        key = name.strip().casefold()
+        if key in {"master", "markup", "cover", "index", "seating guide"}:
             continue
-        if name.strip().casefold() == "options":
+        if key == "options":
             # Option dollars live on Master (OPT- codes). Keep the feature notes only.
             notes = _parse_prose_only(rows, multiplier)
             if notes:
                 out.append(ProcessedRow(RowKind.SUBHEAD, ["Table Options"]))
                 out.extend(pr for pr in notes if pr.kind != RowKind.WIDE)
             continue
+        # Collection sheets repeat the Master grid. Keep their own option notes
+        # (Oracle 2-tone, hoof, hickory bark, and the rest) on that collection.
+        parsed = parse_two_up_grid(rows, multiplier)
+        notes = [
+            pr
+            for pr in parsed
+            if pr.kind in {RowKind.PROSE, RowKind.SUBHEAD}
+            and pr.cells
+            and _COLLECTION_OPTION_RE.search(str(pr.cells[0]))
+        ]
+        # Notes above the item header never enter the grid walk.
+        seen_notes: set[str] = set()
+        preamble: list[ProcessedRow] = []
+        for row in rows[:30]:
+            if any(isinstance(c, str) and _ANCHOR_RE.match(c.strip()) for c in row):
+                break
+            for bit in _option_asides(row, multiplier, seen=seen_notes):
+                if _COLLECTION_OPTION_RE.search(bit):
+                    preamble.append(ProcessedRow(RowKind.PROSE, [bit]))
+        notes = preamble + notes
+        if not notes:
+            notes = [
+                pr
+                for pr in _parse_prose_only(rows, multiplier)
+                if pr.cells and _COLLECTION_OPTION_RE.search(str(pr.cells[0]))
+            ]
+        if not notes:
+            continue
+        label = customer_text(name, multiplier) or name.strip()
+        out.append(ProcessedRow(RowKind.SUBHEAD, [label]))
+        out.extend(notes)
     return out
 
 
@@ -1216,7 +1419,10 @@ def _parse_outdoor(path: Path, multiplier: float) -> list[ProcessedRow]:
         if key in _OUTDOOR_SKIP:
             continue
         if key == "options":
-            parsed = parse_simple_price_rows(rows, multiplier, upcharge=upcharge)
+            skip_cells = _fill_outdoor_option_list_prices(path, sheets)
+            parsed = parse_simple_price_rows(
+                rows, multiplier, upcharge=upcharge, skip_cells=skip_cells
+            )
         elif key in {"diamond table tops", "color options", "care tips"}:
             parsed = _parse_prose_only(rows, multiplier, upcharge=upcharge)
         else:

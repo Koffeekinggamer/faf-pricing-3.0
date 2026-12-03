@@ -13,6 +13,8 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
 from openpyxl import Workbook
 
 from scripts.dealer_book import RowKind
@@ -124,7 +126,7 @@ def test_two_up_keeps_print_sku_and_drops_seats_and_subtract():
         [
             "NPX-King Bed",
             "Sample night stand",
-            "67 x 71",
+            "41 x 53",
             SEATS,
             SUBTRACT_N,
             "NPX-King Bed",
@@ -140,7 +142,7 @@ def test_two_up_keeps_print_sku_and_drops_seats_and_subtract():
     cells = items[0].cells
     assert cells[0] == "NPX-King Bed"
     assert "Sample night stand" in cells[1]
-    assert "67 x 71" in cells
+    assert "41 x 53" in cells
     assert str(SEATS) in cells
     blob = " | ".join(cells)
     assert str(SUBTRACT) not in blob
@@ -175,7 +177,7 @@ def test_dining_master_hides_unfinished_subtract_column():
         ["SAMPLE CHAIRS (COLUMN C = UNFINISHED SUBTRACT)"],
         ["QX-7A", "Side chair", SUBTRACT_N, OAK_N, MAPLE_N],
         ["SAMPLE TABLES"],
-        ["QX-7B", "Square top", "67 x 71", OAK_N, None],
+        ["QX-7B", "Square top", "41 x 53", OAK_N, None],
     ]
     parsed = _parse_finished_master(rows, 2.7)
     blob = "\n".join(" | ".join(r.cells) for r in parsed)
@@ -186,7 +188,7 @@ def test_dining_master_hides_unfinished_subtract_column():
     assert chair.cells[2] == ""
     assert f"${retail_from_amount(OAK, 2.7):,}" in chair.cells
     table = next(r for r in _wide(parsed) if r.cells[0] == "QX-7B")
-    assert "67 x 71" in table.cells
+    assert "41 x 53" in table.cells
     assert any(r.kind == RowKind.SUBHEAD and r.cells[0] == "SAMPLE CHAIRS" for r in parsed)
 
 
@@ -296,15 +298,39 @@ def test_option_banner_after_an_item_stays_its_own_note():
     assert "deduct" in prose[0].casefold()
 
 
-def test_round_table_upcharge_uses_the_whole_dollar_cell():
-    base = OAK.to_integral_value()
-    sibling = float(base + Decimal("0.25"))
-    rows = [["For sample round tables upcharge", float(base), sibling]]
+def test_header_picks_the_current_list_column_for_every_option():
+    # Headers name the current list. The other column is not a rounded sibling.
+    rows = [
+        ["Description", "Current List", "Prior Base"],
+        ["Sample cushion", float(MAPLE), OAK_N],
+        ["Sample cover", float(CHERRY), FINISH_N],
+    ]
     parsed = parse_simple_price_rows(rows, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE)
     items = _wide(parsed)
-    assert len(items) == 1
-    assert items[0].cells[-1] == f"${retail_from_amount(base, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE):,}"
-    assert len(items[0].cells) == 2
+    assert [row.cells[0] for row in items] == ["Sample cushion", "Sample cover"]
+    assert items[0].cells == [
+        "Sample cushion",
+        f"${retail_from_amount(MAPLE, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE):,}",
+    ]
+    assert items[1].cells == [
+        "Sample cover",
+        f"${retail_from_amount(CHERRY, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE):,}",
+    ]
+
+
+def test_rounded_list_column_wins_for_every_option_when_headers_match():
+    # Both blocks can share one heading. The Excel-rounded cell is the list.
+    rows = [
+        ["Options", None, None, None, "Options"],
+        ["Sample cushion", None, None, float(OAK.to_integral_value()), "Sample cushion", None, None, OAK_N],
+        ["Sample cover", None, None, float(MAPLE.to_integral_value()), "Sample cover", None, None, MAPLE_N],
+    ]
+    parsed = parse_simple_price_rows(rows, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE)
+    items = _wide(parsed)
+    assert len(items) == 2
+    assert all(len(row.cells) == 2 for row in items)
+    assert items[0].cells[-1] == f"${retail_from_amount(OAK.to_integral_value(), 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE):,}"
+    assert items[1].cells[-1] == f"${retail_from_amount(MAPLE.to_integral_value(), 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE):,}"
 
 
 def test_old_town_preamble_keeps_a_per_drawer_option():
@@ -359,6 +385,47 @@ def test_same_cost_wording_and_a_shared_unfinished_clause():
     assert "unfinished" not in kept.casefold()
     assert f"${retail_from_amount(MAPLE, 2.7):,}" in kept
     assert f"${retail_from_amount(SUBTRACT, 2.7):,}" not in kept
+
+
+def test_pedestal_note_stays_its_own_line():
+    rows = [
+        ["Item #", "Description", "Oak", "Item #", "Description", "Oak"],
+        ["QX-7A", "Sample bed", None, "QX-7A", "Sample bed", OAK_N],
+        ["Sample pedestal is included", None, None, None, None, None],
+    ]
+    parsed = parse_two_up_grid(rows, 2.7)
+    texts = [r.cells[0] for r in parsed if r.kind in {RowKind.PROSE, RowKind.SUBHEAD}]
+    assert "Sample pedestal is included" in texts
+    item = next(r for r in _wide(parsed) if r.cells[0] == "QX-7A")
+    assert "pedestal" not in item.cells[1].casefold()
+
+
+def test_option_note_with_a_leftover_number_is_not_swallowed():
+    banner = "With a sample ring - Add $" + format(MAPLE, "f")
+    rows = [
+        ["Item #", "Description", "Oak", "Item #", "Description", "Oak"],
+        ["QX-7A", "Sample stool", None, "QX-7A", "Sample stool", OAK_N],
+        [banner, None, None, banner, None, SUBTRACT_N],
+    ]
+    parsed = parse_two_up_grid(rows, 2.7)
+    prose = [r.cells[0] for r in parsed if r.kind == RowKind.PROSE]
+    retail = f"${retail_from_amount(MAPLE, 2.7):,}"
+    assert prose == ["With a sample ring - Add " + retail]
+    item = next(r for r in _wide(parsed) if r.cells[0] == "QX-7A")
+    assert "ring" not in item.cells[1].casefold()
+    assert f"${retail_from_amount(SUBTRACT, 2.7):,}" not in " ".join(item.cells)
+
+
+def test_collection_option_keeps_a_neighboring_amount():
+    rows = [
+        ["Item #", "Description", "Oak", "Item #", "Description", "Oak"],
+        ["QX-7A", "Sample table", None, "QX-7A", "Sample table", OAK_N],
+        ["Sample 2-tone finish", None, None, None, None, MAPLE_N],
+    ]
+    parsed = parse_two_up_grid(rows, 2.7)
+    prose = [r.cells[0] for r in parsed if r.kind == RowKind.PROSE]
+    retail = f"${retail_from_amount(MAPLE, 2.7):,}"
+    assert prose == ["Sample 2-tone finish - Add " + retail]
 
 
 def test_parser_pdf_regen_matches(tmp_path):
@@ -460,6 +527,133 @@ def test_day_pdfs_have_no_process_language():
             text = "\n".join((page.extract_text() or "") for page in pdf.pages)
         match = _PROCESS_LANGUAGE_RE.search(text)
         assert match is None, f"{name} contains {match.group()!r}"
+
+
+def test_outdoor_formula_list_column_prices_every_option(tmp_path):
+    from scripts.viztech_day20261203 import _parse_outdoor
+
+    wb = Workbook()
+    markup = wb.active
+    markup.title = "Markup"
+    markup["C6"] = 0
+    options = wb.create_sheet("Options")
+    options["A1"] = "Options"
+    options["E1"] = "Options"
+    options["A3"] = "Sample cushion"
+    options["E3"] = "Sample cushion"
+    options["H3"] = OAK_N
+    options["D3"] = "=ROUND(H3+(H3*Markup!$C$6),0)"
+    options["A4"] = "Sample cover"
+    options["E4"] = "Sample cover"
+    options["H4"] = MAPLE_N
+    options["D4"] = "=ROUND(H4+(H4*Markup!$C$6),0)"
+    path = tmp_path / "outdoor-retreat__sample.xlsx"
+    wb.save(path)
+    parsed = _parse_outdoor(path, 2.7)
+    items = _wide(parsed)
+    assert [row.cells[0] for row in items] == ["Sample cushion", "Sample cover"]
+    assert items[0].cells[-1] == f"${retail_from_amount(OAK.to_integral_value(), 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE):,}"
+    assert items[1].cells[-1] == f"${retail_from_amount(MAPLE.to_integral_value(), 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE):,}"
+    assert all(len(row.cells) == 2 for row in items)
+
+
+def test_screwless_option_is_kept_on_every_collection_sheet(tmp_path):
+    from scripts.viztech_day20261203 import _parse_outdoor
+
+    names = [
+        "Galvaston",
+        "Lindor",
+        "Madison",
+        "Paradise",
+        "Shaker",
+        "Talieson",
+        "Williamson",
+    ]
+    wb = Workbook()
+    master = wb.active
+    master.title = "Master"
+    master.append(["Item #", "Description", "Standard"])
+    master.append(["QX-7A", "Sample chair", OAK_N])
+    note = "Option: sample screwless seat with a $" + format(MAPLE, "f") + " upcharge"
+    for name in names:
+        sheet = wb.create_sheet(name)
+        sheet.append(["Item #", f"{name} chairs"])
+        sheet.append(["QX-7A", "Sample chair"])
+        sheet["A4"] = note
+    path = tmp_path / "outdoor-retreat__sample.xlsx"
+    wb.save(path)
+    parsed = _parse_outdoor(path, 2.7)
+    prose = [r.cells[0] for r in parsed if r.kind == RowKind.PROSE]
+    retail = f"${retail_from_amount(MAPLE, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE):,}"
+    expected = "Option: sample screwless seat with a " + retail + " upcharge"
+    assert prose.count(expected) == len(names)
+
+
+def _day_pack_dir() -> Path | None:
+    candidates = [
+        Path("/tmp/viztech-day20261203/day20261203"),
+        Path("/tmp/p3src/day20261203"),
+        Path("/tmp/p3src/day20261203_v2"),
+    ]
+    uploads = Path("/home/ubuntu/.cursor/projects/agent-repos-faf-pricing-3-0/uploads")
+    for folder in candidates:
+        if (folder / "northpole-furniture__NPF_2026_Pricelist_0526.xlsx").exists():
+            return folder
+    zip_path = uploads / "day20261203_de98.zip"
+    if zip_path.exists():
+        import zipfile
+
+        dest = Path("/tmp/viztech-day20261203")
+        with zipfile.ZipFile(zip_path) as archive:
+            archive.extractall(dest)
+        nested = dest / "day20261203"
+        if (nested / "northpole-furniture__NPF_2026_Pricelist_0526.xlsx").exists():
+            return nested
+    return None
+
+
+def test_committed_pdf_text_matches_parser_regen(tmp_path):
+    """Regen text of the four patched books equals the committed PDF text."""
+    import pdfplumber
+
+    from scripts.pdf_builder import build_retail_pdf_processed
+
+    root = _day_pack_dir()
+    if root is None:
+        pytest.skip("day pack workbooks are not on this machine")
+    books = {
+        "Northpole Furniture": [root / "northpole-furniture__NPF_2026_Pricelist_0526.xlsx"],
+        "Oakland Wood": [
+            root / "oakland-wood__OW_2026_Finished_Chair_Pricelist_1126.xlsx",
+            root / "oakland-wood__OW_2026_Table_Pricelist_1026.xlsx",
+        ],
+        "Old Town Oak": [root / "old-town-oak__OTO_2026_Pricelist_0226.xlsx"],
+        "Outdoor Retreat": [root / "outdoor-retreat__OR_2026_PriceList_1126.xlsx"],
+    }
+    slugs = {
+        "Northpole Furniture": "Northpole_Furniture.pdf",
+        "Oakland Wood": "Oakland_Wood.pdf",
+        "Old Town Oak": "Old_Town_Oak.pdf",
+        "Outdoor Retreat": "Outdoor_Retreat.pdf",
+    }
+
+    def _text(path: Path) -> str:
+        with pdfplumber.open(path) as pdf:
+            return "\n".join((page.extract_text() or "") for page in pdf.pages)
+
+    for name, files in books.items():
+        assert all(path.exists() for path in files)
+        result = merge_builder_files(files, builder_name=name, multiplier=2.7)
+        assert not result.warnings
+        built = tmp_path / slugs[name]
+        build_retail_pdf_processed(
+            result.rows,
+            builder_name=name,
+            updated="2026-12-03",
+            output_path=built,
+            compact_first_page=False,
+        )
+        assert _text(built) == _text(REPO_ROOT / "sheets" / slugs[name])
 
 
 def test_unknown_builder_is_not_parsed_here():
