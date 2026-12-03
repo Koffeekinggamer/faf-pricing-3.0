@@ -47,8 +47,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # viztech_book.py was re-pinned when main merged the Viztech day20261202
 # builder (Nisley Cabinet LLC), which added one more additive, no-op-for
 # -other-builders dispatch hook ahead of day20261201's own hook (same
-# pattern as this file's own hook over day20261130's).
-VIZTECH_BOOK_SHA256 = "be93c3cd72e8fce8b5cc59ea4ee7a725ebf8d4cdc1a09682519803e68ec26c80"
+# pattern as this file's own hook over day20261130's). Re-pinned again
+# for the day20261203 dispatch hook (five builders, still a hook only).
+VIZTECH_BOOK_SHA256 = "259528d0ac7784ecc4579cde4c907a6945a568505d22d7c30fc69d2bea0ff97e"
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 
 

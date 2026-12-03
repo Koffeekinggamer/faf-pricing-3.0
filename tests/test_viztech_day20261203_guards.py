@@ -1,0 +1,258 @@
+"""Guards for Viztech day20261203 extraction (no upload dependency).
+
+Sample costs are made-up look-alikes. They are not cells from the
+Northpole, Oakland Wood, Oakwood, Old Town Oak, or Outdoor Retreat
+workbooks (hidden sheets included). Retail expectations go through
+Decimal ceil, including Outdoor Retreat's 1.05 upcharge.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from decimal import Decimal
+from pathlib import Path
+
+from openpyxl import Workbook
+
+from scripts.dealer_book import RowKind
+from scripts.viztech_day20261203 import (
+    DAY20261203_PROFILE_BUILDERS,
+    OUTDOOR_RETAIL_UPCHARGE,
+    _parse_finished_master,
+    finished_wholesale,
+    five_percent_already_included,
+    infer_for_viztech_files,
+    is_day_pack_builder,
+    merge_builder_files,
+    normalize_builder_name,
+    parse_oakwood_master,
+    parse_old_town_wholesale,
+    parse_simple_price_rows,
+    parse_two_up_grid,
+    retail_from_amount,
+    uses_compact_first_page,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
+VIZTECH_BOOK_SHA256 = "259528d0ac7784ecc4579cde4c907a6945a568505d22d7c30fc69d2bea0ff97e"
+IMPORT_VIZTECH_BATCH_SHA256 = "03f8245fe8a85263ee6a232d2bae1febbbf8247e1fb6ac097224993a00937717"
+
+# Look-alike wholesale amounts. None of these are vendor cells.
+# Grids store floats, which is what openpyxl yields for numeric cells.
+OAK = Decimal("88.41")
+MAPLE = Decimal("23.09")
+CHERRY = Decimal("91.07")
+SUBTRACT = Decimal("4.27")
+FINISH = Decimal("23.09")
+SEATS = 61
+OAK_N = float(OAK)
+MAPLE_N = float(MAPLE)
+CHERRY_N = float(CHERRY)
+SUBTRACT_N = float(SUBTRACT)
+FINISH_N = float(FINISH)
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _wide(rows):
+    return [r for r in rows if r.kind == RowKind.WIDE and r.cells and r.cells[0] != "Item"]
+
+
+def test_shared_engine_files_stay_hook_only():
+    assert _sha256(REPO_ROOT / "scripts" / "price_list_date.py") == PRICE_LIST_DATE_SHA256
+    assert _sha256(REPO_ROOT / "scripts" / "viztech_book.py") == VIZTECH_BOOK_SHA256
+    assert _sha256(REPO_ROOT / "scripts" / "import_viztech_batch.py") == IMPORT_VIZTECH_BATCH_SHA256
+
+
+def test_day_profile_names_are_exact():
+    expected = frozenset(
+        {
+            "Northpole Furniture",
+            "Oakland Wood",
+            "Oakwood Designs",
+            "Old Town Oak",
+            "Outdoor Retreat",
+        }
+    )
+    assert DAY20261203_PROFILE_BUILDERS == expected
+    for name in expected:
+        assert is_day_pack_builder(name)
+        assert is_day_pack_builder("@" + name)
+        assert not uses_compact_first_page(name)
+        assert normalize_builder_name("@" + name) == name
+    assert not is_day_pack_builder("Nisley Cabinet LLC")
+    assert normalize_builder_name("Oakwood Designs\u2019s") == "Oakwood Designs's"
+
+
+def test_retail_ceil_uses_decimal_and_optional_upcharge():
+    assert retail_from_amount(OAK, 2.7) == 239
+    assert retail_from_amount(MAPLE, 2.7) == 63
+    # 23.09 x 2.7 = 62.343, which half-up would leave at 62. Ceil is 63.
+    assert retail_from_amount(MAPLE, 2.7) > 62
+    assert OUTDOOR_RETAIL_UPCHARGE == Decimal("1.05")
+    assert retail_from_amount(OAK, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE) == 251
+
+
+def test_five_percent_notice_is_not_treated_as_already_included():
+    notice = "A 5% upcharge applies effective immediately and dealers should add 5% to retail."
+    assert not five_percent_already_included([notice, "Price Update: December 1, 2026"])
+    assert five_percent_already_included(["Prices include 5%."])
+    assert five_percent_already_included(["5% already included in the price"])
+
+
+def test_two_up_keeps_print_sku_and_drops_seats_and_subtract():
+    rows = [
+        [
+            "Item #",
+            "Description",
+            "Overall size",
+            "Seats",
+            "Unfinished Subtract",
+            "Item #",
+            "Description",
+            "Oak",
+            "Maple",
+            "Cherry",
+        ],
+        [
+            "NPX-King Bed",
+            "Sample night stand",
+            "67 x 71",
+            SEATS,
+            SUBTRACT_N,
+            "NPX-King Bed",
+            "Sample night stand",
+            OAK_N,
+            MAPLE_N,
+            CHERRY_N,
+        ],
+    ]
+    parsed = parse_two_up_grid(rows, 2.7)
+    items = _wide(parsed)
+    assert len(items) == 1
+    cells = items[0].cells
+    assert cells[0] == "NPX-King Bed"
+    assert "Sample night stand" in cells[1]
+    assert "67 x 71" in cells
+    assert str(SEATS) in cells
+    blob = " | ".join(cells)
+    assert str(SUBTRACT) not in blob
+    assert "unfinished" not in blob.casefold()
+    assert "subtract" not in blob.casefold()
+    assert f"${retail_from_amount(OAK, 2.7):,}" in cells
+    assert f"${retail_from_amount(MAPLE, 2.7):,}" in cells
+    assert f"${retail_from_amount(CHERRY, 2.7):,}" in cells
+    assert f"${retail_from_amount(SEATS, 2.7):,}" not in cells
+    assert f"${retail_from_amount(SUBTRACT, 2.7):,}" not in cells
+
+
+def test_quick_ship_prefers_source_sku_over_a_bare_integer():
+    # The integer sits in the print column; the catalog SKU is the next source cell.
+    # Two finished prices on the source side keep that side as the price block.
+    rows = [
+        ["Quick Ship Items", "Description", "Quick Ship Items", "", "Description", "Oak", "Maple"],
+        [SEATS, "Sample side chair", None, "QX-7A", "Sample side chair", OAK_N, MAPLE_N],
+    ]
+    parsed = parse_two_up_grid(rows, 2.7)
+    items = _wide(parsed)
+    assert len(items) == 1
+    assert items[0].cells[0] == "QX-7A"
+    assert "Sample side chair" in items[0].cells[1]
+    assert f"${retail_from_amount(OAK, 2.7):,}" in items[0].cells
+
+
+def test_dining_master_hides_unfinished_subtract_column():
+    rows = [
+        ["ITEM #", "Description", "Dimensions", "Oak", "Maple"],
+        ["Finished", "", "", "Finished", "Finished"],
+        ["SAMPLE CHAIRS (COLUMN C = UNFINISHED SUBTRACT)"],
+        ["QX-7A", "Side chair", SUBTRACT_N, OAK_N, MAPLE_N],
+        ["SAMPLE TABLES"],
+        ["QX-7B", "Square top", "67 x 71", OAK_N, None],
+    ]
+    parsed = _parse_finished_master(rows, 2.7)
+    blob = "\n".join(" | ".join(r.cells) for r in parsed)
+    assert "unfinished" not in blob.casefold()
+    assert "subtract" not in blob.casefold()
+    assert str(SUBTRACT) not in blob
+    chair = next(r for r in _wide(parsed) if r.cells[0] == "QX-7A")
+    assert chair.cells[2] == ""
+    assert f"${retail_from_amount(OAK, 2.7):,}" in chair.cells
+    table = next(r for r in _wide(parsed) if r.cells[0] == "QX-7B")
+    assert "67 x 71" in table.cells
+    assert any(r.kind == RowKind.SUBHEAD and r.cells[0] == "SAMPLE CHAIRS" for r in parsed)
+
+
+def test_oakwood_uses_base_wood_columns_not_markup():
+    rows = [
+        ["Product Number", "Name", "Description", "oak", "oak markup", "maple"],
+        ["QX-7A", "Sample cabinet", "A sample piece", OAK_N, MAPLE_N, CHERRY_N],
+        ["QX-7B", "Empty style", "No base price", "n/a", None, None],
+    ]
+    parsed = parse_oakwood_master(rows, 2.7)
+    items = _wide(parsed)
+    assert [r.cells[0] for r in items] == ["QX-7A"]
+    assert f"${retail_from_amount(OAK, 2.7):,}" in items[0].cells
+    assert f"${retail_from_amount(CHERRY, 2.7):,}" in items[0].cells
+    # The markup column holds MAPLE's amount and must not be priced.
+    assert items[0].cells.count(f"${retail_from_amount(MAPLE, 2.7):,}") == 0
+    assert not any(r.kind == RowKind.SUBHEAD and "QX-7B" in r.cells[0] for r in parsed)
+
+
+def test_old_town_adds_finish_cost_per_wood_only():
+    rows = [
+        ["Item #", "Description", "Sap Cherry", "Brown Maple", "Estimated Finishing Cost"],
+        ["QX-7A", "Sample crib", OAK_N, None, FINISH_N],
+        ["Call for pricing on walnut"],
+    ]
+    parsed = parse_old_town_wholesale(rows, 2.7)
+    items = _wide(parsed)
+    assert len(items) == 1
+    finished = finished_wholesale(OAK, FINISH)
+    assert items[0].cells[0] == "QX-7A"
+    assert items[0].cells[2] == f"${retail_from_amount(finished, 2.7):,}"
+    assert items[0].cells[3] == ""
+    blob = " | ".join(" | ".join(r.cells) for r in parsed)
+    assert "call for" not in blob.casefold()
+    assert "unfinished" not in blob.casefold()
+
+
+def test_option_dollars_take_the_upcharge_before_the_multiplier():
+    rows = [["Add a sample cushion", OAK_N]]
+    parsed = parse_simple_price_rows(rows, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE)
+    items = _wide(parsed)
+    assert len(items) == 1
+    assert items[0].cells[-1] == f"${retail_from_amount(OAK, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE):,}"
+
+
+def test_filename_stamp_and_printed_date():
+    # No prices in these workbooks. September 17 wins over a bare year.
+    # December 1 printed text wins over a November filename stamp.
+    stamped = Path("/tmp/day1203-oakwood__OWD_2026_Pricelist_091726.xlsx")
+    printed = Path("/tmp/day1203-outdoor__OR_2026_PriceList_1126.xlsx")
+    wb = Workbook()
+    wb.active.title = "Office"
+    wb.active["A1"] = "2026 Pricelist"
+    wb.save(stamped)
+    wb2 = Workbook()
+    wb2.active.title = "Page 1"
+    wb2.active["A1"] = "Price Update: December 1, 2026"
+    wb2.save(printed)
+    assert infer_for_viztech_files([stamped]).isoformat() == "2026-09-17"
+    assert infer_for_viztech_files([printed]).isoformat() == "2026-12-01"
+    stamped.unlink()
+    printed.unlink()
+
+
+def test_unknown_builder_is_not_parsed_here():
+    result = merge_builder_files(
+        [Path("missing.xlsx")],
+        builder_name="Nisley Cabinet LLC",
+        multiplier=2.7,
+    )
+    assert result.rows == []
+    assert result.warnings

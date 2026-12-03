@@ -546,6 +546,36 @@
     "price_list_date": "2026-10-01"
   },
   {
+    "name": "Northpole Furniture",
+    "pdf": "sheets/Northpole_Furniture.pdf",
+    "updated": "2026-12-03",
+    "price_list_date": "2026-05-01"
+  },
+  {
+    "name": "Oakland Wood",
+    "pdf": "sheets/Oakland_Wood.pdf",
+    "updated": "2026-12-03",
+    "price_list_date": "2027-01-01"
+  },
+  {
+    "name": "Oakwood Designs",
+    "pdf": "sheets/Oakwood_Designs.pdf",
+    "updated": "2026-12-03",
+    "price_list_date": "2026-09-17"
+  },
+  {
+    "name": "Old Town Oak",
+    "pdf": "sheets/Old_Town_Oak.pdf",
+    "updated": "2026-12-03",
+    "price_list_date": "2026-03-16"
+  },
+  {
+    "name": "Outdoor Retreat",
+    "pdf": "sheets/Outdoor_Retreat.pdf",
+    "updated": "2026-12-03",
+    "price_list_date": "2026-12-01"
+  },
+  {
     "name": "Rainbow Bedding",
     "pdf": "sheets/Rainbow_Bedding.pdf",
     "updated": "2026-12-01",
