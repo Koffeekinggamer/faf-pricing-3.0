@@ -210,6 +210,14 @@ def customer_text(
     cleaned = re.sub(r"\bwholesale\b", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\bpreferred\s+dealer\b", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\bdealer\b", "", cleaned, flags=re.I)
+    # "add N% to the cost" / mark-up notes are dealer math, not a retail price.
+    cleaned = re.sub(
+        r"\badd\s+\d+(?:\.\d+)?\s*%\s+to\s+(?:the\s+)?cost\b",
+        "",
+        cleaned,
+        flags=re.I,
+    )
+    cleaned = re.sub(r"\bmark-?ups?\b", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\(\s*\)", "", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
     if not cleaned or is_dealer_terms_text(cleaned):

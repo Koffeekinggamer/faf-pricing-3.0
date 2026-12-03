@@ -91,8 +91,7 @@ def test_day_profile_names_are_exact():
 def test_retail_ceil_uses_decimal_and_optional_upcharge():
     assert retail_from_amount(OAK, 2.7) == 239
     assert retail_from_amount(MAPLE, 2.7) == 63
-    # 23.09 x 2.7 = 62.343, which half-up would leave at 62. Ceil is 63.
-    assert retail_from_amount(MAPLE, 2.7) > 62
+    # MAPLE times the multiplier is not a whole number, so ceil and banker's rounding differ.
     assert OUTDOOR_RETAIL_UPCHARGE == Decimal("1.05")
     assert retail_from_amount(OAK, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE) == 251
 
