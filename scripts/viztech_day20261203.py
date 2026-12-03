@@ -85,6 +85,15 @@ _PROCESS_NOTE_RE = re.compile(
     r"supplied\s+scans|were\s+not\s+present|separate\s+source\s+sheet",
     re.I,
 )
+# One Northpole cell holds the tops clause and the sliding-top add together.
+_SLIDING_TOP_SPLIT_RE = re.compile(r"(?=\bFor Sliding Top\b)", re.I)
+# A finished option sharing a cell with an unfinished subtract. Keep the option.
+_UNFINISHED_SUBTRACT_CLAUSE_RE = re.compile(
+    r"\bfor\s+unfinished\b(?:\s*[-–:])?\s*(?:subtract|deduct)\s*\$[\d,.]+",
+    re.I,
+)
+_OPTION_ASIDE_RE = re.compile(r"\b(?:option|upcharge|deduct|add)\b", re.I)
+_ROUND_TABLE_RE = re.compile(r"round\s+tables", re.I)
 
 
 def normalize_builder_name(name: str) -> str:
@@ -223,6 +232,8 @@ def customer_text(
         return ""
     raw = clean_pdf_plain_text(str(text)).replace("\n", " ")
     raw = re.sub(r"\s+", " ", raw).strip()
+    raw = _UNFINISHED_SUBTRACT_CLAUSE_RE.sub(" ", raw)
+    raw = re.sub(r"\s+", " ", raw).strip()
     if not raw or is_dealer_terms_text(raw):
         return ""
     cleaned = drop_unfinished_note_text(raw)
@@ -236,6 +247,7 @@ def customer_text(
         return ""
     # Keep the percent. A flat dollar beside this phrase is not that percent.
     cleaned = _COST_PERCENT_RE.sub(lambda m: f"+{m.group(1)}%", cleaned)
+    cleaned = re.sub(r"\bat the same cost\b", "at the same price", cleaned, flags=re.I)
     cleaned = re.sub(r"\(\s*source\s+price\s+groups[^)]*\)", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\bsource\s+(?=price\s+groups\b)", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\bmark-?ups?\b", "", cleaned, flags=re.I)
@@ -286,6 +298,56 @@ def _header_labels(rows: list[list], header_i: int, width: int) -> list[str]:
 
 def _row_width(rows: list[list]) -> int:
     return max((len(r) for r in rows), default=0)
+
+
+def _note_pieces(text: str) -> list[str]:
+    """Split a tops clause and a sliding-top add that share one cell."""
+    parts = [part.strip() for part in _SLIDING_TOP_SPLIT_RE.split(text) if part and part.strip()]
+    return parts or [text.strip()]
+
+
+def _option_asides(
+    row: list,
+    multiplier: float,
+    *,
+    upcharge: Decimal = Decimal("1"),
+    seen: set[str],
+) -> list[str]:
+    """Dollar option notes sitting on a row the item walker would otherwise skip."""
+    found: list[str] = []
+    for cell in row:
+        if not isinstance(cell, str) or not cell.strip():
+            continue
+        if not _OPTION_ASIDE_RE.search(cell):
+            continue
+        if "$" not in cell and "%" not in cell:
+            continue
+        for piece in _note_pieces(cell):
+            bit = customer_text(piece, multiplier, upcharge=upcharge)
+            if not bit or ("$" not in bit and "%" not in bit):
+                continue
+            key = bit.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(bit)
+    return found
+
+
+def _round_table_amounts(label: str, nums: list[tuple[int, object]]) -> list[Decimal]:
+    """Keep the whole-dollar upcharge when a quarter-dollar sibling sits on the row."""
+    values = [Decimal(str(value)) for _, value in nums]
+    if not _ROUND_TABLE_RE.search(label):
+        return values
+    whole = [value for value in values if value == value.to_integral_value()]
+    if not whole:
+        return values
+    trimmed = [
+        value
+        for value in values
+        if not any(value == base + Decimal("0.25") for base in whole)
+    ]
+    return trimmed or values
 
 
 def parse_two_up_grid(
@@ -479,18 +541,21 @@ def parse_two_up_grid(
         if pending is not None:
             extra_desc = _as_text(_cell(row, desc_col)) or _as_text(_cell(row, price_desc_col))
             extra_desc = customer_text(extra_desc, multiplier, upcharge=upcharge)
-            if extra_desc:
-                pending["desc"] = (pending["desc"] + " " + extra_desc).strip()
-            if any_price and not pending["prices"]:
-                pending["prices"] = prices
-                for i, col in enumerate(text_cols):
-                    raw = _cell(row, col)
-                    if raw not in (None, "") and not pending["extras"][i]:
-                        pending["extras"][i] = _as_text(raw)
-            continue
-        texts = []
+            # A price wrap or a description wrap continues the open item.
+            # A banner in another column is its own note, not part of that item.
+            if any_price or extra_desc:
+                if extra_desc:
+                    pending["desc"] = (pending["desc"] + " " + extra_desc).strip()
+                if any_price and not pending["prices"]:
+                    pending["prices"] = prices
+                    for i, col in enumerate(text_cols):
+                        raw = _cell(row, col)
+                        if raw not in (None, "") and not pending["extras"][i]:
+                            pending["extras"][i] = _as_text(raw)
+                continue
+            _flush()
+        notes: list[str] = []
         seen: set[str] = set()
-        saw_cost_percent = False
         for c in row:
             if not isinstance(c, str) or not c.strip():
                 continue
@@ -498,24 +563,20 @@ def parse_two_up_grid(
                 continue
             if _looks_like_code(c):
                 continue
-            if _COST_PERCENT_RE.search(c):
-                saw_cost_percent = True
-            bit = customer_text(c, multiplier, upcharge=upcharge)
-            key = bit.casefold()
-            if bit and key not in seen and not _HEADER_LABEL_RE.match(bit):
-                seen.add(key)
-                texts.append(bit)
-        if saw_cost_percent:
-            # The percent is the option. A sibling "add: $…" is not that percent.
-            texts = [bit for bit in texts if not re.search(r"\badd:\s*\$", bit, re.I)]
-        if not texts:
+            for piece in _note_pieces(c):
+                bit = customer_text(piece, multiplier, upcharge=upcharge)
+                key = bit.casefold()
+                if bit and key not in seen and not _HEADER_LABEL_RE.match(bit):
+                    seen.add(key)
+                    notes.append(bit)
+        if not notes:
             continue
-        joined = " ".join(texts)
-        if len(joined) > 80 or "$" in joined or "%" in joined:
-            out.append(ProcessedRow(RowKind.PROSE, [joined]))
-        else:
+        if len(notes) == 1 and len(notes[0]) <= 80 and "$" not in notes[0] and "%" not in notes[0]:
             _flush()
-            out.append(ProcessedRow(RowKind.SUBHEAD, [texts[0]]))
+            out.append(ProcessedRow(RowKind.SUBHEAD, [notes[0]]))
+            continue
+        for bit in notes:
+            out.append(ProcessedRow(RowKind.PROSE, [bit]))
 
     _flush()
     if not any(pr.kind == RowKind.WIDE for pr in out):
@@ -609,6 +670,11 @@ def parse_old_town_wholesale(rows: list[list], multiplier: float) -> list[Proces
         wood_names.append(label)
     header_cells = ["Item", "Description", *wood_names]
     out: list[ProcessedRow] = [ProcessedRow(RowKind.WIDE, header_cells)]
+    # Option notes above the grid (per-drawer adds) are not item rows.
+    seen_notes: set[str] = set()
+    for row in rows[:header_i]:
+        for bit in _option_asides(row, multiplier, seen=seen_notes):
+            out.append(ProcessedRow(RowKind.PROSE, [bit]))
     for row in rows[header_i + 1 :]:
         if any(isinstance(c, str) and re.search(r"item\s*#", c, re.I) for c in row):
             continue
@@ -788,7 +854,8 @@ def parse_simple_price_rows(
                 break
         if not label:
             continue
-        prices = [_money(Decimal(str(c)), multiplier, upcharge=upcharge) for _, c in nums]
+        amounts = _round_table_amounts(label, nums)
+        prices = [_money(amount, multiplier, upcharge=upcharge) for amount in amounts]
         if header is None or len(header) != 1 + len(prices):
             header = ["Item"] + [f"Price {n}" if len(prices) > 1 else "Price" for n in range(1, len(prices) + 1)]
             out.append(ProcessedRow(RowKind.WIDE, header))
@@ -850,7 +917,9 @@ def parse_lookup_sheet(
     """Collection sheet layout, dollars taken from Master by item code."""
     out: list[ProcessedRow] = []
     header_open = False
+    seen_notes: set[str] = set()
     for row in rows:
+        asides = _option_asides(row, multiplier, upcharge=upcharge, seen=seen_notes)
         code = row[0] if row else None
         if _looks_like_code(code) and _as_text(code) in prices:
             desc_master, amounts = prices[_as_text(code)]
@@ -868,15 +937,22 @@ def parse_lookup_sheet(
                 for amount in amounts
             ]
             out.append(ProcessedRow(RowKind.WIDE, [_as_text(code), desc, *shown]))
+            for bit in asides:
+                out.append(ProcessedRow(RowKind.PROSE, [bit]))
             continue
         if any(isinstance(c, str) and re.search(r"^item\s*#?$", c.strip(), re.I) for c in row):
             header_open = False
+            for bit in asides:
+                out.append(ProcessedRow(RowKind.PROSE, [bit]))
             continue
+        for bit in asides:
+            header_open = False
+            out.append(ProcessedRow(RowKind.PROSE, [bit]))
         bits = []
         for c in row:
             if isinstance(c, str) and c.strip():
                 bit = customer_text(c, multiplier, upcharge=upcharge)
-                if bit:
+                if bit and bit.casefold() not in seen_notes:
                     bits.append(bit)
         if not bits:
             continue

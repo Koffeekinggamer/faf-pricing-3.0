@@ -30,6 +30,7 @@ from scripts.viztech_day20261203 import (
     parse_old_town_wholesale,
     parse_simple_price_rows,
     option_add_from_finished,
+    parse_lookup_sheet,
     parse_two_up_grid,
     retail_from_amount,
     customer_text,
@@ -257,22 +258,147 @@ def test_cost_percent_stays_a_percent_of_finished_cost():
     assert option_add_from_finished(MAPLE, Decimal("0.02"), 2.7) == retail_from_amount(
         MAPLE * Decimal("0.02"), 2.7
     )
+    sliding = "For Sliding Top on a sample add: $" + format(SUBTRACT, "f")
+    combined = "Optional sample tops add 2% to the cost " + sliding
+    standard = "Standard sample tops " + sliding
     rows = [
         ["Item #", "Description", "Oak", "Item #", "Description", "Oak"],
-        [
-            "Optional sample tops add 2% to the cost",
-            "For a sample extra add: $" + format(SUBTRACT, "f"),
-            None,
-            "Optional sample tops add 2% to the cost",
-            "For a sample extra add: $" + format(SUBTRACT, "f"),
-            OAK_N,
-        ],
+        [combined, None, None, combined, None, OAK_N],
         ["QX-7A", "Sample night stand", None, "QX-7A", "Sample night stand", OAK_N],
+        [standard, None, None, standard, None, None],
     ]
     parsed = parse_two_up_grid(rows, 2.7)
-    blob = "\n".join(" | ".join(r.cells) for r in parsed)
-    assert "+2%" in blob
-    assert "add:" not in blob.casefold()
+    prose = [r.cells[0] for r in parsed if r.kind == RowKind.PROSE]
+    retail_slide = f"${retail_from_amount(SUBTRACT, 2.7):,}"
+    percent_notes = [p for p in prose if "+2%" in p]
+    slide_notes = [p for p in prose if "Sliding Top" in p]
+    assert percent_notes == ["Optional sample tops +2%"]
+    assert all("add:" not in p.casefold() and "cost" not in p.casefold() for p in percent_notes)
+    assert slide_notes == [
+        "For Sliding Top on a sample add: " + retail_slide,
+        "For Sliding Top on a sample add: " + retail_slide,
+    ]
+    assert any(p == "Standard sample tops" for p in prose)
+    assert all("+2%" not in p for p in prose if p.startswith("Standard"))
+
+
+def test_option_banner_after_an_item_stays_its_own_note():
+    banner = "For a sample footboard deduct: $" + format(SUBTRACT, "f")
+    rows = [
+        ["Item #", "Description", "Oak", "Item #", "Description", "Oak"],
+        ["QX-7A", "Sample bed", None, "QX-7A", "Sample bed", OAK_N],
+        [banner, None, None, banner, None, None],
+    ]
+    parsed = parse_two_up_grid(rows, 2.7)
+    prose = [r.cells[0] for r in parsed if r.kind == RowKind.PROSE]
+    retail = f"${retail_from_amount(SUBTRACT, 2.7):,}"
+    assert prose == ["For a sample footboard deduct: " + retail]
+    assert "deduct" in prose[0].casefold()
+
+
+def test_round_table_upcharge_uses_the_whole_dollar_cell():
+    base = OAK.to_integral_value()
+    sibling = float(base + Decimal("0.25"))
+    rows = [["For sample round tables upcharge", float(base), sibling]]
+    parsed = parse_simple_price_rows(rows, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE)
+    items = _wide(parsed)
+    assert len(items) == 1
+    assert items[0].cells[-1] == f"${retail_from_amount(base, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE):,}"
+    assert len(items[0].cells) == 2
+
+
+def test_old_town_preamble_keeps_a_per_drawer_option():
+    note = (
+        "Add $"
+        + format(MAPLE, "f")
+        + "/drawer for a sample close, $"
+        + format(OAK, "f")
+        + "/drawer for a second"
+    )
+    rows = [
+        [None, None, None, note],
+        ["Item #", "Description", "Oak", "Estimated Finishing Cost"],
+        ["QX-7A", "Sample crib", OAK_N, FINISH_N],
+    ]
+    parsed = parse_old_town_wholesale(rows, 2.7)
+    prose = [r.cells[0] for r in parsed if r.kind == RowKind.PROSE]
+    assert prose == [
+        "Add "
+        + f"${retail_from_amount(MAPLE, 2.7):,}"
+        + "/drawer for a sample close, "
+        + f"${retail_from_amount(OAK, 2.7):,}"
+        + "/drawer for a second"
+    ]
+
+
+def test_lookup_sheet_keeps_an_option_on_a_priced_row():
+    aside = "Option: sample screwless seat add: $" + format(MAPLE, "f")
+    parsed = parse_lookup_sheet(
+        [["QX-7A", "Sample chair", aside]],
+        {"QX-7A": ("Sample chair", [OAK])},
+        2.7,
+        upcharge=OUTDOOR_RETAIL_UPCHARGE,
+        wood_names=["Oak"],
+    )
+    prose = [r.cells[0] for r in parsed if r.kind == RowKind.PROSE]
+    retail = f"${retail_from_amount(MAPLE, 2.7, upcharge=OUTDOOR_RETAIL_UPCHARGE):,}"
+    assert prose == ["Option: sample screwless seat add: " + retail]
+
+
+def test_same_cost_wording_and_a_shared_unfinished_clause():
+    com = customer_text("C.O.M. (sample material) and fabric at the same cost", 2.7)
+    assert com == "C.O.M. (sample material) and fabric at the same price"
+    assert "cost" not in com.casefold()
+    shared = (
+        "With a sample ring - Add $"
+        + format(MAPLE, "f")
+        + " For Unfinished - Subtract $"
+        + format(SUBTRACT, "f")
+    )
+    kept = customer_text(shared, 2.7)
+    assert "unfinished" not in kept.casefold()
+    assert f"${retail_from_amount(MAPLE, 2.7):,}" in kept
+    assert f"${retail_from_amount(SUBTRACT, 2.7):,}" not in kept
+
+
+def test_parser_pdf_regen_matches(tmp_path):
+    sliding = "For Sliding Top on a sample add: $" + format(SUBTRACT, "f")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Sample Suite"
+    ws.append(["Item #", "Description", "Oak", "Item #", "Description", "Oak"])
+    ws.append(["Optional sample tops add 2% to the cost " + sliding, None, None, None, None, None])
+    ws.append(["QX-7A", "Sample night stand", None, "QX-7A", "Sample night stand", OAK_N])
+    path = tmp_path / "northpole-furniture__sample.xlsx"
+    wb.save(path)
+    from scripts.viztech_day20261203 import _parse_northpole
+    from scripts.pdf_builder import build_retail_pdf_processed
+    import pdfplumber
+
+    rows = _parse_northpole(path, 2.7)
+    first = tmp_path / "first.pdf"
+    second = tmp_path / "second.pdf"
+    build_retail_pdf_processed(
+        rows,
+        builder_name="Northpole Furniture",
+        updated="Dec 3, 2026",
+        output_path=first,
+    )
+    build_retail_pdf_processed(
+        rows,
+        builder_name="Northpole Furniture",
+        updated="Dec 3, 2026",
+        output_path=second,
+    )
+
+    def _text(pdf_path: Path) -> str:
+        with pdfplumber.open(pdf_path) as pdf:
+            return "\n".join((page.extract_text() or "") for page in pdf.pages)
+
+    assert _text(first) == _text(second)
+    blob = _text(first)
+    assert "Optional sample tops +2%" in blob
+    assert "For Sliding Top on a sample add:" in blob
     assert "cost" not in blob.casefold()
 
 
@@ -292,6 +418,37 @@ _DAY_PDFS = (
     "Old_Town_Oak.pdf",
     "Outdoor_Retreat.pdf",
 )
+
+
+def test_committed_day_pdfs_keep_split_option_notes():
+    import pdfplumber
+
+    def _text(name: str) -> str:
+        path = REPO_ROOT / "sheets" / name
+        with pdfplumber.open(path) as pdf:
+            return "\n".join((page.extract_text() or "") for page in pdf.pages)
+
+    north = _text("Northpole_Furniture.pdf")
+    for line in north.splitlines():
+        if "Standard 1" in line:
+            assert "+2%" not in line
+        if "Optional 1" in line:
+            assert "+2%" in line
+            assert "Sliding Top" not in line
+    assert len(re.findall(r"For Sliding Top on Night Stand add:", north)) >= 9
+    assert "Low Footboard deduct" in north
+    oakland = _text("Oakland_Wood.pdf")
+    assert "at the same price" in oakland.casefold()
+    assert "at the same cost" not in oakland.casefold()
+    assert "For Paint - Add" in oakland
+    assert "For Wood Seat - Deduct" in oakland
+    assert "For Wood Seat - Same Price as Fabric Seat" in oakland
+    assert "Metal Ring" in oakland
+    outdoor = _text("Outdoor_Retreat.pdf")
+    assert "screwless" in outdoor.casefold()
+    assert "For Round Tables Upcharge" in outdoor
+    old_town = _text("Old_Town_Oak.pdf")
+    assert "soft close" in old_town.casefold()
 
 
 def test_day_pdfs_have_no_process_language():
