@@ -685,6 +685,14 @@ def test_screwless_option_is_kept_on_every_collection_sheet(tmp_path):
     assert prose.count(expected) == len(names)
 
 
+def _is_readable_file(path: Path) -> bool:
+    """False when the optional pack path is missing or not stat-able (CI)."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def _day_pack_dir() -> Path | None:
     candidates = [
         Path("/tmp/viztech-day20261203/day20261203"),
@@ -693,10 +701,10 @@ def _day_pack_dir() -> Path | None:
     ]
     uploads = Path("/home/ubuntu/.cursor/projects/agent-repos-faf-pricing-3-0/uploads")
     for folder in candidates:
-        if (folder / "northpole-furniture__NPF_2026_Pricelist_0526.xlsx").exists():
+        if _is_readable_file(folder / "northpole-furniture__NPF_2026_Pricelist_0526.xlsx"):
             return folder
     zip_path = uploads / "day20261203_de98.zip"
-    if zip_path.exists():
+    if _is_readable_file(zip_path):
         import zipfile
 
         dest = Path("/tmp/viztech-day20261203")
