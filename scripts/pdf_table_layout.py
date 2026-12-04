@@ -201,7 +201,11 @@ def _table_style(header_rows: int, font_size: float) -> TableStyle:
 def _row_looks_like_header(row: list[str]) -> bool:
     if not row:
         return False
-    prices = sum(1 for c in row if PRICE_RE.match((c or "").strip()))
+    prices = sum(
+        1
+        for c in row
+        if PRICE_RE.match((c or "").strip()) or (c or "").strip().casefold() == "quote"
+    )
     nonempty = sum(1 for c in row if (c or "").strip() and not dash_or_empty(c))
     return nonempty >= 3 and prices == 0
 

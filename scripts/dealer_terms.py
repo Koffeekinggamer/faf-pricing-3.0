@@ -30,9 +30,12 @@ DEALER_BLOCK_RE = re.compile(
     re.I | re.DOTALL,
 )
 
+# "Phone Holder" and "Phone Stand" are product names, not a phone label.
+_PHONE_WORD = r"phone(?!\s+(?:holder|stand)s?\b)"
+
 BUILDER_CONTACT_RE = re.compile(
     r"(?:"
-    r"\b(?:phone|ph\.?\s*:?|tel\.?\s*:?|e-?mail|email|vm\.?)\b|"
+    rf"\b(?:{_PHONE_WORD}|ph\.?\s*:?|tel\.?\s*:?|e-?mail|email|vm\.?)\b|"
     r"\bfax\b|"
     r"fax\s+service|"
     r"next\s+day\s+fax|"
@@ -108,7 +111,7 @@ _FORBIDDEN_RES = [re.compile(re.escape(p), re.I) for p in FORBIDDEN_DEALER_PHRAS
 _INVOICE_PHRASE = re.compile(r"\binvoice\b", re.I)
 
 # Customer PDF must not expose builder contact / billing (CI extraction checks).
-PHONE_LABEL_RE = re.compile(r"\b(?:phone|ph\.?\s*:?|tel\.?\s*:?)\b", re.I)
+PHONE_LABEL_RE = re.compile(rf"\b(?:{_PHONE_WORD}|ph\.?\s*:?|tel\.?\s*:?)\b", re.I)
 FAX_LABEL_RE = re.compile(r"\bfax\b", re.I)
 EMAIL_RE = re.compile(r"@[a-z0-9][a-z0-9._-]*\.[a-z]{2,}", re.I)
 

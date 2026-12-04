@@ -18,6 +18,7 @@ from openpyxl import Workbook
 
 from scripts.builders_data import load_builders
 from scripts.dealer_book import RowKind
+from scripts.pdf_table_layout import _row_looks_like_header
 from scripts.multipliers_data import load_multipliers
 from scripts.viztech_day20261204 import (
     DAY20261204_PROFILE_BUILDERS,
@@ -33,7 +34,7 @@ from scripts.viztech_day20261204 import (
     retail_from_amount,
     uses_compact_first_page,
 )
-from scripts.viztech_day20261204 import _parse_pet, _parse_pines, _parse_patio
+from scripts.viztech_day20261204 import _parse_pet, _parse_pines, _parse_patio, _roundup_whole
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,7 +55,7 @@ I = Decimal("7.13")
 J = Decimal("4.81")
 K = Decimal("19.47")
 L = Decimal("71.29")
-M = Decimal("0.37")
+M = Decimal("0.73")
 N = Decimal("2.17")
 P = Decimal("3.41")
 Q = Decimal("9.57")
@@ -119,9 +120,9 @@ def test_retail_ceil_uses_decimal():
 
 def test_customer_text_strips_dealer_language():
     assert customer_text("add 4.81% to the cost", 2.7) == "+4.81%"
-    assert customer_text("connector bolts", 2.7) == "coupling bolts"
-    assert "handset" in customer_text("Swingout Phone Holder", 2.7)
-    assert "phone" not in customer_text("Swingout Phone Holder", 2.7).lower()
+    assert customer_text("connector bolts", 2.7) == "connector bolts"
+    assert customer_text("Swingout Phone Holder", 2.7) == "Swingout Phone Holder"
+    assert customer_text("Lila Phone Stand", 2.7) == "Lila Phone Stand"
     cleaned = customer_text("Lose Approx. 4.81 inch", 2.7)
     assert "approx" not in cleaned.lower()
     assert "4.81" in cleaned
@@ -150,14 +151,21 @@ def test_pasture_uses_source_columns_not_the_markup_column():
         ["Unfinished deduct 4.81%"],
         ["add 4.81% to the cost"],
         ["Lose Approx. 4.81 inch"],
+        ["HARDWARE OPTIONS"],
+        ["Satin Nickel knobs"],
+        ["Black knobs", None, None, None, None, "CUSTOMIZE DOORS TO SLIDING"],
+        ["Antique knobs", None, None, None, None, "INSTEAD OF HINGES"],
+        ["MISC ACCESSORIES"],
+        ["Elm sample - Add 4.81% to Oak price", None, None, None, None, "Terms - Net 64"],
+        ["Sap sample - Add 4.81%", None, None, None, None, "of $4.81 to $8.41 per piece depending on"],
     ]
     parsed = parse_pasture_rows(rows, 2.7)
     items = _wide(parsed)
     assert len(items) == 1
     cells = items[0].cells
     assert cells[0] == "QX-4P"
-    assert "coupling" in cells[1]
-    assert "connector" not in cells[1]
+    assert "connector bolts" in cells[1]
+    assert "coupling" not in cells[1]
     assert cells[2:] == [_money(A), _money(B), _money(C), _money(D)]
     blob = _blob(parsed)
     assert _money(E) not in blob
@@ -166,6 +174,15 @@ def test_pasture_uses_source_columns_not_the_markup_column():
     assert "approx" not in blob.casefold()
     assert "cost" not in blob.casefold()
     assert any("Sample Cherry" in " ".join(row.cells) and "Sample Oak" in " ".join(row.cells) for row in parsed if row.kind == RowKind.WIDE)
+    satin = blob.index("Satin Nickel knobs")
+    black = blob.index("Black knobs")
+    antique = blob.index("Antique knobs")
+    custom = blob.index("CUSTOMIZE DOORS TO SLIDING")
+    hinges = blob.index("INSTEAD OF HINGES")
+    misc = blob.index("MISC ACCESSORIES")
+    assert satin < black < antique < custom < hinges < misc
+    assert "per piece" not in blob.casefold()
+    assert "Net 64" not in blob
 
 
 def test_patio_keeps_stored_finishes_and_same_column_formulas():
@@ -180,10 +197,14 @@ def test_patio_keeps_stored_finishes_and_same_column_formulas():
         (4, 2): "Sample glider",
         (5, 1): "QX-5P",
         (5, 2): "Sample set",
-        (6, 3): "Group A",
-        (6, 4): "Group B",
-        (6, 5): "Group C",
-        (7, 1): "Sample cushion",
+        (6, 1): "Product",
+        (6, 10): "Price",
+        (7, 1): "Dining Chair",
+        (7, 2): "Seat cover",
+        (8, 3): "Group A",
+        (8, 4): "Group B",
+        (8, 5): "Group C",
+        (9, 1): "Sample cushion",
     }
     amounts = {
         ("H", 4): A,
@@ -191,15 +212,24 @@ def test_patio_keeps_stored_finishes_and_same_column_formulas():
         ("J", 4): C,
         ("H", 5): A + A,
         ("J", 5): D,
-        ("C", 7): N + P,
-        ("D", 7): J,
-        ("E", 7): Q,
+        ("J", 7): F,
+        ("C", 9): N + P,
+        ("D", 9): J,
+        ("E", 9): Q,
     }
-    parsed = parse_patio_grid(texts, amounts, 8, 2.7)
+    parsed = parse_patio_grid(texts, amounts, 9, 2.7)
     items = {row.cells[0]: row.cells for row in _wide(parsed)}
     assert items["QX-4P"][2:] == [_money(A), _money(B), _money(C)]
     assert items["QX-5P"][2:] == [_money(A + A), "", _money(D)]
     assert items["Sample cushion"][1:] == [_money(N + P), _money(J), _money(Q)]
+    assert items["Dining Chair"][2:] == ["", "", _money(F)]
+    cover_headers = [
+        row.cells
+        for row in parsed
+        if row.kind == RowKind.WIDE and row.cells[:2] == ["Item", "Description"]
+    ]
+    assert ["Item", "Description", "", "", "Price"] in cover_headers
+    assert ["Item", "Description", "Price", "Price", "Price"] not in cover_headers
     assert any(row.cells[0] == "Sample Collection" for row in parsed if row.kind == RowKind.SUBHEAD)
 
 
@@ -221,6 +251,17 @@ def test_patio_workbook_skips_retail_sheet_and_cross_finish(tmp_path):
     wholesale["H7"] = float(A)
     wholesale["I7"] = "=H7"
     wholesale["J7"] = float(C)
+    wholesale["A8"] = "QX-6P"
+    wholesale["B8"] = "Sample planter"
+    wholesale["H8"] = float(H)
+    wholesale["I8"] = f"=ROUNDUP(H8*{N},0)"
+    wholesale["J8"] = f"=ROUNDUP(H8*{N},0)"
+    wholesale["A9"] = "4' Lounge"
+    wholesale["B9"] = "Glider cover"
+    wholesale["J9"] = float(F)
+    wholesale["A10"] = "HSAP-C"
+    wholesale["B10"] = "Custom size sample pergola"
+    wholesale["J10"] = "Quote"
     wholesale["A12"] = "Sample cushion"
     wholesale["C11"] = "Group A"
     wholesale["D11"] = "Group B"
@@ -233,7 +274,16 @@ def test_patio_workbook_skips_retail_sheet_and_cross_finish(tmp_path):
     assert _money(L) not in blob
     items = {row.cells[0]: row.cells for row in _wide(parsed)}
     assert items["QX-4P"][2:] == [_money(A), "", _money(C)]
+    planter = _roundup_whole(H * N)
+    assert items["QX-6P"][2:] == [_money(H), _money(planter), _money(planter)]
+    assert items["4' Lounge"][2:] == ["", "", _money(F)]
+    assert items["HSAP-C"][2:] == ["", "", "Quote"]
+    assert not _row_looks_like_header(items["HSAP-C"])
     assert items["Sample cushion"][1] == _money(N + P)
+    headers = [row.cells for row in parsed if row.kind == RowKind.WIDE and row.cells[0] == "Item"]
+    assert headers
+    assert headers[0][2:5] == ["Sample tone", "Bright", "Woodgrain"]
+    assert all(row[2:5] != ["Price", "Price", "Quote"] for row in headers)
 
 
 def test_pet_uses_finished_master_and_caster_adder(tmp_path):
@@ -261,6 +311,7 @@ def test_pet_uses_finished_master_and_caster_adder(tmp_path):
     elite["E90"] = '=VLOOKUP($B90,Master!$A:$K,5,FALSE)*markup'
     elite["F90"] = '=VLOOKUP($B90,Master!$A:$K,4,FALSE)'
     elite["A8"] = "contact the shop for a quote"
+    elite["G90"] = "Black backer font color sample"
     legacy = wb.create_sheet("Legacy Sample")
     legacy["B4"] = "Item #"
     legacy["C4"] = "Description"
@@ -272,6 +323,13 @@ def test_pet_uses_finished_master_and_caster_adder(tmp_path):
     legacy["D90"] = '=VLOOKUP($B90,Master!$A:$K,3,FALSE)*markup'
     legacy["E90"] = "=D90+4.81"
     legacy["F90"] = '=VLOOKUP($B90,Master!$A:$K,4,FALSE)'
+    legacy["F91"] = "Finish upcharges"
+    legacy["B92"] = "For custom sizes:"
+    legacy["F92"] = "Paint -"
+    legacy["H92"] = "Add 64%"
+    legacy["B93"] = "Any size changes greater then 64 inches contact Sample Shop for Quote"
+    legacy["B94"] = "Any size changes from 64 inches taller"
+    legacy["D94"] = "73% upcharge"
     path = tmp_path / "pet-furniture-usa__sample.xlsx"
     wb.save(path)
     parsed = _parse_pet(path, 2.7)
@@ -286,6 +344,12 @@ def test_pet_uses_finished_master_and_caster_adder(tmp_path):
     caster = next(row for row in _wide(parsed) if "Caster" in " ".join(row.cells) or (row.cells[0] == "QX-4P" and _money(A + J) in row.cells))
     assert _money(A) in caster.cells
     assert _money(A + J) in caster.cells
+    assert "Finish upcharges" in blob
+    assert "Paint - Add 64%" in blob
+    assert "taller 73% upcharge" in blob
+    assert "64 inches Quote" in blob
+    assert "Sample Shop" not in blob
+    assert "font color" in blob
 
 
 def test_pigeon_adds_each_woods_own_finish_cost():
@@ -294,6 +358,7 @@ def test_pigeon_adds_each_woods_own_finish_cost():
         ["Options"],
         ["Sample beds", None, None, None, None, "Sample sets"],
         ["Sample headboard", None, "Subtract", float(M)],
+        [None, None, None, None, None, "Any hardware up to $4.81.", None, None, None, None, "Standard"],
         ["Sample rail", None, None, float(B)],
         ["Updates"],
         ["Sample night stand is new this season."],
@@ -310,13 +375,14 @@ def test_pigeon_adds_each_woods_own_finish_cost():
     cells = items[0].cells
     assert cells[0] == "QX-4P"
     assert "34 x 46" in cells
-    assert _money(A + J) in cells
+    assert _money(_roundup_whole(A) + _roundup_whole(J)) in cells
     assert cells[-1] == ""
     blob = _blob(parsed)
     assert _money(L) not in blob
     assert "9.57" not in blob
     assert "password" not in blob.casefold()
-    assert "Sample headboard: deduct 37%" in blob
+    assert "Sample headboard: deduct 73%" in blob
+    assert f"Any hardware up to {_money(J)} - Standard" in blob
     assert f"Sample rail: {_money(B)}" in blob
     assert "Sample night stand is new this season" in blob
     assert "storage footboard" in blob.casefold()
@@ -361,7 +427,7 @@ def test_pines_uses_finished_categories_not_the_adder_column(tmp_path):
     listed.append(["Item #", "Description", "Style", "D x W x H", "Category 1", "Category 2", "Category 3", "Category 1", "Category 2", "Category 3"])
     listed.append(["QX-4P", "Sample night stand", "Sample shape", "34 x 46", float(R), float(R), float(R), None, None, None])
     listed.append(["QX-5P", "Sample glider", None, "34 x 46"])
-    listed.append(["Samplewood +40%"])
+    listed.append(["Samplewood +64%"])
     listed.append(["Sample wood add to category 1 price"])
     path = tmp_path / "pines__PWC_2026_Pricelist_012126.xlsx"
     wb.save(path)
@@ -373,7 +439,7 @@ def test_pines_uses_finished_categories_not_the_adder_column(tmp_path):
     assert _money(R) not in _blob(parsed)
     assert items["QX-5P"][4:] == [_money(B + J), _money(C + J), _money(D + J)]
     blob = _blob(parsed)
-    assert "Samplewood +40%" in blob
+    assert "Samplewood +64%" in blob
     assert "unfinished" not in blob.casefold()
     assert _money(L) not in blob
     assert _money(K) not in blob

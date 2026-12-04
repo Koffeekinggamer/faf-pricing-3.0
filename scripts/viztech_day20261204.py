@@ -14,7 +14,7 @@ from __future__ import annotations
 import ast
 import re
 from datetime import date as _date_cls
-from decimal import Decimal, ROUND_UP
+from decimal import Decimal, ROUND_HALF_UP, ROUND_UP
 from pathlib import Path
 
 from openpyxl.utils import get_column_letter
@@ -76,6 +76,14 @@ _PLUS_CONST_RE = re.compile(r"^=([A-Z]+)(\d+)\+(\d+(?:\.\d+)?)\s*$", re.I)
 _FINISH_HDR_RE = re.compile(r"^estimated\s+finishing\s+cost$", re.I)
 _ITEM_HDR_RE = re.compile(r"^item\s*#?$|^model\s*#?$|^product$", re.I)
 _CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9./-]{1,22}$")
+_COLOR_ROUNDUP_RE = re.compile(
+    r"^=ROUNDUP\(\$?([A-Z]{1,3})\$?(\d+)\s*\*\s*(\d+(?:\.\d+)?)\s*,\s*0\s*\)$",
+    re.I,
+)
+_PET_PERCENT_RE = re.compile(r"^(?:add\s+)?\d+(?:\.\d+)?%(?:\s+upcharge)?$", re.I)
+_PET_SECTION_TITLES = {
+    "elite beds-pads-diners-personal": "Elite Beds, Pads, and Diners",
+}
 
 _PASTURE_PRICE_COLS = (2, 4, 6, 8)
 _PASTURE_LABEL_COLS = (3, 5, 7, 9)
@@ -101,6 +109,40 @@ def retail_from_amount(amount: Decimal | int | float | str, multiplier: float) -
     """ceil(amount x multiplier) with Decimal math, whole dollars."""
     product = Decimal(str(amount)) * Decimal(str(multiplier))
     return int(product.to_integral_value(rounding=ROUND_UP))
+
+
+def _roundup_whole(amount: Decimal) -> Decimal:
+    """Excel ROUNDUP to a whole dollar.
+
+    Binary float dust such as 231.00000000000003 snaps to the nearest dollar
+    before the round-up, so a whole number stays whole.
+    """
+    nearest = amount.to_integral_value(rounding=ROUND_HALF_UP)
+    if abs(amount - nearest) <= Decimal("0.0000001"):
+        amount = nearest
+    return amount.to_integral_value(rounding=ROUND_UP)
+
+
+def _without_contact_invite(text: str) -> str:
+    """Drop a contact-for-quote invite and keep the rest of a product note."""
+    if (
+        re.fullmatch(
+            r"(?i)\s*(?:please\s+)?contact\b.*\b(?:quote|pricing|prices?)\b\s*\.?\s*",
+            text,
+        )
+        and not re.search(r"\d", text)
+    ):
+        return ""
+    stripped = re.sub(
+        r"(?i)\bcontact\s+.+?\s+for\s+(?:a\s+)?quote\b",
+        "Quote",
+        text,
+    )
+    if re.search(r"(?i)\bcontact\b", stripped):
+        if not re.search(r"\d", stripped):
+            return ""
+        stripped = re.sub(r"(?i)\bcontact\b", "", stripped)
+    return re.sub(r"\s{2,}", " ", stripped).strip(" ,;/-")
 
 
 def _money(amount: Decimal | int | float | str, multiplier: float) -> str:
@@ -191,9 +233,9 @@ def infer_for_viztech_files(files: list[Path]) -> _date_cls | None:
 def customer_text(text: str, multiplier: float) -> str:
     """Retail wording. Drops dealer, contact, and process language.
 
-    Product words are rewritten before the contact filters run, because the
-    PDF check treats "contact" and "phone" as substrings ("connector",
-    "Phone Holder").
+    Product names stay as written. "Phone Holder", "Phone Stand", and
+    "connector" are products. A contact-for-quote clause is removed and the
+    rest of the note stays.
     """
     if not text or not str(text).strip():
         return ""
@@ -208,8 +250,6 @@ def customer_text(text: str, multiplier: float) -> str:
     cleaned = re.sub(r"\bat no extra costs?\b", "included", cleaned, flags=re.I)
     cleaned = re.sub(r"\bno extra costs?\b", "included", cleaned, flags=re.I)
     cleaned = re.sub(r"\bcosts?\b", "price", cleaned, flags=re.I)
-    cleaned = re.sub(r"\bconnectors?\b", "coupling", cleaned, flags=re.I)
-    cleaned = re.sub(r"\bphones?\b", "handset", cleaned, flags=re.I)
     cleaned = _PROCESS_RE.sub("", cleaned)
     cleaned = re.sub(r"approximat\w*", "estimated", cleaned, flags=re.I)
     cleaned = re.sub(r"\bapprox\.?", "", cleaned, flags=re.I)
@@ -234,7 +274,10 @@ def customer_text(text: str, multiplier: float) -> str:
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
     if not cleaned or is_dealer_terms_text(cleaned):
         return ""
-    if re.search(r"contact|call\s+for|wholesale|dealer|invoice|\bfax\b", cleaned, re.I):
+    if re.search(r"call\s+for|wholesale|dealer|invoice|\bfax\b", cleaned, re.I):
+        return ""
+    cleaned = _without_contact_invite(cleaned)
+    if not cleaned or is_dealer_terms_text(cleaned):
         return ""
 
     def _repl(match: re.Match[str]) -> str:
@@ -427,6 +470,29 @@ def _pasture_item(row: list, multiplier: float) -> ProcessedRow | None:
     return ProcessedRow(RowKind.WIDE, [code, desc, *prices])
 
 
+def _is_note_heading(text: str) -> bool:
+    if not text or "$" in text or "%" in text or len(text) > 60:
+        return False
+    letters = [ch for ch in text if ch.isalpha()]
+    if len(letters) < 4:
+        return False
+    upper = sum(1 for ch in letters if ch.isupper())
+    return upper / len(letters) >= 0.8
+
+
+def _terms_block_start(text: str) -> bool:
+    if _TERMS_LINE_RE.search(text):
+        return True
+    return bool(
+        re.search(
+            r"thank you for choosing|prices subject|without notice|"
+            r"per piece depending|pasture lane woodworking",
+            text,
+            re.I,
+        )
+    )
+
+
 def parse_pasture_rows(rows: list[list], multiplier: float) -> list[ProcessedRow]:
     """Finished wholesale sits in the source columns left of each wood label.
 
@@ -447,6 +513,28 @@ def parse_pasture_rows(rows: list[list], multiplier: float) -> list[ProcessedRow
     out: list[ProcessedRow] = []
     last_names: list[str] | None = None
     header_open = False
+    pending_side: list[str] = []
+
+    def _emit_note(text: str) -> None:
+        nonlocal header_open
+        if re.search(r"price\s*list|price\s+effective|woodworking$", text, re.I):
+            return
+        bit = customer_text(text, multiplier)
+        if not bit:
+            return
+        header_open = False
+        out.append(_subhead_or_prose(bit))
+
+    def _flush_side() -> None:
+        nonlocal pending_side
+        lines = pending_side
+        pending_side = []
+        cut = next((i for i, line in enumerate(lines) if _terms_block_start(line)), None)
+        if cut is not None:
+            lines = lines[:cut]
+        for line in lines:
+            _emit_note(line)
+
     for index, row in enumerate(rows):
         if index in blocks:
             title, names = _pasture_names(rows, blocks[index], index)
@@ -467,20 +555,28 @@ def parse_pasture_rows(rows: list[list], multiplier: float) -> list[ProcessedRow
                 out.append(ProcessedRow(RowKind.WIDE, ["Item", "Description", "Price", "Price", "Price", "Price"]))
                 header_open = True
             out.append(item)
+            _flush_side()
             continue
+        main: list[str] = []
+        side: list[str] = []
         seen: set[str] = set()
-        for cell in row:
-            if not isinstance(cell, str) or not cell.strip():
+        for col, cell in enumerate(row):
+            if not isinstance(cell, str) or not cell.strip() or cell.startswith("="):
                 continue
-            if re.search(r"price\s*list|price\s+effective|woodworking$", cell, re.I):
-                continue
-            bit = customer_text(cell, multiplier)
-            key = bit.casefold()
-            if not bit or key in seen:
+            key = re.sub(r"\s+", " ", cell).strip().casefold()
+            if not key or key in seen:
                 continue
             seen.add(key)
-            header_open = False
-            out.append(_subhead_or_prose(bit))
+            if col >= 5:
+                side.append(cell)
+            elif col <= 1:
+                main.append(cell)
+        if main and _is_note_heading(main[0]) and pending_side:
+            _flush_side()
+        for text in main:
+            _emit_note(text)
+        pending_side.extend(side)
+    _flush_side()
     return out
 
 
@@ -508,7 +604,12 @@ def _patio_amounts(path: Path) -> tuple[dict[tuple[int, int], str], dict[tuple[s
                 formula = formulas.cell(row, col).value
                 cached = values.cell(row, col).value
                 if isinstance(formula, str) and formula.startswith("="):
-                    pending[(letter, row)] = formula
+                    # A stored cache is the vendor's published price. The lean
+                    # pack leaves some color-column caches empty.
+                    if _is_number(cached) and Decimal(str(cached)) > 0:
+                        amounts[(letter, row)] = Decimal(str(cached))
+                    else:
+                        pending[(letter, row)] = formula
                 elif _is_number(cached):
                     amounts[(letter, row)] = Decimal(str(cached))
                 elif isinstance(cached, str) and cached.strip():
@@ -532,6 +633,20 @@ def _patio_amounts(path: Path) -> tuple[dict[tuple[int, int], str], dict[tuple[s
 
         for key in list(pending):
             _get(*key)
+        # Bright / Woodgrain planter columns are the vendor's own ROUNDUP
+        # formula. The lean pack stores the formula and an empty cache, so
+        # the published price is that ROUNDUP. A bare cross-column copy
+        # (=H7) is still not a price.
+        for key, formula in pending.items():
+            if key in amounts:
+                continue
+            match = _COLOR_ROUNDUP_RE.match(formula.strip())
+            if not match:
+                continue
+            base = amounts.get((match.group(1), int(match.group(2))))
+            if base is None or base <= 0:
+                continue
+            amounts[key] = _roundup_whole(base * Decimal(match.group(3)))
         return texts, amounts, max_row
     finally:
         value_book.close()
@@ -597,19 +712,6 @@ def parse_patio_grid(
         else:
             out.append(ProcessedRow(RowKind.PROSE, [bit]))
 
-    def _price_header(row: int, cols: tuple[int, ...]) -> list[str]:
-        labels = []
-        for col in cols:
-            label = ""
-            for look in range(row, max(0, row - 4), -1):
-                candidate = _text(look, col)
-                if not candidate or candidate.casefold() in {"price", "item #", "description", "product"}:
-                    continue
-                label = _stack_label(candidate)
-                break
-            labels.append(label or "Price")
-        return labels
-
     def _emit_wide(header: list[str], cells: list[str]) -> None:
         nonlocal header_open, last_header
         key = tuple(header)
@@ -620,12 +722,60 @@ def parse_patio_grid(
         out.append(ProcessedRow(RowKind.WIDE, cells))
 
     price_cols = (8, 9, 10)
+    active_labels = ["Price", "Price", "Price"]
+    last_specific_header = -999
+    fabric_labels = {
+        (3, 4, 5): ["Price", "Price", "Price"],
+        (8, 9, 10): ["Price", "Price", "Price"],
+    }
+
+    def _shown_price(row: int, col: int) -> str:
+        amount = _amount(row, col)
+        if amount is not None:
+            return _money(amount, multiplier)
+        token = _text(row, col)
+        if token and re.fullmatch(r"quote", token, re.I):
+            return "Quote"
+        return ""
+
+    def _take_header(row: int) -> bool:
+        nonlocal active_labels, last_specific_header
+        if _patio_item_code(_text(row, 1)):
+            return False
+        if any(_amount(row, col) for col in price_cols):
+            return False
+        found: dict[int, str] = {}
+        specific = False
+        for col in price_cols:
+            bit = _text(row, col)
+            if not bit:
+                continue
+            if bit.casefold() in {"price", "item #", "description", "product"}:
+                found[col] = "Price"
+                continue
+            if len(bit) > 48:
+                return False
+            found[col] = _stack_label(bit)
+            specific = True
+        if not found:
+            return False
+        if specific:
+            active_labels = [found.get(col, "Price") for col in price_cols]
+            last_specific_header = row
+        elif row - last_specific_header > 2:
+            # A one-column "Price" label (furniture covers) must not become
+            # Price / Price / Price. Blank labels are dropped with empty cells.
+            active_labels = [found.get(col, "") for col in price_cols]
+        return True
+
     for row in range(start, max_row + 1):
         left = _text(row, 1)
         group_hits = sum(1 for col in range(1, 11) if _text(row, col).casefold() == "group a")
         if group_hits:
             fabric = True
             header_open = False
+            for cols in ((3, 4, 5), (8, 9, 10)):
+                fabric_labels[cols] = [_stack_label(_text(row, col)) or "Price" for col in cols]
             continue
         if re.search(r"\bcollection\b", left, re.I):
             fabric = False
@@ -637,14 +787,14 @@ def parse_patio_grid(
                 priced = [(col, _amount(row, col)) for col in cols]
                 if not name or not any(amount for _, amount in priced):
                     continue
-                labels = []
-                for col in cols:
-                    labels.append(_stack_label(_text(row - 1, col) or _text(row - 2, col)) or "Price")
                 shown = [
                     _money(amount, multiplier) if amount is not None else ""
                     for _, amount in priced
                 ]
-                _emit_wide(["Product", *labels], [customer_text(name, multiplier) or name, *shown])
+                _emit_wide(
+                    ["Product", *fabric_labels[cols]],
+                    [customer_text(name, multiplier) or name, *shown],
+                )
             if not any(_amount(row, col) for col in (3, 4, 5, 8, 9, 10)):
                 for col in range(1, 11):
                     bit = _text(row, col)
@@ -652,15 +802,16 @@ def parse_patio_grid(
                         _emit_note(bit)
             continue
         if _ITEM_HDR_RE.match(left) or left.casefold() == "product":
+            _take_header(row)
             continue
-        priced = [(col, _amount(row, col)) for col in price_cols]
+        if _take_header(row):
+            continue
         code = left
         desc = _text(row, 2)
-        if code and " " not in code and any(amount for _, amount in priced):
-            labels = _price_header(row, price_cols)
-            shown = [_money(amount, multiplier) if amount is not None else "" for _, amount in priced]
+        shown = [_shown_price(row, col) for col in price_cols]
+        if _patio_item_code(code) and any(shown):
             _emit_wide(
-                ["Item", "Description", *labels],
+                ["Item", "Description", *active_labels],
                 [code, customer_text(desc, multiplier), *shown],
             )
             continue
@@ -669,6 +820,15 @@ def parse_patio_grid(
             if bit:
                 _emit_note(bit)
     return out
+
+
+def _patio_item_code(text: str) -> bool:
+    """Item label, including covers whose names contain a space or apostrophe."""
+    if not text or len(text) > 40:
+        return False
+    if text.casefold() in {"product", "item #", "description", "price"}:
+        return False
+    return len(text.split()) <= 5
 
 
 def _parse_patio(path: Path, multiplier: float) -> list[ProcessedRow]:
@@ -743,13 +903,48 @@ def _parse_pet(path: Path, multiplier: float) -> list[ProcessedRow]:
             parsed = _pet_sheet(name, rows, by_code, by_coord, multiplier)
             if not any(row.kind == RowKind.WIDE for row in parsed):
                 continue
-            label = customer_text(name.replace("-", " "), multiplier) or name.strip()
+            label = (
+                _PET_SECTION_TITLES.get(name.strip().casefold())
+                or customer_text(name.replace("-", " "), multiplier)
+                or name.strip()
+            )
             out.append(ProcessedRow(RowKind.SUBHEAD, [label]))
             out.extend(parsed)
         return out
     finally:
         value_book.close()
         formula_book.close()
+
+
+def _pet_pair_notes(cells: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Join a finish label with the percent that sits a column or two to its right."""
+    used: set[int] = set()
+    paired: list[tuple[int, str]] = []
+    for index, (col, bit) in enumerate(cells):
+        if not _PET_PERCENT_RE.match(bit.strip()):
+            continue
+        partner = None
+        for earlier in range(index - 1, -1, -1):
+            if earlier in used:
+                continue
+            pcol, pbit = cells[earlier]
+            if _PET_PERCENT_RE.match(pbit.strip()):
+                continue
+            if 0 < col - pcol <= 3:
+                partner = earlier
+                break
+        if partner is None:
+            continue
+        used.add(partner)
+        used.add(index)
+        pcol, pbit = cells[partner]
+        paired.append((pcol, f"{pbit.rstrip()} {bit}".strip()))
+    lines = list(paired)
+    for index, (col, bit) in enumerate(cells):
+        if index not in used:
+            lines.append((col, bit))
+    lines.sort(key=lambda item: item[0])
+    return lines
 
 
 def _pet_sheet(
@@ -804,9 +999,38 @@ def _pet_sheet(
             return Decimal(str(base)) + Decimal(plus.group(3))
         return None
 
+    note_batch: list[list[tuple[int, str]]] = []
+
+    def _flush_pet_notes() -> None:
+        nonlocal note_batch, header_open
+        batch = note_batch
+        note_batch = []
+        if not batch:
+            return
+        right: list[str] = []
+        left: list[str] = []
+        plain: list[str] = []
+        has_finish = False
+        for cells in batch:
+            for col, text in _pet_pair_notes(cells):
+                plain.append(text)
+                if col >= 5:
+                    right.append(text)
+                    if re.search(r"finish\s+upcharge|\badd\s+\d", text, re.I):
+                        has_finish = True
+                else:
+                    left.append(text)
+        ordered = right + left if has_finish else plain
+        for text in ordered:
+            if text.split() and all(len(token) == 1 for token in text.split()):
+                continue
+            header_open = False
+            out.append(_subhead_or_prose(text))
+
     for row_index, row in enumerate(rows):
         labels = [_as_text(cell) for cell in row]
         if any(_ITEM_HDR_RE.match(label) for label in labels if label):
+            _flush_pet_notes()
             code_col = next(index for index, label in enumerate(labels) if label and _ITEM_HDR_RE.match(label))
             price_cols = [
                 index
@@ -854,27 +1078,20 @@ def _pet_sheet(
         code = _resolve(row_index, header["code"])
         code_text = _as_text(code)
         if not code_text or not _CODE_RE.match(code_text):
-            bits = []
-            for col, cell in enumerate(row):
-                if col in {header["code"], *header["prices"], *header["dims"], header["desc"]}:
-                    continue
-                if isinstance(cell, str) and cell.strip() and not cell.startswith("="):
-                    bit = customer_text(cell, multiplier)
-                    if bit:
-                        bits.append(bit)
-            if header["desc"] is not None:
-                desc_val = _cell(row_index, header["desc"])
-                if isinstance(desc_val, str) and not desc_val.startswith("="):
-                    bit = customer_text(desc_val, multiplier)
-                    if bit:
-                        bits.append(bit)
-            if bits:
-                note = " ".join(dict.fromkeys(bits))
-                if note.split() and all(len(token) == 1 for token in note.split()):
-                    continue
-                header_open = False
-                out.append(_subhead_or_prose(note))
+            raw_cells = [
+                (col, re.sub(r"\s+", " ", cell).strip())
+                for col, cell in enumerate(row)
+                if isinstance(cell, str) and cell.strip() and not cell.startswith("=")
+            ]
+            cells: list[tuple[int, str]] = []
+            for col, text in _pet_pair_notes(raw_cells):
+                bit = customer_text(text, multiplier)
+                if bit and "price list" not in bit.casefold():
+                    cells.append((col, bit))
+            if cells:
+                note_batch.append(cells)
             continue
+        _flush_pet_notes()
         prices = []
         any_price = False
         for col in header["prices"]:
@@ -898,6 +1115,19 @@ def _pet_sheet(
         desc = ""
         if header["desc"] is not None:
             desc = customer_text(_as_text(_resolve(row_index, header["desc"])), multiplier)
+        skip_cols = {header["code"], *header["prices"], *header["dims"]}
+        if header["desc"] is not None:
+            skip_cols.add(header["desc"])
+        extras: list[str] = []
+        for col, cell in enumerate(row):
+            if col in skip_cols:
+                continue
+            if isinstance(cell, str) and cell.strip() and not cell.startswith("="):
+                bit = customer_text(cell, multiplier)
+                if bit:
+                    extras.append(bit)
+        if extras:
+            desc = f"{desc} {' '.join(extras)}".strip()
         dims = ""
         for col in header["dims"]:
             raw = _resolve(row_index, col)
@@ -909,6 +1139,7 @@ def _pet_sheet(
             cells.append(dims)
         cells.extend(prices)
         out.append(ProcessedRow(RowKind.WIDE, cells))
+    _flush_pet_notes()
     return out
 
 
@@ -943,6 +1174,10 @@ def _pigeon_option_line(label: str, price: object, subtract: str, multiplier: fl
             return f"{shown}: {_money(amount, multiplier)}"
         return ""
     if "$" in label:
+        if isinstance(price, str) and price.strip() and not re.search(r"\d", price):
+            status = customer_text(price, multiplier)
+            if status:
+                return f"{shown} - {status}"
         return shown
     return ""
 
@@ -1032,13 +1267,14 @@ def _pigeon_collection(rows: list[list], multiplier: float) -> list[ProcessedRow
         finish_raw = item[finish_col] if finish_col < len(item) else None
         if not _positive(finish_raw):
             continue
-        finish = Decimal(str(finish_raw))
+        finish = _roundup_whole(Decimal(str(finish_raw)))
         prices: list[str] = []
         any_price = False
         for col in wood_cols:
             raw = item[col] if col < len(item) else None
             if _positive(raw):
-                prices.append(_money(Decimal(str(raw)) + finish, multiplier))
+                # Vendor finished price is ROUNDUP(unfinished) + ROUNDUP(category-1 finishing).
+                prices.append(_money(_roundup_whole(Decimal(str(raw))) + finish, multiplier))
                 any_price = True
             else:
                 prices.append("")
@@ -1056,10 +1292,11 @@ def _pigeon_collection(rows: list[list], multiplier: float) -> list[ProcessedRow
 def parse_pigeon_rows(rows: list[list], multiplier: float) -> list[ProcessedRow]:
     """Unfinished wood columns plus that row's estimated finishing cost.
 
-    Finished wholesale for a wood is that wood's own unfinished price plus
-    the row's finishing cost. Category multipliers are other finishes derived
-    from category 1 and are not applied. The retail sheet is a markup box
-    sitting at zero and is not the price source.
+    Finished wholesale for a wood is ROUNDUP of that wood's own unfinished
+    price plus ROUNDUP of the row's category-1 finishing cost. Category
+    multipliers are other finishes derived from category 1 and are not
+    applied. The retail sheet is a markup box sitting at zero and is not
+    the price source.
     """
     starts = [
         index
