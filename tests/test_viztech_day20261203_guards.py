@@ -45,8 +45,8 @@ from scripts.viztech_day20261203 import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
-VIZTECH_BOOK_SHA256 = "259528d0ac7784ecc4579cde4c907a6945a568505d22d7c30fc69d2bea0ff97e"
-IMPORT_VIZTECH_BATCH_SHA256 = "03f8245fe8a85263ee6a232d2bae1febbbf8247e1fb6ac097224993a00937717"
+VIZTECH_BOOK_SHA256 = "62e85ec3884029a339b44f5afdf0a6d913756ea09131103f78e928e62e0b199e"
+IMPORT_VIZTECH_BATCH_SHA256 = "f7f9f1402025fb1249b496fcfbb81afaf1858d8a27529b35b880de892995aa0d"
 
 # Look-alike wholesale amounts. None of these are vendor cells.
 # Grids store floats, which is what openpyxl yields for numeric cells.
@@ -685,6 +685,14 @@ def test_screwless_option_is_kept_on_every_collection_sheet(tmp_path):
     assert prose.count(expected) == len(names)
 
 
+def _is_readable_file(path: Path) -> bool:
+    """False when the optional pack path is missing or not stat-able (CI)."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def _day_pack_dir() -> Path | None:
     candidates = [
         Path("/tmp/viztech-day20261203/day20261203"),
@@ -693,10 +701,10 @@ def _day_pack_dir() -> Path | None:
     ]
     uploads = Path("/home/ubuntu/.cursor/projects/agent-repos-faf-pricing-3-0/uploads")
     for folder in candidates:
-        if (folder / "northpole-furniture__NPF_2026_Pricelist_0526.xlsx").exists():
+        if _is_readable_file(folder / "northpole-furniture__NPF_2026_Pricelist_0526.xlsx"):
             return folder
     zip_path = uploads / "day20261203_de98.zip"
-    if zip_path.exists():
+    if _is_readable_file(zip_path):
         import zipfile
 
         dest = Path("/tmp/viztech-day20261203")
