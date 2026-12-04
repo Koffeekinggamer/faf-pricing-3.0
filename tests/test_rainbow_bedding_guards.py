@@ -39,7 +39,9 @@ SHARED_SCRIPT_SHA256 = {
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
     "multipliers_data.py": "2ac9f9720368049fb243f4a3fb3c63862278869a5b689a8d92fd468d803a9bf5",
     "read_dealer_file.py": "b71c37e00fc892045260bfb0438bf79c99b62e9f3602938e2b66ed4acac1409d",
-    "pdf_table_layout.py": "11f85d79438bc1f442beb0bbec77f7e4a34427559cad7f1b6f16319d33e658df",
+    # Re-pinned for day20261204: a cell that is only "quote" counts as a
+    # price, so a quote column is not treated as a repeated header row.
+    "pdf_table_layout.py": "a9bf490e012a70990b2e68c094ddb3de9a1da66975d50314769a3c3167972ebb",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of
