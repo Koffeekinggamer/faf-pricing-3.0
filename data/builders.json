@@ -576,6 +576,36 @@
     "price_list_date": "2026-12-01"
   },
   {
+    "name": "Pasture Lane Woodworking",
+    "pdf": "sheets/Pasture_Lane_Woodworking.pdf",
+    "updated": "2026-12-04",
+    "price_list_date": "2026-05-01"
+  },
+  {
+    "name": "PatioKraft",
+    "pdf": "sheets/PatioKraft.pdf",
+    "updated": "2026-12-04",
+    "price_list_date": "2026-11-15"
+  },
+  {
+    "name": "Pet Furniture USA",
+    "pdf": "sheets/Pet_Furniture_USA.pdf",
+    "updated": "2026-12-04",
+    "price_list_date": "2026-09-01"
+  },
+  {
+    "name": "Pigeon River Designs",
+    "pdf": "sheets/Pigeon_River_Designs.pdf",
+    "updated": "2026-12-04",
+    "price_list_date": "2026-04-01"
+  },
+  {
+    "name": "Pines Wood Creations",
+    "pdf": "sheets/Pines_Wood_Creations.pdf",
+    "updated": "2026-12-04",
+    "price_list_date": "2026-01-21"
+  },
+  {
     "name": "Rainbow Bedding",
     "pdf": "sheets/Rainbow_Bedding.pdf",
     "updated": "2026-12-01",
