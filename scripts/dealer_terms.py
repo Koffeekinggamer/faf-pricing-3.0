@@ -32,9 +32,10 @@ DEALER_BLOCK_RE = re.compile(
 
 # "Phone Holder" and "Phone Stand" are product names, not a phone label.
 # "tel" and "ph" are phone labels only with punctuation or a following
-# number. A bare item code such as TEL is a product, not a phone label.
+# number. A hash or an opening paren counts (PH#, PH (). A bare item
+# code such as TEL or –PH is a product, not a phone label.
 _PHONE_WORD = r"phone(?!\s+(?:holder|stand)s?\b)"
-_SHORT_PHONE_LABEL = r"(?:tel|ph)\.?\s*(?:[:.]|\d)"
+_SHORT_PHONE_LABEL = r"(?:tel|ph)\.?\s*(?:[:.#(]|\d)"
 
 BUILDER_CONTACT_RE = re.compile(
     r"(?:"

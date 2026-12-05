@@ -41,7 +41,9 @@ SHARED_SCRIPT_SHA256 = {
     "read_dealer_file.py": "b71c37e00fc892045260bfb0438bf79c99b62e9f3602938e2b66ed4acac1409d",
     # Re-pinned for day20261204: a cell that is only "quote" counts as a
     # price, so a quote column is not treated as a repeated header row.
-    "pdf_table_layout.py": "a9bf490e012a70990b2e68c094ddb3de9a1da66975d50314769a3c3167972ebb",
+    # Re-pinned for day20261205: a leading minus on a dollar amount is still
+    # a price, so a discount row stays in its price column.
+    "pdf_table_layout.py": "b8d6b46612e71284da0c69871f8072a5e042ce5647a143a7c4c276a1c4547dca",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of

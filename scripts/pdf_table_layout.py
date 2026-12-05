@@ -24,7 +24,9 @@ MIN_FONT_PT = 7.0
 DEFAULT_FONT_PT = 8.0
 PORTRAIT_USABLE = 7.4 * inch
 LANDSCAPE_USABLE = 10.0 * inch
-PRICE_RE = re.compile(r"^\$[\d,]+$")
+# A leading minus is still a price (PonVue discount rows). Without it,
+# the row has no price token and is treated as a repeated header.
+PRICE_RE = re.compile(r"^-?\$[\d,]+$")
 CAT_ROW_RE = re.compile(r"^Cat\.\s*\d", re.I)
 
 FAF_MOSS = colors.HexColor("#454C4B")

@@ -1,4 +1,5 @@
 from scripts.dealer_terms import (
+    PHONE_LABEL_RE,
     find_customer_forbidden_in_text,
     is_builder_contact_text,
     is_dealer_terms_text,
@@ -20,3 +21,15 @@ def test_drops_finance_charge_terms():
 def test_drops_past_due_invoice_terms():
     t = "Invoices more than 30 days past due are subject to collection."
     assert is_dealer_terms_text(t)
+
+
+def test_phone_label_accepts_hash_or_paren_and_skips_item_codes():
+    for sample in ("PH# (330) 279-9046", "PH (260)593-1200"):
+        assert PHONE_LABEL_RE.search(sample)
+        assert is_builder_contact_text(sample)
+        assert is_dealer_terms_text(sample)
+        assert "phone" in find_customer_forbidden_in_text(sample)
+    for sample in ("TEL", "–PH", "TEL Telephone"):
+        assert PHONE_LABEL_RE.search(sample) is None
+        assert not is_builder_contact_text(sample)
+        assert "phone" not in find_customer_forbidden_in_text(sample)

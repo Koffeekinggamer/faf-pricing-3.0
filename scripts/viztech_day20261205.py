@@ -74,12 +74,12 @@ BASIS_NOTES = {
         "the master amounts are wholesale. The markup is not applied."
     ),
     "Premier Woodcraft": (
-        "Instructions say a 100% markup is wholesale, and the workbook markup "
-        "is 1. Finished prices are the stored bases. The second Finished "
-        "column is published only from cached cell values. This pack has "
-        "formulas there and no cache, so that column is omitted and is not "
-        "computed from the first finished column. A note that adds a percent "
-        "onto another wood is omitted with it."
+        "Markup B4, AB3, and AB4 are all 1, so the stored finished amounts "
+        "are the price. Formulas that mention the markup sheet are not "
+        "required. The second Finished column is the cached value in column "
+        "H (Cherry, QSWO, Hickory, Hard Maple, R. Walnut) and is not "
+        "computed from the first finished column. A species factor other "
+        "than 1 is not applied."
     ),
 }
 
@@ -122,12 +122,12 @@ _PAGE_TOKEN_RE = re.compile(r"\s*\bpage\s+\d+\b", re.I)
 _TRUCKING_PAREN_RE = re.compile(r"\(\s*trucking\s+not\s+included\s*\)", re.I)
 _MILEAGE_RE = re.compile(r"\bper\s+mile\b", re.I)
 _TRUCKING_WORD_RE = re.compile(r"\btrucking\b", re.I)
-_DERIVED_WOOD_NOTE_RE = re.compile(
-    r"prime\s+walnut\b.*\badd\s+\d+\s*%\s+to\b"
-    r"|\badd\s+\d+\s*%\s+to\b(?:\s+\w+\.?){0,6}\s+walnut\b",
+_BARE_WAY_RE = re.compile(r"\d{1,5}\s+ways?", re.I)
+# A short title is a section heading. A short sentence is still a note.
+_NOTE_SENTENCE_RE = re.compile(
+    r"^(?:[*•^])|\b(?:are|is|was|were|includes?|sold)\b",
     re.I,
 )
-_BARE_WAY_RE = re.compile(r"\d{1,5}\s+ways?", re.I)
 _ONE = Decimal("1")
 _FACTOR_DUST = Decimal("0.0000001")
 
@@ -206,10 +206,6 @@ def _is_street_text(text: str) -> bool:
             continue
         return True
     return False
-
-
-def _is_derived_wood_note(text: str) -> bool:
-    return bool(_DERIVED_WOOD_NOTE_RE.search(text or ""))
 
 
 def _percent_addon(amount: object) -> str | None:
@@ -394,6 +390,13 @@ def customer_text(text: str, multiplier: float) -> str:
     return cleaned
 
 
+def _is_section_heading(text: str) -> bool:
+    """Title lines repeat. Sentences, even short ones, are notes."""
+    if len(text) > 48 or "$" in text or "%" in text:
+        return False
+    return _NOTE_SENTENCE_RE.search(text) is None
+
+
 def _subhead_or_prose(text: str) -> ProcessedRow:
     if len(text) <= 48 and "$" not in text and "%" not in text:
         return ProcessedRow(RowKind.SUBHEAD, [text])
@@ -567,22 +570,26 @@ def _detect_preferred(path: Path) -> str:
         wb.close()
 
 
+def _markup_factor_is_one(ws, coord: str) -> bool:
+    value = ws[coord].value
+    return _is_number(value) and _factor_is_one(Decimal(str(value)))
+
+
 def _detect_premier(path: Path) -> str:
+    """Wholesale when Markup B4, AB3, and AB4 are all 1.
+
+    A values-only workbook has no formulas pointing at the markup sheet.
+    Those three cells are the wholesale signal. A species factor other
+    than 1 (AB5) is not part of the signal and is not applied.
+    """
     wb = _load(path)
     try:
         names = {name.casefold(): name for name in wb.sheetnames}
         if "markup" not in names:
             return "unknown"
-        markup = wb[names["markup"]]["B4"].value
-        if not _is_number(markup) or not _factor_is_one(Decimal(str(markup))):
-            return "unknown"
-        for name in wb.sheetnames:
-            if name.casefold() == "markup":
-                continue
-            for row in wb[name].iter_rows():
-                for cell in row:
-                    if isinstance(cell.value, str) and "Markup!" in cell.value:
-                        return "wholesale"
+        ws = wb[names["markup"]]
+        if all(_markup_factor_is_one(ws, coord) for coord in ("B4", "AB3", "AB4")):
+            return "wholesale"
         return "unknown"
     finally:
         wb.close()
@@ -829,12 +836,16 @@ def parse_ponvue_rows(rows: list[list], multiplier: float) -> list[ProcessedRow]
         bit = customer_text(text, multiplier if not using_retail else 1.0)
         if not bit:
             return
-        key = bit.casefold()
-        if key in seen:
-            return
-        seen.add(key)
+        row = _subhead_or_prose(bit)
+        # Section headings repeat (two "Miscellaneous" blocks). Notes do not,
+        # including a short sentence that is drawn as a subhead.
+        if not _is_section_heading(bit):
+            key = bit.casefold()
+            if key in seen:
+                return
+            seen.add(key)
         header_open = False
-        out.append(_subhead_or_prose(bit))
+        out.append(row)
 
     for row in rows:
         raw_labels = [_as_text(cell) for cell in row]
@@ -884,13 +895,6 @@ def parse_ponvue_rows(rows: list[list], multiplier: float) -> list[ProcessedRow]
                 shown.append(_shown_money(raw, applied) if _is_number(raw) else "")
             if not any(shown):
                 continue
-            # A negative amount does not match the table price pattern, so a
-            # row of them is treated as a header and the label wraps one word
-            # per line. Keep the signed amount on the description instead.
-            if all(not cell or cell.startswith("-") for cell in shown):
-                bits = [cell for cell in shown if cell]
-                desc = f"{desc}: {' / '.join(bits)}".strip(": ")
-                shown = ["" for _ in shown]
             if not header_open:
                 out.append(ProcessedRow(RowKind.WIDE, ["Item", "Description", *labels]))
                 header_open = True
@@ -1116,10 +1120,8 @@ def _parse_premier_options(rows: list[list], multiplier: float, seen: set[str]) 
     out: list[ProcessedRow] = []
 
     def _emit(text: str, kind: str = "auto") -> None:
-        if _is_derived_wood_note(text):
-            return
         bit = customer_text(text, multiplier)
-        if not bit or _is_derived_wood_note(bit):
+        if not bit:
             return
         key = bit.casefold()
         if key in seen:
@@ -1140,7 +1142,7 @@ def _parse_premier_options(rows: list[list], multiplier: float, seen: set[str]) 
         ):
             continue
         label = _as_text(row[0]) if row else ""
-        if not label or _is_derived_wood_note(label):
+        if not label:
             continue
         price = row[2] if len(row) > 2 else None
         unit = _as_text(row[3]) if len(row) > 3 else ""

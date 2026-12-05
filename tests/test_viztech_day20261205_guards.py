@@ -168,6 +168,10 @@ def test_customer_text_strips_dealer_language():
     assert customer_text("contact the shop for a quote", 2.7) == ""
     assert not is_builder_contact_text("TEL")
     assert PHONE_LABEL_RE.search("TEL Telephone") is None
+    assert PHONE_LABEL_RE.search("–PH") is None
+    assert not is_builder_contact_text("–PH")
+    assert is_builder_contact_text("PH# (330) 279-9046")
+    assert is_builder_contact_text("PH (260)593-1200")
     assert is_builder_contact_text("Tel: 330-555-0100")
 
 
@@ -448,7 +452,7 @@ def test_premier_skips_a_derived_wood_and_dealer_markup(tmp_path):
     assert "Cherry" not in blob
     assert "unfinished" not in blob.casefold()
     assert "use column price of whatever wood species is used on top" in blob.casefold()
-    assert "prime walnut" not in blob.casefold()
+    assert "Prime Walnut - Add 30% to R. Walnut price" in blob
     assert "page 2" not in blob.casefold()
     assert "See Product Options" in blob
     assert "Product Options" in blob
@@ -478,6 +482,12 @@ def test_premier_skips_a_derived_wood_and_dealer_markup(tmp_path):
     raised = tmp_path / "premier_markup_raised.xlsx"
     wb.save(raised)
     assert detect_basis(raised, "Premier Woodcraft") == "unknown"
+
+    markup["B4"] = 1
+    markup["AB3"] = 2
+    species = tmp_path / "premier_species_box.xlsx"
+    wb.save(species)
+    assert detect_basis(species, "Premier Woodcraft") == "unknown"
 
 
 def test_premier_cached_second_finished_column_is_not_computed_from_the_first():
@@ -517,6 +527,41 @@ def test_premier_cached_second_finished_column_is_not_computed_from_the_first():
     assert _money(A * SPECIES) not in item
 
 
+def test_premier_values_only_markup_publishes_cached_h(tmp_path):
+    """No Markup! formulas. B4, AB3, and AB4 at 1 still mean wholesale.
+
+    Column H is its own cached amount. It is not column F times the species factor.
+    """
+    wb = Workbook()
+    markup = wb.active
+    markup.title = "Markup"
+    markup["B4"] = 1
+    markup["AB3"] = 1
+    markup["AB4"] = 1
+    markup["AB5"] = float(SPECIES)
+    desks = wb.create_sheet("Flat Top Desks")
+    desks["A8"] = "ITEM #"
+    desks["B8"] = "DESCRIPTION"
+    desks["F8"] = "Br. Maple"
+    desks["H8"] = "Cherry QSWO Hickory Hard Maple R. Walnut"
+    desks["F9"] = "Finished"
+    desks["H9"] = "Finished"
+    desks["A11"] = "DX-9"
+    desks["B11"] = "Sample desk"
+    desks["F11"] = float(A)
+    desks["H11"] = float(B)
+    path = tmp_path / "premier-values-only.xlsx"
+    wb.save(path)
+    assert detect_basis(path, "Premier Woodcraft") == "wholesale"
+    result = merge_builder_files([path], builder_name="Premier Woodcraft", multiplier=2.7)
+    assert result.warnings == []
+    item = next(row.cells for row in _wide(result.rows) if row.cells[0] == "DX-9")
+    assert item[-2:] == [_money(A), _money(B)]
+    blob = _blob(result.rows)
+    assert _money(A * SPECIES) not in blob
+    assert "Cherry" in blob and "R. Walnut" in blob
+
+
 def test_ponvue_keeps_a_numbered_way_product_name():
     assert customer_text("*4 Way Picnic Table", 2.7) == "*4 Way Picnic Table"
     assert customer_text("12 Oak Way", 2.7) == ""
@@ -529,7 +574,9 @@ def test_ponvue_keeps_a_numbered_way_product_name():
     assert "—" not in _wide(parsed)[0].cells[1]
 
 
-def test_ponvue_prints_a_negative_adjustment_as_its_own_row():
+def test_ponvue_prints_a_negative_adjustment_in_the_price_column():
+    from scripts.pdf_table_layout import _row_looks_like_header
+
     rows = [
         ["Item No.", "", "", "Wholesale Std.", "Retail Standard"],
         ["NB-1", "Discount For No Bowl", "", -P],
@@ -541,8 +588,11 @@ def test_ponvue_prints_a_negative_adjustment_as_its_own_row():
     )
     disc = next(row.cells for row in _wide(parsed) if row.cells[0] == "NB-1")
     retail = retail_from_amount(-P, 2.7)
-    assert disc[1] == f"Discount For No Bowl: -${abs(retail):,}"
-    assert disc[2] == ""
+    signed = f"-${abs(retail):,}"
+    assert disc[1] == "Discount For No Bowl"
+    assert signed not in disc[1]
+    assert disc[2] == signed
+    assert not _row_looks_like_header(disc)
     tight = next(row.cells for row in _wide(parsed) if row.cells[0] == "UT-1")
     assert tight[1] == "Umbrella Tightener"
 
@@ -587,6 +637,34 @@ def test_ponvue_keeps_miscellaneous_and_strips_page_and_trucking():
     assert "KC border installed" in names
     assert any(row.kind == RowKind.SUBHEAD and row.cells[0] == "Miscellaneous" for row in parsed)
     assert any(row.cells[0] == "CF-1" for row in _wide(parsed))
+
+
+def test_ponvue_keeps_a_repeated_section_heading_and_dedupes_notes():
+    note = "Sample finish note that is long enough to stay a note and not a heading"
+    short = "Sample gems are standard with each burner"
+    rows = [
+        ["Miscellaneous"],
+        ["Item No.", "", "", "Wholesale Std.", "Retail Standard"],
+        ["AA", "First sample", "", float(A)],
+        [note],
+        [note],
+        [short],
+        [short],
+        ["WHOLESALE/SUGGESTED RETAIL PRICING 2026-B 2/17/2026\nMiscellaneous"],
+        ["Item No.", "", "", "Wholesale Std.", "Retail Standard"],
+        ["BB", "Later sample", "", float(B)],
+    ]
+    parsed = parse_ponvue_rows(rows, 2.7)
+    headings = [
+        i
+        for i, row in enumerate(parsed)
+        if row.kind == RowKind.SUBHEAD and row.cells == ["Miscellaneous"]
+    ]
+    assert len(headings) == 2
+    later = next(i for i, row in enumerate(parsed) if row.kind == RowKind.WIDE and row.cells[0] == "BB")
+    assert headings[1] < later
+    assert sum(1 for row in parsed if row.kind == RowKind.PROSE and row.cells == [note]) == 1
+    assert sum(1 for row in parsed if row.cells == [short]) == 1
 
 
 def test_infer_dates_prefer_printed_days_over_filename_stamps(tmp_path):
@@ -690,23 +768,39 @@ def test_pack_confirms_wholesale_and_row_counts():
                 if row.kind == RowKind.WIDE and row.cells[0] == "Item"
             ]
             assert headers
-            assert all("Cherry" not in header for header in headers)
-            assert "prime walnut" not in blob.casefold()
+            woods = ("Cherry", "QSWO", "Hickory", "Hard Maple", "R. Walnut")
+            assert any(all(wood in header for wood in woods) for header in headers)
+            desk = next(row.cells for row in _wide(result.rows) if row.cells[0] == "36725THAED")
+            assert desk[-2:] == ["$7,150", "$10,152"]
+            assert "Prime Walnut - Add 30% to R. Walnut price" in blob
+            assert "edgewood products are priced in 2-tone" in blob.casefold()
             assert "use column price of whatever wood species is used on top" in blob.casefold()
             assert "page 2" not in blob.casefold()
             assert "See Product Options" in blob
             assert "Add 15%" in blob and "Add 12%" in blob and "Add 22%" in blob
         if name == "PonVue Creations":
-            assert any(
-                row.kind == RowKind.SUBHEAD and row.cells[0] == "Miscellaneous" for row in result.rows
-            )
+            misc = [
+                i
+                for i, row in enumerate(result.rows)
+                if row.kind == RowKind.SUBHEAD and row.cells == ["Miscellaneous"]
+            ]
+            assert len(misc) == 2
+            later_items = [
+                i
+                for i, row in enumerate(result.rows)
+                if row.kind == RowKind.WIDE and row.cells[0] in {"2631", "2632", "2592A", "2592B", "2593A", "2593B"}
+            ]
+            assert later_items
+            assert misc[1] < min(later_items)
             way = next(row.cells for row in _wide(result.rows) if row.cells[0] == "5970")
             assert way[1] == "*4 Way Picnic Table"
             assert "Page " not in blob
             assert "TRUCKING" not in blob
             assert not any(row.cells[0] == "9990" for row in _wide(result.rows))
             disc = next(row.cells for row in _wide(result.rows) if row.cells[0] == "5029")
-            assert disc[1].startswith("Discount For No Bowl: -$")
+            assert disc[1] == "Discount For No Bowl"
+            assert disc[2] == "-$108"
+            assert "-$" not in disc[1]
             assert not any(
                 row.kind == RowKind.SUBHEAD and row.cells[0] == "Discount For No Bowl"
                 for row in result.rows
