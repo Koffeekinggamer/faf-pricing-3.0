@@ -33,7 +33,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # a git ref at test time (CI's checkout is shallow/single-ref, so there is
 # no local `origin/main` to diff against).
 SHARED_SCRIPT_SHA256 = {
-    "pdf_builder.py": "dc1c85e11261a5f1a649b93603cda3090aca5700e4506fb44e3112c6c6fbdd59",
+    # Re-pinned: body paragraphs pass bold into the shared glyph fallback so a
+    # fraction in a bold style is drawn from DejaVu Sans Bold.
+    "pdf_builder.py": "d515dcbe8a04c9aa1f27beb967174470b057a54b0636db9fc7582fc41b15f483",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
@@ -43,7 +45,9 @@ SHARED_SCRIPT_SHA256 = {
     # price, so a quote column is not treated as a repeated header row.
     # Re-pinned for day20261205: a leading minus on a dollar amount is still
     # a price, so a discount row stays in its price column.
-    "pdf_table_layout.py": "b8d6b46612e71284da0c69871f8072a5e042ce5647a143a7c4c276a1c4547dca",
+    # Re-pinned: column widths use the embedded fallback face for glyphs
+    # Helvetica cannot draw, so those cells are not measured as a black box.
+    "pdf_table_layout.py": "91f2dbd348a836da236452dd15b3dded7c32491dbff3011fba05d6fa634fbcde",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of

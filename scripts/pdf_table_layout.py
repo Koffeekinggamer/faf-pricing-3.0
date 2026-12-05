@@ -9,7 +9,7 @@ from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.units import inch
 from reportlab.lib.styles import ParagraphStyle
 
-from scripts.pdf_plain_text import escape_for_paragraph_markup
+from scripts.pdf_plain_text import escape_for_paragraph_markup, pdf_string_width
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import (
     NextPageTemplate,
@@ -94,7 +94,9 @@ def _natural_col_widths(
             text = (cell or "").strip() or " "
             # Width from first line only so multi-line wood headers don't inflate columns
             first_line = text.split("\n", 1)[0]
-            w = stringWidth(first_line, font_name, font_size) + 8
+            # Match the paragraph: missing glyphs are drawn from DejaVu, not
+            # the WinAnsi black-box width.
+            w = pdf_string_width(first_line, font_name, font_size) + 8
             if PRICE_RE.match(text):
                 w = max(w, 0.55 * inch)
             elif j == 0:
@@ -145,7 +147,8 @@ def _cell_para(text: str, style: ParagraphStyle, *, empty_as_dash: bool = True) 
         t = "" if not empty_as_dash else "—"
     if not t:
         return Paragraph("", style)
-    return Paragraph(escape_for_paragraph_markup(t), style)
+    bold = "Bold" in (style.fontName or "")
+    return Paragraph(escape_for_paragraph_markup(t, bold=bold), style)
 
 
 _PREFIX_HEADER_LABELS = frozenset(
