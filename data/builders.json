@@ -606,6 +606,36 @@
     "price_list_date": "2026-01-21"
   },
   {
+    "name": "Playmor",
+    "pdf": "sheets/Playmor.pdf",
+    "updated": "2026-12-05",
+    "price_list_date": "2025-08-01"
+  },
+  {
+    "name": "PolyFusion Designs LLC",
+    "pdf": "sheets/PolyFusion_Designs_LLC.pdf",
+    "updated": "2026-12-05",
+    "price_list_date": "2026-08-11"
+  },
+  {
+    "name": "PonVue Creations",
+    "pdf": "sheets/PonVue_Creations.pdf",
+    "updated": "2026-12-05",
+    "price_list_date": "2026-02-17"
+  },
+  {
+    "name": "Preferred Furnishings",
+    "pdf": "sheets/Preferred_Furnishings.pdf",
+    "updated": "2026-12-05",
+    "price_list_date": "2021-07-23"
+  },
+  {
+    "name": "Premier Woodcraft",
+    "pdf": "sheets/Premier_Woodcraft.pdf",
+    "updated": "2026-12-05",
+    "price_list_date": "2026-10-19"
+  },
+  {
     "name": "Rainbow Bedding",
     "pdf": "sheets/Rainbow_Bedding.pdf",
     "updated": "2026-12-01",

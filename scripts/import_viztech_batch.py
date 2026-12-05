@@ -27,6 +27,7 @@ from scripts import viztech_day20261201 as day_pack_1201
 from scripts import viztech_day20261202 as day_pack_1202
 from scripts import viztech_day20261203 as day_pack_1203
 from scripts import viztech_day20261204 as day_pack_1204
+from scripts import viztech_day20261205 as day_pack_1205
 from scripts.viztech_book import (
     merge_builder_files,
     normalize_builder_name,
@@ -79,7 +80,9 @@ def main() -> int:
             report["skipped"].append({"builder": builder_name, "reason": "no rows"})
             continue
 
-        if day_pack_1204.is_day_pack_builder(builder_name):
+        if day_pack_1205.is_day_pack_builder(builder_name):
+            incoming_pld = day_pack_1205.infer_for_viztech_files(files)
+        elif day_pack_1204.is_day_pack_builder(builder_name):
             incoming_pld = day_pack_1204.infer_for_viztech_files(files)
         elif day_pack_1203.is_day_pack_builder(builder_name):
             incoming_pld = day_pack_1203.infer_for_viztech_files(files)
@@ -123,6 +126,7 @@ def main() -> int:
                 or day_pack_1202.uses_compact_first_page(builder_name)
                 or day_pack_1203.uses_compact_first_page(builder_name)
                 or day_pack_1204.uses_compact_first_page(builder_name)
+                or day_pack_1205.uses_compact_first_page(builder_name)
             ),
         )
         pdf_paths.append(pdf_path)

@@ -49,7 +49,8 @@ SHARED_SCRIPT_SHA256 = {
     # hook (same pattern as the day20261201 update noted above).
     # Re-pinned again for the day20261203 dispatch hook only.
     # Re-pinned again for the day20261204 dispatch hook only.
-    "viztech_book.py": "62e85ec3884029a339b44f5afdf0a6d913756ea09131103f78e928e62e0b199e",
+    # Re-pinned again for the day20261205 dispatch hook only.
+    "viztech_book.py": "ed8e2299867e03c57238579a64742bdbd48832927e8e24b9e0ba836b5d69fd19",
 }
 
 # Builders added after Rainbow Bedding. Stripped alongside Rainbow so the
@@ -81,6 +82,20 @@ DAY20261204_PDFS = (
     "Pet_Furniture_USA.pdf",
     "Pigeon_River_Designs.pdf",
     "Pines_Wood_Creations.pdf",
+)
+DAY20261205_BUILDERS = (
+    "Playmor",
+    "PolyFusion Designs LLC",
+    "PonVue Creations",
+    "Preferred Furnishings",
+    "Premier Woodcraft",
+)
+DAY20261205_PDFS = (
+    "Playmor.pdf",
+    "PolyFusion_Designs_LLC.pdf",
+    "PonVue_Creations.pdf",
+    "Preferred_Furnishings.pdf",
+    "Premier_Woodcraft.pdf",
 )
 
 # data/builders.json and data/multipliers.json with the Rainbow Bedding
@@ -117,7 +132,9 @@ def test_builders_json_adds_only_rainbow_bedding():
         assert names.count(name) == 1
     for name in DAY20261204_BUILDERS:
         assert names.count(name) == 1
-    added = {BUILDER_NAME, *DAY20261203_BUILDERS, *DAY20261204_BUILDERS}
+    for name in DAY20261205_BUILDERS:
+        assert names.count(name) == 1
+    added = {BUILDER_NAME, *DAY20261203_BUILDERS, *DAY20261204_BUILDERS, *DAY20261205_BUILDERS}
     without = [b for b in builders if b["name"] not in added]
 
     import tempfile
@@ -138,7 +155,9 @@ def test_multipliers_json_adds_only_rainbow_bedding():
         assert multipliers.get(name) == 2.7
     for name in DAY20261204_BUILDERS:
         assert multipliers.get(name) == 2.7
-    added = {BUILDER_NAME, *DAY20261203_BUILDERS, *DAY20261204_BUILDERS}
+    for name in DAY20261205_BUILDERS:
+        assert multipliers.get(name) == 2.7
+    added = {BUILDER_NAME, *DAY20261203_BUILDERS, *DAY20261204_BUILDERS, *DAY20261205_BUILDERS}
     without = {k: v for k, v in multipliers.items() if k not in added}
 
     import tempfile
@@ -162,7 +181,9 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
         assert (sheets_dir / name).is_file(), name
     for name in DAY20261204_PDFS:
         assert (sheets_dir / name).is_file(), name
-    excluded = {"Rainbow_Bedding.pdf", *DAY20261203_PDFS, *DAY20261204_PDFS}
+    for name in DAY20261205_PDFS:
+        assert (sheets_dir / name).is_file(), name
+    excluded = {"Rainbow_Bedding.pdf", *DAY20261203_PDFS, *DAY20261204_PDFS, *DAY20261205_PDFS}
     others = sorted(p for p in sheets_dir.glob("*.pdf") if p.name not in excluded)
     h = hashlib.sha256()
     for p in others:
