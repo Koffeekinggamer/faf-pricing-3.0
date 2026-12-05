@@ -102,7 +102,7 @@ SECTIONS = {
     "Playmor": "Price list",
     "PolyFusion Designs LLC": "Price list",
     "PonVue Creations": "Price list",
-    "Preferred Furnishings": "Master",
+    "Preferred Furnishings": "Price list",
     "Premier Woodcraft": "Price list",
 }
 
@@ -161,7 +161,7 @@ def test_customer_text_strips_dealer_language():
         2.7,
     )
     assert "2-tone" in note
-    assert "column price" not in note.casefold()
+    assert "use column price of whatever wood species is used on top" in note.casefold()
     assert customer_text("Add $4.67 once", 2.7) == f"Add {_money(J)} once"
     assert customer_text("9000 Sample Road, Sampletown", 2.7) == ""
     assert customer_text("WHOLESALE/SUGGESTED RETAIL PRICING 2026-B 2/17/2026", 2.7) == ""
@@ -361,7 +361,7 @@ def test_preferred_uses_master_amounts_not_the_markup(tmp_path):
     assert detect_basis(path, "Preferred Furnishings") == "wholesale"
     result = merge_builder_files([path], builder_name="Preferred Furnishings", multiplier=2.7)
     assert result.warnings == []
-    assert [row.cells[0] for row in result.rows if row.kind == RowKind.SECTION] == ["Master"]
+    assert [row.cells[0] for row in result.rows if row.kind == RowKind.SECTION] == ["Price list"]
     assert _wide(result.rows)[0].cells[-1] == _money(A)
 
     markup["B1"] = 2
@@ -394,6 +394,10 @@ def test_premier_skips_a_derived_wood_and_dealer_markup(tmp_path):
     options["A5"] = "Customer Supplied Upholstery"
     options["A6"] = "Sample line is priced in 2-tone - Use column price of whatever wood species is used on top"
     options["A7"] = "Prime sample +30% to the other wood"
+    options["A8"] = "Prime Walnut - Add 30% to R. Walnut price"
+    options["A9"] = "Raised sample back"
+    options["C9"] = float(M)
+    options["D9"] = "Upcharge"
     chairs = wb.create_sheet("Desk Chairs")
     chairs["A1"] = "Phone: 330-555-0199"
     chairs["A6"] = "DESK CHAIR COLLECTION"
@@ -425,6 +429,7 @@ def test_premier_skips_a_derived_wood_and_dealer_markup(tmp_path):
     desks["A11"] = "3672EFTT"
     desks["B11"] = '72" sample desk'
     desks["C11"] = "30H x 60W x 18D"
+    desks["A12"] = "Flat sample tops stay standard - See page 2 for available options and upgrades"
     desks["D11"] = float(C)
     desks["E11"] = "=$D11*Markup!$AB$4"
     desks["F11"] = "=$E11*Markup!$B$4"
@@ -442,7 +447,13 @@ def test_premier_skips_a_derived_wood_and_dealer_markup(tmp_path):
     assert "Derived Choice" not in blob
     assert "Cherry" not in blob
     assert "unfinished" not in blob.casefold()
-    assert "column price" not in blob.casefold()
+    assert "use column price of whatever wood species is used on top" in blob.casefold()
+    assert "prime walnut" not in blob.casefold()
+    assert "page 2" not in blob.casefold()
+    assert "See Product Options" in blob
+    assert "Product Options" in blob
+    assert "Raised sample back: Add 61%" in blob
+    assert "Raised sample back: $" not in blob
     assert "customer-provided" in blob
     assert "+30%" in blob
     assert _money(E) in blob
@@ -467,6 +478,115 @@ def test_premier_skips_a_derived_wood_and_dealer_markup(tmp_path):
     raised = tmp_path / "premier_markup_raised.xlsx"
     wb.save(raised)
     assert detect_basis(raised, "Premier Woodcraft") == "unknown"
+
+
+def test_premier_cached_second_finished_column_is_not_computed_from_the_first():
+    """A cached Finished column is its own price. A formula with no cache is omitted."""
+    from scripts.viztech_day20261205 import _parse_premier_sheet
+
+    def _grid() -> list[list]:
+        rows = [[None] * 10 for _ in range(11)]
+        rows[7][0] = "ITEM #"
+        rows[7][1] = "DESCRIPTION"
+        rows[7][5] = "Br. Maple"
+        rows[7][7] = "Cherry"
+        rows[8][5] = "Finished"
+        rows[8][7] = "Finished"
+        rows[10][0] = "DX-1"
+        rows[10][1] = "Sample desk"
+        rows[10][3] = float(A)
+        rows[10][4] = "=$D11*Markup!$AB$4"
+        rows[10][5] = "=$E11*Markup!$B$4"
+        rows[10][6] = "=$D11*Markup!$AB$5"
+        rows[10][7] = "=$G11*Markup!$B$4"
+        return rows
+
+    factors = {4: Decimal("1"), 5: SPECIES}
+    omitted = _parse_premier_sheet("Flat Top Desks", _grid(), factors, 2.7, set())
+    omitted_blob = _blob(omitted)
+    assert "Cherry" not in omitted_blob
+    assert _money(A * SPECIES) not in omitted_blob
+
+    cached = _grid()
+    cached[10][7] = float(B)
+    parsed = _parse_premier_sheet("Flat Top Desks", _grid(), factors, 2.7, set(), cached)
+    header = next(row.cells for row in parsed if row.kind == RowKind.WIDE and row.cells[0] == "Item")
+    assert header[-2:] == ["Br. Maple", "Cherry"]
+    item = next(row.cells for row in _wide(parsed) if row.cells[0] == "DX-1")
+    assert item[-2:] == [_money(A), _money(B)]
+    assert _money(A * SPECIES) not in item
+
+
+def test_ponvue_keeps_a_numbered_way_product_name():
+    assert customer_text("*4 Way Picnic Table", 2.7) == "*4 Way Picnic Table"
+    assert customer_text("12 Oak Way", 2.7) == ""
+    rows = [
+        ["Item No.", "", "", "Wholesale Std.", "Retail Standard", "Wholesale Prem.", "Retail Premium"],
+        ["PT-4", "*4 Way Picnic Table", "", float(A), float(B), float(C), float(D)],
+    ]
+    parsed = parse_ponvue_rows(rows, 2.7)
+    assert _wide(parsed)[0].cells[1] == "*4 Way Picnic Table"
+    assert "—" not in _wide(parsed)[0].cells[1]
+
+
+def test_ponvue_prints_a_negative_adjustment_as_its_own_row():
+    rows = [
+        ["Item No.", "", "", "Wholesale Std.", "Retail Standard"],
+        ["NB-1", "Discount For No Bowl", "", -P],
+        ["UT-1", "Umbrella Tightener", "", float(E)],
+    ]
+    parsed = parse_ponvue_rows(rows, 2.7)
+    assert not any(
+        row.kind == RowKind.SUBHEAD and "Discount" in row.cells[0] for row in parsed
+    )
+    disc = next(row.cells for row in _wide(parsed) if row.cells[0] == "NB-1")
+    retail = retail_from_amount(-P, 2.7)
+    assert disc[1] == f"Discount For No Bowl: -${abs(retail):,}"
+    assert disc[2] == ""
+    tight = next(row.cells for row in _wide(parsed) if row.cells[0] == "UT-1")
+    assert tight[1] == "Umbrella Tightener"
+
+
+def test_ponvue_keeps_miscellaneous_and_strips_page_and_trucking():
+    rows = [
+        ["Item No.", "", "", "Wholesale Std.", "Retail Standard"],
+        ["AA", "Alpine A1", "Page 6", float(A)],
+        ["AFP", "Alpine Fun Park", "Page 8", float(B)],
+        ["SC", "Summit Climber", "Page 4", float(C)],
+        ["S360", "*Summit 360", "Page 2", float(D)],
+        ["KK", "Kings Kastle", "Page 12", float(E)],
+        ["KC", "Kings Challenger", "Page 14", float(F)],
+        ["9994", "Alpine Set-Up", "(TRUCKING NOT INCLUDED)", float(G)],
+        ["9995", "KK or KC Set-Up", "(TRUCKING NOT INCLUDED)", float(H)],
+        ["9997", "*Summit 360 Set-Up", "(TRUCKING NOT INCLUDED)", float(I)],
+        ["KKINST", "KK border installed (TRUCKING NOT INCLUDED)", "", float(J)],
+        ["KCINST", "KC border installed (TRUCKING NOT INCLUDED)", "", float(K)],
+        ["9990", "Set-up Trucking One-Way", "Per Mile From Richmond, IN", float(L)],
+        ["WHOLESALE/SUGGESTED RETAIL PRICING 2026-B 2/17/2026\nMiscellaneous"],
+        ["Item No.", "", "", "Wholesale Std.", "Retail Standard"],
+        ["CF-1", "Sample coffee table", "", float(M)],
+    ]
+    parsed = parse_ponvue_rows(rows, 2.7)
+    blob = _blob(parsed)
+    assert "Page " not in blob
+    assert "TRUCKING" not in blob
+    assert "9990" not in blob
+    assert "Richmond" not in blob
+    assert "wholesale" not in blob.casefold()
+    names = [row.cells[1] for row in _wide(parsed)]
+    assert names[:6] == [
+        "Alpine A1",
+        "Alpine Fun Park",
+        "Summit Climber",
+        "*Summit 360",
+        "Kings Kastle",
+        "Kings Challenger",
+    ]
+    assert "Alpine Set-Up" in names
+    assert "KK border installed" in names
+    assert "KC border installed" in names
+    assert any(row.kind == RowKind.SUBHEAD and row.cells[0] == "Miscellaneous" for row in parsed)
+    assert any(row.cells[0] == "CF-1" for row in _wide(parsed))
 
 
 def test_infer_dates_prefer_printed_days_over_filename_stamps(tmp_path):
@@ -563,6 +683,36 @@ def test_pack_confirms_wholesale_and_row_counts():
         assert viztech_forbidden(result.rows) == []
         blob = _blob(result.rows)
         assert not re.search(r"\b(?:wholesale|dealers?|costs?|viztech|password)\b", blob, re.I)
+        if name == "Premier Woodcraft":
+            headers = [
+                " ".join(row.cells)
+                for row in result.rows
+                if row.kind == RowKind.WIDE and row.cells[0] == "Item"
+            ]
+            assert headers
+            assert all("Cherry" not in header for header in headers)
+            assert "prime walnut" not in blob.casefold()
+            assert "use column price of whatever wood species is used on top" in blob.casefold()
+            assert "page 2" not in blob.casefold()
+            assert "See Product Options" in blob
+            assert "Add 15%" in blob and "Add 12%" in blob and "Add 22%" in blob
+        if name == "PonVue Creations":
+            assert any(
+                row.kind == RowKind.SUBHEAD and row.cells[0] == "Miscellaneous" for row in result.rows
+            )
+            way = next(row.cells for row in _wide(result.rows) if row.cells[0] == "5970")
+            assert way[1] == "*4 Way Picnic Table"
+            assert "Page " not in blob
+            assert "TRUCKING" not in blob
+            assert not any(row.cells[0] == "9990" for row in _wide(result.rows))
+            disc = next(row.cells for row in _wide(result.rows) if row.cells[0] == "5029")
+            assert disc[1].startswith("Discount For No Bowl: -$")
+            assert not any(
+                row.kind == RowKind.SUBHEAD and row.cells[0] == "Discount For No Bowl"
+                for row in result.rows
+            )
+        if name == "Preferred Furnishings":
+            assert "Master" not in blob
 
 
 def test_committed_pdf_text_matches_parser_regen(tmp_path):

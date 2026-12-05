@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from datetime import date as _date_cls
-from decimal import Decimal, ROUND_UP
+from decimal import Decimal, ROUND_HALF_UP, ROUND_UP
 from pathlib import Path
 
 import openpyxl
@@ -75,8 +75,11 @@ BASIS_NOTES = {
     ),
     "Premier Woodcraft": (
         "Instructions say a 100% markup is wholesale, and the workbook markup "
-        "is 1. Finished prices are the stored bases. The other wood group is "
-        "that base times a per-column factor other than 1 and is not used."
+        "is 1. Finished prices are the stored bases. The second Finished "
+        "column is published only from cached cell values. This pack has "
+        "formulas there and no cache, so that column is omitted and is not "
+        "computed from the first finished column. A note that adds a percent "
+        "onto another wood is omitted with it."
     ),
 }
 
@@ -113,9 +116,18 @@ _PRICE_LIST_LINE_RE = re.compile(
     r"price\s*list|prices?\s+effective|table\s+of\s+contents",
     re.I,
 )
-_COLUMN_PRICE_CLAUSE_RE = re.compile(
-    r"(?i)\s*[-–:]?\s*use column price of whatever wood species is used on top\.?",
+_SEE_PAGE_RE = re.compile(r"\bsee\s+page\s+\d+\b", re.I)
+_PAGE_CELL_RE = re.compile(r"^page\s+\d+$", re.I)
+_PAGE_TOKEN_RE = re.compile(r"\s*\bpage\s+\d+\b", re.I)
+_TRUCKING_PAREN_RE = re.compile(r"\(\s*trucking\s+not\s+included\s*\)", re.I)
+_MILEAGE_RE = re.compile(r"\bper\s+mile\b", re.I)
+_TRUCKING_WORD_RE = re.compile(r"\btrucking\b", re.I)
+_DERIVED_WOOD_NOTE_RE = re.compile(
+    r"prime\s+walnut\b.*\badd\s+\d+\s*%\s+to\b"
+    r"|\badd\s+\d+\s*%\s+to\b(?:\s+\w+\.?){0,6}\s+walnut\b",
+    re.I,
 )
+_BARE_WAY_RE = re.compile(r"\d{1,5}\s+ways?", re.I)
 _ONE = Decimal("1")
 _FACTOR_DUST = Decimal("0.0000001")
 
@@ -171,6 +183,70 @@ def _as_text(value: object) -> str:
 
 def _factor_is_one(factor: Decimal) -> bool:
     return abs(factor - _ONE) <= _FACTOR_DUST
+
+
+def _without_pricing_banner(text: str) -> str:
+    """Drop a pricing banner and keep a heading that shares the cell."""
+    cleaned = re.sub(
+        r"wholesale\s*/\s*suggested\s+retail\s+pricing"
+        r"(?:\s+\d{4}\s*-\s*[A-Za-z])?"
+        r"(?:\s+\d{1,2}\s*[/-]\s*\d{1,2}\s*[/-]\s*\d{2,4})?",
+        " ",
+        text,
+        flags=re.I,
+    )
+    cleaned = re.sub(r"suggested\s+retail\s+pricing", " ", cleaned, flags=re.I)
+    return re.sub(r"\s+", " ", cleaned).strip(" ,;/-")
+
+
+def _is_street_text(text: str) -> bool:
+    """Address line. A bare number plus Way is a product name, not a street."""
+    for match in STREET_LINE_RE.finditer(text or ""):
+        if _BARE_WAY_RE.fullmatch(match.group(0).strip()):
+            continue
+        return True
+    return False
+
+
+def _is_derived_wood_note(text: str) -> bool:
+    return bool(_DERIVED_WOOD_NOTE_RE.search(text or ""))
+
+
+def _percent_addon(amount: object) -> str | None:
+    """Options below 1 are percent add-ons. They are not multiplied."""
+    if not _positive(amount):
+        return None
+    value = Decimal(str(amount))
+    if value >= _ONE:
+        return None
+    pct = (value * Decimal("100")).to_integral_value(rounding=ROUND_HALF_UP)
+    return f"Add {int(pct)}%"
+
+
+def _shown_money(amount: object, multiplier: float) -> str:
+    if not _is_number(amount) or Decimal(str(amount)) == 0:
+        return ""
+    retail = retail_from_amount(amount, multiplier)
+    if retail == 0:
+        return ""
+    if retail < 0:
+        return f"-${abs(retail):,}"
+    return f"${retail:,}"
+
+
+def _mileage_trucking(row: list) -> bool:
+    blob = " ".join(_as_text(cell) for cell in row[:4])
+    return bool(_TRUCKING_WORD_RE.search(blob) and _MILEAGE_RE.search(blob))
+
+
+def _ponvue_desc(text: str, multiplier: float) -> str:
+    cleaned = customer_text(text, multiplier)
+    if not cleaned:
+        return ""
+    if _PAGE_CELL_RE.match(cleaned.strip()):
+        return ""
+    cleaned = _PAGE_TOKEN_RE.sub("", cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
 
 
 def _mmddyyyy_suffix(path: Path) -> _date_cls | None:
@@ -258,9 +334,11 @@ def customer_text(text: str, multiplier: float) -> str:
     raw = clean_pdf_plain_text(str(text)).replace("\n", " ")
     raw = raw.replace("\u2019", "'").replace("\u2018", "'").replace("\u202f", " ")
     raw = re.sub(r"\s+", " ", raw).strip()
+    raw = _without_pricing_banner(raw)
+    raw = _SEE_PAGE_RE.sub("See Product Options", raw)
+    raw = re.sub(r"\s+", " ", raw).strip(" ,;/-")
     if not raw or _WHOLESALE_BANNER_RE.search(raw) or _PRICE_LIST_LINE_RE.search(raw):
         return ""
-    raw = _COLUMN_PRICE_CLAUSE_RE.sub("", raw).strip(" ,;/-")
     cleaned = drop_unfinished_note_text(raw)
     if not cleaned:
         return ""
@@ -284,7 +362,7 @@ def customer_text(text: str, multiplier: float) -> str:
         or ZIP_STATE_RE.search(cleaned)
         or EMAIL_RE.search(cleaned)
         or PHONE_NUMBER_RE.search(cleaned)
-        or STREET_LINE_RE.search(cleaned)
+        or _is_street_text(cleaned)
         or re.search(r"\b\d{2,5}\s+(?:[NSEW]\.?\s+)+\d+\b", cleaned, re.I)
     ):
         return ""
@@ -292,6 +370,7 @@ def customer_text(text: str, multiplier: float) -> str:
     cleaned = re.sub(r"wholesale", "", cleaned, flags=re.I)
     cleaned = re.sub(r"preferred\s+dealer", "", cleaned, flags=re.I)
     cleaned = re.sub(r"dealers?", "", cleaned, flags=re.I)
+    cleaned = _TRUCKING_PAREN_RE.sub("", cleaned)
     cleaned = re.sub(r"\(\s*\)", "", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
     if not cleaned or is_dealer_terms_text(cleaned):
@@ -343,7 +422,14 @@ def _merge_paths(paths: list[Path], *, builder_name: str, multiplier: float, par
                 else "could not confirm wholesale; multiplier not applied"
             )
             warnings.append(reason)
-        all_rows.append(ProcessedRow(RowKind.SECTION, [section_title_from_path(path)]))
+        section = section_title_from_path(path)
+        if (
+            normalize_builder_name(builder_name).casefold() == "preferred furnishings"
+            and section.casefold() == "master"
+        ):
+            # The hidden sheet is named Master. The table title is Price list.
+            section = "Price list"
+        all_rows.append(ProcessedRow(RowKind.SECTION, [section]))
         parsed = parse_file(path, applied)
         if not parsed:
             warnings.append(f"No rows from {path.name}")
@@ -737,7 +823,8 @@ def parse_ponvue_rows(rows: list[list], multiplier: float) -> list[ProcessedRow]
 
     def _emit_note(text: str) -> None:
         nonlocal header_open
-        if _WHOLESALE_BANNER_RE.search(text):
+        text = _without_pricing_banner(text)
+        if not text or _WHOLESALE_BANNER_RE.search(text):
             return
         bit = customer_text(text, multiplier if not using_retail else 1.0)
         if not bit:
@@ -752,11 +839,19 @@ def parse_ponvue_rows(rows: list[list], multiplier: float) -> list[ProcessedRow]
     for row in rows:
         raw_labels = [_as_text(cell) for cell in row]
         folded = [_headerish(cell) for cell in row]
-        if any(label.startswith("wholesale") or label.startswith("retail") for label in folded):
-            ws_cols = [i for i, label in enumerate(folded) if label.startswith("wholesale")]
+
+        def _price_header(label: str) -> bool:
+            if _WHOLESALE_BANNER_RE.search(label) or len(label) > 40:
+                return False
+            return label.startswith("wholesale") or label.startswith("retail")
+
+        if any(_price_header(label) for label in folded):
+            ws_cols = [i for i, label in enumerate(folded) if _price_header(label) and label.startswith("wholesale")]
             retail_only = []
             if not ws_cols:
-                retail_only = [i for i, label in enumerate(folded) if label.startswith("retail")]
+                retail_only = [
+                    i for i, label in enumerate(folded) if _price_header(label) and label.startswith("retail")
+                ]
                 labels = _price_labels([raw_labels[i] for i in retail_only])
                 using_retail = True
             else:
@@ -766,21 +861,36 @@ def parse_ponvue_rows(rows: list[list], multiplier: float) -> list[ProcessedRow]
             continue
         price_cols = retail_only if using_retail else ws_cols
         applied = 1.0 if using_retail else multiplier
-        priced = [i for i in price_cols if i < len(row) and _positive(row[i])]
         code = _as_text(row[0]) if row else ""
+        if code == "9990" or _mileage_trucking(row):
+            continue
+        priced = [
+            i
+            for i in price_cols
+            if i < len(row) and _is_number(row[i]) and Decimal(str(row[i])) != 0
+        ]
         if priced and code and not _ITEM_HDR_RE.match(code):
             desc_bits = []
             for cell in row[1:3]:
                 text = _as_text(cell)
                 if text and not text.startswith("="):
-                    cleaned = customer_text(text, applied)
+                    cleaned = _ponvue_desc(text, applied)
                     if cleaned:
                         desc_bits.append(cleaned)
             desc = " ".join(bit for bit in desc_bits if bit).strip()
             shown = []
             for col in price_cols:
                 raw = row[col] if col < len(row) else None
-                shown.append(_money(raw, applied) if _positive(raw) else "")
+                shown.append(_shown_money(raw, applied) if _is_number(raw) else "")
+            if not any(shown):
+                continue
+            # A negative amount does not match the table price pattern, so a
+            # row of them is treated as a header and the label wraps one word
+            # per line. Keep the signed amount on the description instead.
+            if all(not cell or cell.startswith("-") for cell in shown):
+                bits = [cell for cell in shown if cell]
+                desc = f"{desc}: {' / '.join(bits)}".strip(": ")
+                shown = ["" for _ in shown]
             if not header_open:
                 out.append(ProcessedRow(RowKind.WIDE, ["Item", "Description", *labels]))
                 header_open = True
@@ -901,7 +1011,7 @@ def parse_preferred_prices(
         if (
             is_builder_contact_text(joined)
             or PHONE_NUMBER_RE.search(joined)
-            or STREET_LINE_RE.search(joined)
+            or _is_street_text(joined)
             or ZIP_STATE_RE.search(joined)
         ):
             continue
@@ -1006,8 +1116,10 @@ def _parse_premier_options(rows: list[list], multiplier: float, seen: set[str]) 
     out: list[ProcessedRow] = []
 
     def _emit(text: str, kind: str = "auto") -> None:
+        if _is_derived_wood_note(text):
+            return
         bit = customer_text(text, multiplier)
-        if not bit:
+        if not bit or _is_derived_wood_note(bit):
             return
         key = bit.casefold()
         if key in seen:
@@ -1023,15 +1135,27 @@ def _parse_premier_options(rows: list[list], multiplier: float, seen: set[str]) 
         if joined and (
             is_builder_contact_text(joined)
             or PHONE_NUMBER_RE.search(joined)
-            or STREET_LINE_RE.search(joined)
+            or _is_street_text(joined)
             or EMAIL_RE.search(joined)
         ):
             continue
         label = _as_text(row[0]) if row else ""
-        if not label:
+        if not label or _is_derived_wood_note(label):
             continue
         price = row[2] if len(row) > 2 else None
         unit = _as_text(row[3]) if len(row) > 3 else ""
+        addon = _percent_addon(price)
+        if addon:
+            label_clean = customer_text(label, multiplier).rstrip(".")
+            if not label_clean:
+                continue
+            line = f"{label_clean}: {addon}"
+            key = line.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(ProcessedRow(RowKind.PROSE, [line]))
+            continue
         if _positive(price):
             label_clean = customer_text(label, multiplier)
             if not label_clean:
@@ -1051,7 +1175,39 @@ def _parse_premier_options(rows: list[list], multiplier: float, seen: set[str]) 
             _emit(f"{label} - {price}")
             continue
         _emit(label)
+    if out and not any(
+        row.kind == RowKind.SUBHEAD and row.cells[:1] == ["Product Options"] for row in out
+    ):
+        out.insert(0, ProcessedRow(RowKind.SUBHEAD, ["Product Options"]))
     return out
+
+
+def _cached_amount(cache_rows: list[list] | None, row: int, col: int) -> Decimal | None:
+    if not cache_rows:
+        return None
+    raw = _cell(cache_rows, row, col)
+    if isinstance(raw, str) or not _positive(raw):
+        return None
+    return Decimal(str(raw))
+
+
+def _published_finished(
+    rows: list[list],
+    cache_rows: list[list] | None,
+    row: int,
+    col: int,
+    factors: dict[int, Decimal],
+) -> Decimal | None:
+    """Wholesale for one finished cell.
+
+    A chain that applies a species factor other than 1 is not a price.
+    A cached number on that cell is the published amount. It is not
+    recomputed from another column.
+    """
+    resolved = _resolve_chain(rows, row, col, factors)
+    if resolved is not None and not resolved[1] and resolved[0] > 0:
+        return resolved[0]
+    return _cached_amount(cache_rows, row, col)
 
 
 def _parse_premier_sheet(
@@ -1060,6 +1216,7 @@ def _parse_premier_sheet(
     factors: dict[int, Decimal],
     multiplier: float,
     seen: set[str],
+    cache_rows: list[list] | None = None,
 ) -> list[ProcessedRow]:
     finished_cols: list[int] = []
     labels: list[str] = []
@@ -1088,14 +1245,12 @@ def _parse_premier_sheet(
             for col, cell in enumerate(row, start=1):
                 if _as_text(cell).casefold() != "finished":
                     continue
-                derived = False
+                published = False
                 for later in range(index + 1, len(rows)):
-                    probe = _resolve_chain(rows, later + 1, col, factors)
-                    if probe is None:
-                        continue
-                    derived = probe[1]
-                    break
-                if derived:
+                    if _published_finished(rows, cache_rows, later + 1, col, factors) is not None:
+                        published = True
+                        break
+                if not published:
                     continue
                 above = _cell(rows, index, col)  # previous row, 1-based index == previous
                 raw_above = above if isinstance(above, str) else _as_text(above)
@@ -1109,11 +1264,11 @@ def _parse_premier_sheet(
             prices: list[str] = []
             any_price = False
             for col in finished_cols:
-                resolved = _resolve_chain(rows, index + 1, col, factors)
-                if resolved is None or resolved[1] or resolved[0] <= 0:
+                amount = _published_finished(rows, cache_rows, index + 1, col, factors)
+                if amount is None or amount <= 0:
                     prices.append("")
                     continue
-                prices.append(_money(resolved[0], multiplier))
+                prices.append(_money(amount, multiplier))
                 any_price = True
             if not any_price:
                 if not any(isinstance(cell, str) and cell.startswith("=") for cell in row):
@@ -1157,18 +1312,36 @@ def _parse_premier(path: Path, multiplier: float) -> list[ProcessedRow]:
     try:
         names = {name.casefold(): name for name in wb.sheetnames}
         factors = _markup_factors(wb[names["markup"]]) if "markup" in names else {}
-        seen: set[str] = set()
-        out: list[ProcessedRow] = []
-        if "product options" in names:
-            out.extend(_parse_premier_options(_sheet_matrix(wb[names["product options"]]), multiplier, seen))
-        skip = {"instructions", "markup", "index", "product options"}
-        for name in wb.sheetnames:
-            if name.casefold() in skip:
-                continue
-            out.extend(
-                _parse_premier_sheet(name, _sheet_matrix(wb[name]), factors, multiplier, seen)
-            )
-        return out
+        cached = openpyxl.load_workbook(path, data_only=True)
+        try:
+            seen: set[str] = set()
+            out: list[ProcessedRow] = []
+            if "product options" in names:
+                out.extend(
+                    _parse_premier_options(
+                        _sheet_matrix(wb[names["product options"]]), multiplier, seen
+                    )
+                )
+            skip = {"instructions", "markup", "index", "product options"}
+            for name in wb.sheetnames:
+                if name.casefold() in skip:
+                    continue
+                cache_rows = (
+                    _sheet_matrix(cached[name]) if name in cached.sheetnames else None
+                )
+                out.extend(
+                    _parse_premier_sheet(
+                        name,
+                        _sheet_matrix(wb[name]),
+                        factors,
+                        multiplier,
+                        seen,
+                        cache_rows,
+                    )
+                )
+            return out
+        finally:
+            cached.close()
     finally:
         wb.close()
 
