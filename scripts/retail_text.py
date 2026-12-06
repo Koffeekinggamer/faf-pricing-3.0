@@ -85,7 +85,10 @@ def is_call_for_pricing_cell(value: Any) -> bool:
         return False
     if CALL_FOR_STANDALONE_RE.fullmatch(t):
         return True
-    if CONTACT_NAMED_FOR_RE.search(t) and len(t) < 120 and "$" not in t:
+    # A cell that is only "Contact <shop> for details" is an invite.
+    # A product note that merely contains that phrase is not: the sentence
+    # splitter keeps the product wording.
+    if _named_contact_is_entire_text(t) and "$" not in t:
         return True
     return bool(
         re.fullmatch(
@@ -93,6 +96,15 @@ def is_call_for_pricing_cell(value: Any) -> bool:
             t,
         )
     )
+
+
+def _named_contact_is_entire_text(text: str) -> bool:
+    m = CONTACT_NAMED_FOR_RE.search(text)
+    if not m:
+        return False
+    before = text[: m.start()].strip(" \t,;:-")
+    after = text[m.end() :].strip(" \t,;:-.")
+    return not before and not after
 
 
 def strip_call_for_contact_phrases(text: str) -> str:
@@ -113,7 +125,7 @@ def strip_call_for_contact_phrases(text: str) -> str:
         p = part.strip()
         if not p:
             continue
-        if CONTACT_NAMED_FOR_RE.search(p) or re.search(
+        if _named_contact_is_entire_text(p) or re.search(
             r"(?i)\b(?:call\s+for|contact\s+us\b|contact\s+\w+\s+for\b)", p
         ):
             continue

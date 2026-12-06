@@ -47,7 +47,9 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-    "pdf_table_layout.py": "91f2dbd348a836da236452dd15b3dded7c32491dbff3011fba05d6fa634fbcde",
+    # Re-pinned: a price column is not shrunk below the width of its price,
+    # so a long retail amount stays on one line.
+    "pdf_table_layout.py": "cb340977177f840fdbdb5249f2c63a13256739ec2522ab314a78a0b0635bd5b9",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of
@@ -56,7 +58,9 @@ SHARED_SCRIPT_SHA256 = {
     # Re-pinned again for the day20261203 dispatch hook only.
     # Re-pinned again for the day20261204 dispatch hook only.
     # Re-pinned again for the day20261205 dispatch hook only.
-    "viztech_book.py": "ed8e2299867e03c57238579a64742bdbd48832927e8e24b9e0ba836b5d69fd19",
+    # Re-pinned: a short header that packs Unf and Fin into one cell is the
+    # unfinished column, so Hillside Frontier keeps the finished oak price.
+    "viztech_book.py": "9bd841fc91a05a3ccf5cbcf2b15cb5dc9f3d629c158a91b3a257277c353051f9",
 }
 
 # Builders added after Rainbow Bedding. Stripped alongside Rainbow so the
@@ -108,8 +112,10 @@ DAY20261205_PDFS = (
 # entry removed, re-serialized via the shared save_* helpers — i.e. `main`
 # as of the Viztech day20261202 merge (Nisley Cabinet LLC added upstream of
 # this branch), before Rainbow Bedding existed.
+# Re-pinned: Forks, Troyer, Lamb, J&R, Hillside, and Hogback footer dates
+# moved to 2026-12-06 when those retail PDFs were rebuilt. List dates unchanged.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "869401e3c591bb4d1758988e21edaa7ed70cdf6d1b34f5b40220e3d0bf9f893c"
+    "a546f19f4604ca046c9fd0a9eee5ab171bcf6ef92c155fff3a1a8aa31093ab4c"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
@@ -122,7 +128,9 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned after Maple Lane Woodshop was regenerated so eighths fractions
 # are drawn from DejaVu instead of a ZapfDingbats box. Later day-pack PDFs
 # stay outside this hash.
-OTHER_PDFS_SHA256 = "3fe97b3d3b9223b1e78d6a1bd5edbb86f28af2f6ce8b067dda293e873d8efc74"
+# Re-pinned after Forks, Troyer, Lamb, J&R, Hillside, and Hogback were
+# rebuilt so the glyph fallback and finished-only prices are in the PDFs.
+OTHER_PDFS_SHA256 = "5b2ef3643d6923a6f52bdba5e6fb231ad17016ad4c4754a319223fce45da9f7c"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
