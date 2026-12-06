@@ -59,7 +59,8 @@ def _format_updated(iso_date: str) -> str:
 def _p(text: str, style: ParagraphStyle) -> Paragraph:
     plain = clean_pdf_plain_text(text)
     assert_no_approx(plain)
-    return Paragraph(escape_for_paragraph_markup(plain), style)
+    bold = "Bold" in (style.fontName or "")
+    return Paragraph(escape_for_paragraph_markup(plain, bold=bold), style)
 
 
 def _prose_flowables(cells: list, body: ParagraphStyle) -> list:

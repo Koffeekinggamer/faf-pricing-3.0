@@ -7,7 +7,7 @@ from scripts.dealer_terms import (
 
 
 def test_drops_builder_contact_block():
-    t = "Nathan Miller Family 6470 Township Road 603 PHONE: 330-279-2102 FAX: 844-415-1713"
+    t = "Nathan Miller Family 6470 Township Road 603 PHONE: 555-0100 FAX: 555-0101"
     assert is_builder_contact_text(t)
     assert is_dealer_terms_text(t)
 
@@ -24,12 +24,21 @@ def test_drops_past_due_invoice_terms():
 
 
 def test_phone_label_accepts_hash_or_paren_and_skips_item_codes():
-    for sample in ("PH# (330) 279-9046", "PH (260)593-1200"):
+    for sample in ("PH# (555) 555-0100", "PH (555)555-0101"):
         assert PHONE_LABEL_RE.search(sample)
         assert is_builder_contact_text(sample)
         assert is_dealer_terms_text(sample)
         assert "phone" in find_customer_forbidden_in_text(sample)
-    for sample in ("TEL", "–PH", "TEL Telephone"):
+    for sample in ("TEL", "–PH", "LE1422PH", "ph", "TEL Telephone"):
         assert PHONE_LABEL_RE.search(sample) is None
         assert not is_builder_contact_text(sample)
         assert "phone" not in find_customer_forbidden_in_text(sample)
+
+
+def test_short_phone_label_accepts_sign_or_extension_before_a_digit():
+    for sample in ("Ph - 330-555-0100", "Tel +1 555 0100", "ph x123", "PH-555-0102"):
+        assert PHONE_LABEL_RE.search(sample)
+        assert is_builder_contact_text(sample)
+        assert "phone" in find_customer_forbidden_in_text(sample)
+    assert PHONE_LABEL_RE.search("Ph - call") is None
+    assert PHONE_LABEL_RE.search("ph x") is None

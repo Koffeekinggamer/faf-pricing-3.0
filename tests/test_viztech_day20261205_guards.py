@@ -170,8 +170,8 @@ def test_customer_text_strips_dealer_language():
     assert PHONE_LABEL_RE.search("TEL Telephone") is None
     assert PHONE_LABEL_RE.search("–PH") is None
     assert not is_builder_contact_text("–PH")
-    assert is_builder_contact_text("PH# (330) 279-9046")
-    assert is_builder_contact_text("PH (260)593-1200")
+    assert is_builder_contact_text("PH# (555) 555-0100")
+    assert is_builder_contact_text("PH (555)555-0101")
     assert is_builder_contact_text("Tel: 330-555-0100")
 
 
