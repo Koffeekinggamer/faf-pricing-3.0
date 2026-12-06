@@ -119,7 +119,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # day20261202 builder (Nisley Cabinet LLC) merged in from main), sorted by
 # filename, filename+bytes concatenated then hashed — before
 # Rainbow_Bedding.pdf.
-OTHER_PDFS_SHA256 = "fcbb0325492a37273ef418bc4a886cf70f5542f2db98e1c44b9133263a4c70bd"
+# Re-pinned after Maple Lane Woodshop was regenerated so eighths fractions
+# are drawn from DejaVu instead of a ZapfDingbats box. Later day-pack PDFs
+# stay outside this hash.
+OTHER_PDFS_SHA256 = "3fe97b3d3b9223b1e78d6a1bd5edbb86f28af2f6ce8b067dda293e873d8efc74"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
