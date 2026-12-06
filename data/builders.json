@@ -636,6 +636,25 @@
     "price_list_date": "2026-10-19"
   },
   {
+    "name": "Prestige Furniture",
+    "pdf": "sheets/Prestige_Furniture.pdf",
+    "updated": "2026-12-06",
+    "note": "Nov 25, 2026 update had no price changes; Rustic Walnut added.",
+    "price_list_date": "2026-11-23"
+  },
+  {
+    "name": "Quad M Rustics",
+    "pdf": "sheets/Quad_M_Rustics.pdf",
+    "updated": "2026-12-06",
+    "price_list_date": "2026-04-01"
+  },
+  {
+    "name": "Quality Fabrications",
+    "pdf": "sheets/Quality_Fabrications.pdf",
+    "updated": "2026-12-06",
+    "price_list_date": "2026-06-01"
+  },
+  {
     "name": "Rainbow Bedding",
     "pdf": "sheets/Rainbow_Bedding.pdf",
     "updated": "2026-12-01",
@@ -651,6 +670,12 @@
     "pdf": "sheets/RH_Yoder.pdf",
     "updated": "2026-11-27",
     "price_list_date": "2026-11-27"
+  },
+  {
+    "name": "Rock Country Furniture",
+    "pdf": "sheets/Rock_Country_Furniture.pdf",
+    "updated": "2026-12-06",
+    "price_list_date": "2026-01-01"
   },
   {
     "name": "Smith Brothers",
