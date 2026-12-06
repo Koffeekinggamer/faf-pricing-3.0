@@ -122,3 +122,29 @@ def test_built_pdf_draws_eighths_and_leaves_prices(tmp_path: Path):
     assert "622 Acorn" in text
     assert "\uf074" not in text
     assert "Coffee" in text or "Co\ufb00ee" in text
+
+
+def test_squeezed_price_column_keeps_the_full_amount(tmp_path: Path):
+    """A wide grid may shrink, but a price is never wrapped after the comma."""
+    import pdfplumber
+
+    price = "$12,346"
+    body = ["ZZ-GRID", "Sample case"] + [price] * 16
+    out = tmp_path / "wide-prices.pdf"
+    build_retail_pdf_processed(
+        [
+            ProcessedRow(RowKind.TITLE, ["Wide prices"]),
+            ProcessedRow(RowKind.WIDE, body),
+        ],
+        builder_name="Wide prices",
+        updated="2026-12-06",
+        output_path=out,
+    )
+    with pdfplumber.open(out) as pdf:
+        words = [
+            w["text"]
+            for page in pdf.pages
+            for w in (page.extract_words() or [])
+        ]
+    assert words.count(price) == 16
+    assert "$12,34" not in words

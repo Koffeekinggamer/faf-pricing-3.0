@@ -60,14 +60,16 @@ CALL_FOR_CONTACT_EXEMPT_PDFS = frozenset(
         "Heritage_Wood_Designs.pdf",
         "Indian_Trail_Furniture.pdf",
         "JF_Hardwood_Designs.pdf",
-        "J_Troyer_and_Co.pdf",
         "Millcraft.pdf",
         "Smith_Brothers.pdf",
         "Townline_Furniture.pdf",
     }
 )
 
-CUSTOMER_WORDING_RE = re.compile(r"call for|contact|wholesale|dealer", re.I)
+CUSTOMER_WORDING_RE = re.compile(
+    r"call for|contact|wholesale|dealer|mark-?up",
+    re.I,
+)
 
 # Bare decimal after Add (e.g. "Add 0.04" instead of "Add 4%").
 BARE_DECIMAL_ADD_RE = re.compile(r"(?i)\bAdd\s+0\.\d+\b")
@@ -152,7 +154,7 @@ def find_customer_contact_in_pdf(pdf_path: Path) -> list[str]:
 
 
 def find_call_for_contact_wording(pdf_path: Path) -> list[str]:
-    """Fail when PDF text matches /call for|contact|wholesale|dealer/i."""
+    """Fail when PDF text matches call-for, contact, wholesale, dealer, or markup."""
     if pdf_path.name in QUALITY_EXEMPT_PDFS or pdf_path.name in CALL_FOR_CONTACT_EXEMPT_PDFS:
         return []
     issues: list[str] = []

@@ -49,7 +49,8 @@ def _transform_finished_row(
         if j >= len(row):
             continue
         v = row[j]
-        if _is_wholesale_price(v):
+        # This loop only reads columns already chosen as finished prices.
+        if _is_wholesale_price(v, allow_yearish=True):
             retail = retail_price_cell(v, multiplier)
             cells.append(retail)
             got = True
@@ -87,8 +88,12 @@ def process_finished_wholesale_sheet(
         if not joined:
             continue
         first = _cell_str(row[0]) if row else ""
+        # Finished-column wholesales may sit in 2015–2035 (a year filter
+        # would drop them). Other cells still reject year-like numbers.
+        finished_set = set(finished_cols)
         is_price_row = bool(sku_re.match(first)) and any(
-            _is_wholesale_price(c) for c in row
+            _is_wholesale_price(c, allow_yearish=j in finished_set)
+            for j, c in enumerate(row)
         )
         if is_price_row:
             if any(pat.search(joined) for pat in drop_patterns):

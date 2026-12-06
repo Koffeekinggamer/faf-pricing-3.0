@@ -59,6 +59,38 @@ def test_indian_trail_pdf_spot():
     assert "ITAB-032-T-CB" in full and "$3,141" in full
 
 
+def test_jr_drops_meta_and_keeps_yearish_finished_price(tmp_path):
+    """Meta lines and fin-cost notes stay out; a 2017 finished wholesale is kept."""
+    from openpyxl import Workbook
+
+    from scripts.pricing_lib import retail_whole_dollar
+
+    path = tmp_path / "jr_synth.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "2025 Price List markup"
+    ws.append(["Custom orders take 3-4 weeks"])
+    ws.append(["enter", "markup", "below"])
+    ws.append(["Sample tray option - add $9 [fin. cost $7]"])
+    row = [None] * 14
+    row[0] = "JRZZ-017"
+    row[1] = "Sample wardrobe"
+    row[11] = 2017
+    ws.append(row)
+    wb.save(path)
+    wb.close()
+
+    res = process_jr_woodworking_workbook(path, multiplier=2.7)
+    text = "\n".join(" ".join(str(c) for c in pr.cells) for pr in res.rows)
+    assert "Custom orders take" not in text
+    assert "fin. cost" not in text.lower()
+    assert "markup" not in text.lower()
+    assert "Sample tray option" in text
+    assert f"${retail_whole_dollar(9, 2.7):,}" in text
+    assert "JRZZ-017" in text
+    assert f"${retail_whole_dollar(2017, 2.7):,}" in text
+
+
 @pytest.mark.skipif(not JR_PDF.is_file(), reason="J&R PDF not built")
 def test_jr_pdf_spot():
     import pdfplumber

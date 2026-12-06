@@ -20,6 +20,82 @@ DEALER_RE = re.compile(
     re.I,
 )
 WHOLESALE_TITLE_RE = re.compile(r"^\s*2026\s+wholesale", re.I)
+_FINISH_COST_CELL = re.compile(r"estimated\s+finishing\s+cost", re.I)
+_BARE_UNF = re.compile(r"unfinished(?:\s+price)?", re.I)
+_BARE_FIN = re.compile(r"finished(?:\s+price)?", re.I)
+_SPECIES_RE = re.compile(
+    r"\b(?:oak|cherry|maple|hickory|walnut|qswo|elm)\b",
+    re.I,
+)
+
+
+class _LambLayout:
+    """Columns to omit: unfinished bands and estimated finishing cost."""
+
+    def __init__(self) -> None:
+        self.skip: set[int] = set()
+        # Seating prices share wood columns; the row label says which.
+        self.drop_unfinished_label_rows = False
+
+
+def _flat_cell(value: Any) -> str:
+    return re.sub(r"\s+", " ", _cell_str(value)).strip()
+
+
+def _is_finish_cost_cell(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    flat = _flat_cell(value)
+    return len(flat) < 48 and bool(_FINISH_COST_CELL.search(flat))
+
+
+def _is_species_header(value: Any) -> bool:
+    if not isinstance(value, str) or "\n" not in value:
+        return False
+    flat = _flat_cell(value)
+    if len(flat) > 160 or re.search(r"\b(?:add|price|item|cost)\b", flat, re.I):
+        return False
+    return bool(_SPECIES_RE.search(flat))
+
+
+def _layout_from_header(row: list) -> _LambLayout | None:
+    """Detect a finished-only band from a header row. None means no change."""
+    unf = [
+        j
+        for j, c in enumerate(row)
+        if isinstance(c, str) and _BARE_UNF.fullmatch(_flat_cell(c))
+    ]
+    fin = [
+        j
+        for j, c in enumerate(row)
+        if isinstance(c, str) and _BARE_FIN.fullmatch(_flat_cell(c))
+    ]
+    cost = [j for j, c in enumerate(row) if _is_finish_cost_cell(c)]
+    species = [j for j, c in enumerate(row) if _is_species_header(c)]
+    if unf and fin and min(fin) > min(unf):
+        layout = _LambLayout()
+        layout.skip = set(range(min(unf), min(fin))) | set(cost)
+        return layout
+    if cost and species:
+        left = [j for j in species if j < min(cost)]
+        right = [j for j in species if j > max(cost)]
+        if left and right:
+            layout = _LambLayout()
+            layout.skip = set(range(min(left), max(cost) + 1))
+            return layout
+        if right and not left:
+            layout = _LambLayout()
+            layout.skip = set(cost)
+            layout.drop_unfinished_label_rows = True
+            return layout
+    return None
+
+
+def _row_labeled_unfinished(row: list) -> bool:
+    return any(
+        isinstance(c, str) and re.fullmatch(r"unfinished", _flat_cell(c), re.I)
+        for c in row
+    )
 
 
 def is_lamb_workbook(path: Path) -> bool:
@@ -94,13 +170,21 @@ def _format_non_price_number(val: float | int) -> str:
     return _cell_str(val)
 
 
-def _transform_row(row: list, multiplier: float) -> list[str]:
+def _transform_row(
+    row: list, multiplier: float, layout: _LambLayout | None = None
+) -> list[str]:
+    layout = layout or _LambLayout()
+    drop_prices = layout.drop_unfinished_label_rows and _row_labeled_unfinished(row)
     width = _max_used_col(row)
     out: list[str] = []
     for j in range(width + 1):
+        if j in layout.skip:
+            continue
         c = row[j] if j < len(row) else None
         if isinstance(c, (int, float)) and not isinstance(c, bool):
-            if _is_price_cell(row, j, c):
+            if drop_prices:
+                out.append("")
+            elif _is_price_cell(row, j, c):
                 out.append(retail_price_cell(c, multiplier))
             elif c in (0.1, 0.5):
                 out.append(_format_non_price_number(c))
@@ -130,8 +214,12 @@ def _load_wholesale_rows(path: Path) -> list[list]:
 def process_lamb_workbook(path: Path, *, multiplier: float) -> list[ProcessedRow]:
     rows = _load_wholesale_rows(path)
     out: list[ProcessedRow] = [ProcessedRow(RowKind.TITLE, [DOC_TITLE])]
+    layout = _LambLayout()
 
     for row in rows:
+        header_layout = _layout_from_header(row)
+        if header_layout is not None:
+            layout = header_layout
         if row_is_blank(row):
             out.append(ProcessedRow(RowKind.BLANK, []))
             continue
@@ -150,7 +238,7 @@ def process_lamb_workbook(path: Path, *, multiplier: float) -> list[ProcessedRow
                 )
             )
             continue
-        cells = _transform_row(row, multiplier)
+        cells = _transform_row(row, multiplier, layout)
         if not cells:
             continue
         if len(cells) == 1 and len(cells[0]) > 120:
