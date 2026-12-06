@@ -13,7 +13,9 @@ _STRIP_TAG_RE = re.compile(r"</?\s*br\s*/?\s*>", re.I)
 
 # Helvetica (WinAnsi) has ¼½¾ but not the other vulgar fractions. Those, and
 # ligatures such as ﬀ, are drawn as a ZapfDingbats black box unless we embed
-# a font that actually contains the glyph.
+# a font that actually contains the glyph. A character the embedded face's
+# cmap does not map (for example a Wingdings private-use mark) is drawn as a
+# space, not as that face's .notdef box.
 _VULGAR_ASCII = {
     "\u2150": "1/7",
     "\u2151": "1/9",
@@ -52,6 +54,8 @@ _FONTS_READY = False
 _FONTS_OK = False
 _WINANSI_ENC: str | None = None
 _WINANSI_OK: dict[str, bool] = {}
+# Code points whose cmap entry is a real glyph (glyph id 0 is .notdef).
+_CMAP_CODES: dict[str, set[int]] = {}
 
 
 def clean_pdf_plain_text(text: str) -> str:
@@ -130,6 +134,59 @@ def glyphs_need_fallback(text: str) -> bool:
     return any(ord(ch) > 127 and not _winansi_ok(ch) for ch in text)
 
 
+def _fallback_font_name(*, bold: bool) -> str:
+    if bold and _bold_font_ready():
+        return "DejaVuSans-Bold"
+    return "DejaVuSans"
+
+
+def _cmap_codes(font_name: str) -> set[int]:
+    cached = _CMAP_CODES.get(font_name)
+    if cached is not None:
+        return cached
+    if not _ensure_glyph_fonts():
+        _CMAP_CODES[font_name] = set()
+        return _CMAP_CODES[font_name]
+    from reportlab.pdfbase.pdfmetrics import getFont
+
+    mapping = getattr(getFont(font_name).face, "charToGlyph", None) or {}
+    codes = {cp for cp, gid in mapping.items() if gid}
+    _CMAP_CODES[font_name] = codes
+    return codes
+
+
+def _draw_runs(text: str, *, bold: bool) -> list[tuple[str, str]]:
+    """Split text into (segment, font) runs.
+
+    ``font`` is ``"base"`` or an embedded face. Characters outside WinAnsi that
+    the embedded cmap does not contain are a space on the base face.
+    """
+    fallback = _fallback_font_name(bold=bold)
+    codes = _cmap_codes(fallback)
+    runs: list[tuple[str, str]] = []
+    buf: list[str] = []
+    current = "base"
+
+    def flush() -> None:
+        if buf:
+            runs.append(("".join(buf), current))
+            buf.clear()
+
+    for ch in text:
+        if not _winansi_ok(ch) and ord(ch) in codes:
+            piece, font = ch, fallback
+        elif _winansi_ok(ch):
+            piece, font = ch, "base"
+        else:
+            piece, font = " ", "base"
+        if font != current:
+            flush()
+            current = font
+        buf.append(piece)
+    flush()
+    return runs
+
+
 def normalize_pdf_glyphs(text: str) -> str:
     """Map glyphs Helvetica cannot draw to ASCII. Used when no fallback font is available.
 
@@ -153,32 +210,22 @@ def normalize_pdf_glyphs(text: str) -> str:
 
 
 def _wrap_missing_glyphs(text: str, *, bold: bool) -> str:
-    font = "DejaVuSans-Bold" if bold else "DejaVuSans"
     out: list[str] = []
-    run: list[str] = []
-
-    def flush() -> None:
-        if not run:
-            return
-        out.append(f'<font name="{font}">{"".join(run)}</font>')
-        run.clear()
-
-    for ch in text:
-        if _winansi_ok(ch):
-            flush()
-            out.append(ch)
+    for segment, font in _draw_runs(text, bold=bold):
+        if font == "base":
+            out.append(segment)
         else:
-            run.append(ch)
-    flush()
+            out.append(f'<font name="{font}">{segment}</font>')
     return "".join(out)
 
 
 def escape_for_paragraph_markup(text: str, *, bold: bool = False) -> str:
     """Escape user text; real newlines become ReportLab line breaks.
 
-    Glyphs outside WinAnsi are drawn from the embedded DejaVu face so vulgar
-    fractions and ligatures are not black boxes. Without that face they become
-    an ASCII fallback such as 1/8.
+    Glyphs outside WinAnsi are drawn from the embedded DejaVu face when that
+    face's cmap contains them, so vulgar fractions and ligatures are not black
+    boxes. A character the cmap does not contain is a space. Without the face
+    files, those characters become an ASCII fallback such as 1/8.
     """
     text = clean_pdf_plain_text(text)
     if glyphs_need_fallback(text):
@@ -220,23 +267,9 @@ def pdf_string_width(text: str, font_name: str, font_size: float) -> float:
         shown = normalize_pdf_glyphs(text) if glyphs_need_fallback(text) else text
         return stringWidth(shown, font_name, font_size)
     bold = "Bold" in (font_name or "") and _bold_font_ready()
-    fallback = "DejaVuSans-Bold" if bold else "DejaVuSans"
     base = font_name or "Helvetica"
     total = 0.0
-    buf: list[str] = []
-    current: str | None = None
-
-    def flush() -> None:
-        nonlocal total
-        if buf and current:
-            total += stringWidth("".join(buf), current, font_size)
-        buf.clear()
-
-    for ch in text:
-        font = fallback if not _winansi_ok(ch) else base
-        if font != current:
-            flush()
-            current = font
-        buf.append(ch)
-    flush()
+    for segment, font in _draw_runs(text, bold=bold):
+        face = base if font == "base" else font
+        total += stringWidth(segment, face, font_size)
     return total
