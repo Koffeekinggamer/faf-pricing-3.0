@@ -737,6 +737,32 @@ def _estimated_finished_band_cols(header_rows: list[list], width: int) -> set[in
     return expanded - unfinished if expanded else set()
 
 
+def _combined_unf_fin_header(text: str) -> bool:
+    """True for a short header that packs Unf and Fin into one cell.
+
+    Hillside Frontier oak uses ``Unf. Fin.`` in the unfinished column; the
+    finished wholesale number is the next column, which has no header of its own.
+    """
+    flat = re.sub(r"\s+", " ", text).strip().lower()
+    if not flat or len(flat) > 40:
+        return False
+    if re.search(r"\b(?:price|cost|add|deduct|and)\b", flat):
+        return False
+    has_unf = bool(re.search(r"\bunf(?:in(?:ished)?)?\.?\b", flat))
+    has_fin = bool(re.search(r"\bfin(?:ished)?\.?\b", flat))
+    return has_unf and has_fin
+
+
+def _is_bare_unf_or_fin_label(text: str) -> bool:
+    return bool(
+        re.fullmatch(
+            r"unf(?:in(?:ished)?)?\.?|fin(?:ished)?\.?",
+            text.strip(),
+            re.I,
+        )
+    )
+
+
 def _finished_price_cols(header_rows: list[list], width: int) -> set[int]:
     unfinished: set[int] = set()
     finished: set[int] = set()
@@ -758,6 +784,11 @@ def _finished_price_cols(header_rows: list[list], width: int) -> set[int]:
                 r"estimated\s+finish(?:ing)?(?:\s+per\s+piece|\s+prices?)", s
             ):
                 # L&N finish-cost helper column — not a wood price
+                continue
+            if _combined_unf_fin_header(s):
+                # Unfinished amount is this column; finished amount is the next.
+                unfinished.add(j)
+                finished.add(j + 1)
                 continue
             if re.fullmatch(r"unf(?:in)?\.?", s) or (
                 re.search(r"\bunfinished\d*\b", s) and not re.search(r"\bfinished\b", s)
@@ -2236,6 +2267,10 @@ def _infer_price_cols(rows: list[list], start: int) -> set[int]:
             if not isinstance(c, str):
                 continue
             s = c.strip().lower()
+            if _combined_unf_fin_header(c):
+                # Combined label sits on the unfinished column (Frontier oak).
+                bad.add(j)
+                continue
             if (
                 s in {"unfinished", "unfin", "unf", "unf."}
                 or re.fullmatch(r"unf(?:in)?\.?", s)
@@ -2561,6 +2596,8 @@ def _process_sheet(
                 continue
             raw = _cell_str(c)
             if re.search(r"\bapprox", raw, re.I):
+                continue
+            if _combined_unf_fin_header(raw) or _is_bare_unf_or_fin_label(raw):
                 continue
             cleaned = sanitize_retail_text(raw, multiplier)
             if cleaned:

@@ -111,34 +111,68 @@ def _natural_col_widths(
     return widths
 
 
+def _price_floors(
+    rows: list[list[str]], font_name: str, font_size: float, *, floor: float
+) -> list[float]:
+    """Minimum column width. A finished price must stay on one line."""
+    ncol = max((len(r) for r in rows), default=0)
+    floors = [floor] * ncol
+    # Left/right cell padding is 3pt each, plus a little slack so the last
+    # digit is not wrapped under the dollar amount.
+    pad = 12
+    for row in rows:
+        for j, cell in enumerate(row):
+            text = (cell or "").strip()
+            if not PRICE_RE.match(text):
+                continue
+            need = pdf_string_width(text, font_name, font_size) + pad
+            floors[j] = max(floors[j], need)
+    return floors
+
+
 def _scale_widths(
     widths: list[float],
     target: float,
     *,
     floor: float,
     protect: int = 0,
+    floors: list[float] | None = None,
 ) -> list[float]:
-    """Scale columns to fit target; optionally protect the first `protect` columns."""
+    """Scale columns to fit target; optionally protect the first `protect` columns.
+
+    Columns are not shrunk below ``floors`` (a price column's floor is the
+    width of its widest price). When those floors cannot fit, the natural
+    widths are returned so the caller splits the table instead of clipping.
+    """
     total = sum(widths)
     if total <= target or total <= 0:
         return widths
-    protected = list(widths[:protect])
-    rest = list(widths[protect:])
-    rest_target = max(target - sum(protected), floor * max(len(rest), 1))
-    if not rest:
+    if floors is None:
+        floors = [floor] * len(widths)
+    elif len(floors) < len(widths):
+        floors = list(floors) + [floor] * (len(widths) - len(floors))
+    protect = min(protect, len(widths))
+    flex = list(range(protect, len(widths)))
+    if not flex:
         return widths
-    rest_total = sum(rest)
-    if rest_total <= rest_target:
+    fixed_sum = sum(widths[:protect])
+    flex_target = target - fixed_sum
+    if flex_target <= 0 or sum(floors[i] for i in flex) > flex_target + 0.01:
         return widths
-    factor = rest_target / rest_total
-    scaled_rest = [max(w * factor, floor) for w in rest]
-    total2 = sum(protected) + sum(scaled_rest)
-    if total2 > target and rest:
-        overflow = total2 - target
-        # Shrink rest a bit more
-        shrink = (sum(scaled_rest) - overflow) / sum(scaled_rest)
-        scaled_rest = [max(w * shrink, floor * 0.9) for w in scaled_rest]
-    return protected + scaled_rest
+    out = list(widths)
+    overflow = sum(out) - target
+    slack = [max(0.0, out[i] - floors[i]) for i in flex]
+    slack_sum = sum(slack)
+    if slack_sum <= 0 or overflow <= 0:
+        return out
+    if overflow >= slack_sum:
+        for i in flex:
+            out[i] = floors[i]
+        return out
+    keep = (slack_sum - overflow) / slack_sum
+    for i, room in zip(flex, slack):
+        out[i] = floors[i] + room * keep
+    return out
 
 
 def _cell_para(text: str, style: ParagraphStyle, *, empty_as_dash: bool = True) -> Paragraph:
@@ -415,8 +449,18 @@ def wide_table_flowables(
         tbl.setStyle(style)
         flow.append(tbl)
 
-    scaled = _scale_widths(widths, usable, floor=0.35 * inch, protect=min(prefix, 2))
-    # Never clip the Description header (Descriptio/n) — measure bold + cell padding
+    price_floors = _price_floors(
+        measure_rows, font_name, font_size, floor=0.35 * inch
+    )
+    scaled = _scale_widths(
+        widths,
+        usable,
+        floor=0.35 * inch,
+        protect=min(prefix, 2),
+        floors=price_floors,
+    )
+    # Never clip the Description header (Descriptio/n) — measure bold + cell padding.
+    # Do not take that width from a price column.
     if prefix >= 2 and len(scaled) > 1:
         desc_min = (
             stringWidth("Description", "Helvetica-Bold", max(font_size, DEFAULT_FONT_PT))
@@ -428,7 +472,8 @@ def wide_table_flowables(
             for j in range(len(scaled) - 1, 1, -1):
                 if deficit <= 0:
                     break
-                take = min(deficit, max(0, scaled[j] - 0.42 * inch))
+                col_floor = price_floors[j] if j < len(price_floors) else 0.42 * inch
+                take = min(deficit, max(0, scaled[j] - col_floor))
                 scaled[j] -= take
                 deficit -= take
     total_scaled = sum(scaled)
@@ -458,11 +503,13 @@ def wide_table_flowables(
         if ci > 0:
             flow.append(Spacer(1, 3))
         sub_rows = [row[:prefix] + row[c0:c1] for row in rows]
+        sub_floors = price_floors[:prefix] + price_floors[c0:c1]
         sub_widths = _scale_widths(
             scaled[:prefix] + scaled[c0:c1],
             usable,
             floor=0.35 * inch,
             protect=min(prefix, 2),
+            floors=sub_floors,
         )
         append_table(sub_rows, sub_widths)
 

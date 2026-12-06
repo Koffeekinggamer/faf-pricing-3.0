@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from scripts.pdf_quality_check import (
+    CUSTOMER_WORDING_RE,
     assert_pdfs_quality,
     find_add_upcharge_issues,
     find_call_for_contact_wording,
@@ -11,6 +12,7 @@ from scripts.pdf_quality_check import (
     find_pdf_markup_artifacts,
     find_text_past_right_margin,
 )
+from scripts.retail_text import sanitize_retail_text
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHEETS = REPO_ROOT / "sheets"
@@ -76,8 +78,16 @@ def test_no_bare_decimal_or_trailing_add_upcharges(pdf_paths: list[Path]) -> Non
     assert not bad, "\n".join(bad[:40])
 
 
+def test_wording_pattern_flags_markup_and_named_contact() -> None:
+    assert CUSTOMER_WORDING_RE.search("Mark-Up")
+    assert CUSTOMER_WORDING_RE.search("sheet markup")
+    assert (
+        sanitize_retail_text("Contact Sample Oakwright & Co for details", 2.7) == ""
+    )
+
+
 def test_no_call_for_contact_wholesale_dealer_wording(pdf_paths: list[Path]) -> None:
-    """Customer PDFs must not match /call for|contact|wholesale|dealer/i."""
+    """Customer PDFs must not match call-for, contact, wholesale, dealer, or markup."""
     bad: list[str] = []
     for p in pdf_paths:
         if p.name in QUALITY_EXEMPT_PDFS:

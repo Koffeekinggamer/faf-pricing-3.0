@@ -296,6 +296,8 @@ def j_troyer_forbidden_text(rows: list[ProcessedRow]) -> list[str]:
             bad.extend(forbidden_phrases(s))
             if re.search(r"\bwholesale\b", s, re.I):
                 bad.append(s)
+            if re.search(r"\bcontact\b", s, re.I):
+                bad.append(s)
             if any(tok in s for tok in ERROR_TOKENS):
                 bad.append(s)
     return bad

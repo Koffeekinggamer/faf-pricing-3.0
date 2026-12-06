@@ -7,7 +7,7 @@ from scripts.dealer_terms import (
 
 
 def test_drops_builder_contact_block():
-    t = "Nathan Miller Family 6470 Township Road 603 PHONE: 555-0100 FAX: 555-0101"
+    t = "Sample Oakwright Household 1000 Fictitious Township Road 100 PHONE: 555-0100 FAX: 555-0101"
     assert is_builder_contact_text(t)
     assert is_dealer_terms_text(t)
 

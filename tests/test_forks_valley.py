@@ -2,7 +2,7 @@
 
 from math import ceil
 
-from scripts.forks_valley_book import COLOR_BAKED_MARKUP, _transform_price
+from scripts.forks_valley_book import COLOR_BAKED_MARKUP, _public_text, _transform_price
 from scripts.pricing_lib import retail_whole_dollar
 
 
@@ -28,3 +28,9 @@ def test_glass_std_preserved():
 def test_glass_add_retail():
     mult = 2.7
     assert _transform_price(35.0, mult, color_sheet=False) == f"${retail_whole_dollar(35.0, mult):,}"
+
+
+def test_public_text_strips_markup_word():
+    assert "markup" not in _public_text("Finished sheet markup", 2.7).lower()
+    assert "mark-up" not in _public_text("Mark-Up column", 2.7).lower()
+    assert "Finished sheet" in _public_text("Finished sheet markup", 2.7)

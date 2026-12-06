@@ -38,6 +38,10 @@ CALL_FOR_CLAUSE_RE = re.compile(
 CALL_FOR_STANDALONE_RE = re.compile(
     r"(?i)^\s*(?:please\s+)?call\s+for\s+(?:pricing|a\s+quote|quote|details)\s*\.?$"
 )
+# "Contact <shop> for details" — the shop name is more than one word.
+CONTACT_NAMED_FOR_RE = re.compile(
+    r"(?i)\bcontact\b(?:\s+\S+){1,8}\s+for\s+(?:details|pricing|prices|a\s+quote|quote|more)\b"
+)
 SPECIAL_ORDER_CALL_SENTENCE_RE = re.compile(
     r"(?:^|[.!?]\s*)[^.!?]*\bspecial\s+order\s+options\s+are\s+available\b[^.!?]*[.!]?"
     r"|"
@@ -81,12 +85,26 @@ def is_call_for_pricing_cell(value: Any) -> bool:
         return False
     if CALL_FOR_STANDALONE_RE.fullmatch(t):
         return True
+    # A cell that is only "Contact <shop> for details" is an invite.
+    # A product note that merely contains that phrase is not: the sentence
+    # splitter keeps the product wording.
+    if _named_contact_is_entire_text(t) and "$" not in t:
+        return True
     return bool(
         re.fullmatch(
             r"(?i)\s*(?:contact\s+us\s+for\s+pricing|call\s+for\s+pricing)\s*\.?\s*",
             t,
         )
     )
+
+
+def _named_contact_is_entire_text(text: str) -> bool:
+    m = CONTACT_NAMED_FOR_RE.search(text)
+    if not m:
+        return False
+    before = text[: m.start()].strip(" \t,;:-")
+    after = text[m.end() :].strip(" \t,;:-.")
+    return not before and not after
 
 
 def strip_call_for_contact_phrases(text: str) -> str:
@@ -107,7 +125,9 @@ def strip_call_for_contact_phrases(text: str) -> str:
         p = part.strip()
         if not p:
             continue
-        if re.search(r"(?i)\b(?:call\s+for|contact\s+us\b|contact\s+\w+\s+for\b)", p):
+        if _named_contact_is_entire_text(p) or re.search(
+            r"(?i)\b(?:call\s+for|contact\s+us\b|contact\s+\w+\s+for\b)", p
+        ):
             continue
         kept.append(p)
     t = " ".join(kept)

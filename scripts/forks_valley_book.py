@@ -17,6 +17,14 @@ from scripts.retail_text import forbidden_phrases, retail_price_cell, sanitize_r
 
 DOC_TITLE = "Forks Valley Woodworking Retail Price List · 2026"
 COLOR_BAKED_MARKUP = 1.08  # workbook stores base_upcharge * 1.08 when Mark-Up = 1
+_MARKUP_WORD_RE = re.compile(r"\bmark-?up\b", re.I)
+
+
+def _public_text(text: str, multiplier: float) -> str:
+    """Customer label with dealer markup wording removed."""
+    t = sanitize_retail_text(text, multiplier)
+    t = _MARKUP_WORD_RE.sub("", t)
+    return re.sub(r"\s{2,}", " ", t).strip(" -")
 SEARCH_SKIP_RE = re.compile(
     r"item search|search houston|search all options|^total$",
     re.I,
@@ -117,7 +125,7 @@ def _row_to_wide(
         elif isinstance(c, (int, float)) and not isinstance(c, bool):
             out.append("")
         elif c is not None and c != "":
-            out.append(sanitize_retail_text(_cell_str(c), multiplier))
+            out.append(_public_text(_cell_str(c), multiplier))
         else:
             out.append("")
     while out and not out[-1]:
@@ -163,7 +171,7 @@ def _process_information(rows: list[list], multiplier: float) -> list[ProcessedR
         for c in row:
             if c is None or isinstance(c, (int, float)):
                 continue
-            t = sanitize_retail_text(_cell_str(c), multiplier)
+            t = _public_text(_cell_str(c), multiplier)
             if t and not is_dealer_terms_text(t):
                 cells.append(t)
         if cells:
@@ -208,14 +216,14 @@ def _process_finished_wholesale(rows: list[list], multiplier: float) -> list[Pro
         c0 = _cell_str(row[0])
         if c0 and not c0.startswith("FV") and ID_ROW_RE.match(c0) is False:
             if SECTION_BREAK_RE.match(c0) or "continued" in c0.lower():
-                out.append(ProcessedRow(RowKind.SUBHEAD, [sanitize_retail_text(c0, multiplier)]))
+                out.append(ProcessedRow(RowKind.SUBHEAD, [_public_text(c0, multiplier)]))
                 continue
         if "%" in joined and not c0.startswith("FV"):
             note_cells: list[str] = []
             for c in row:
                 if isinstance(c, (int, float)):
                     continue
-                t = sanitize_retail_text(_cell_str(c).replace("markup", ""), multiplier)
+                t = _public_text(_cell_str(c), multiplier)
                 if t and not is_dealer_terms_text(t):
                     note_cells.append(t)
             if note_cells:
@@ -242,7 +250,7 @@ def _process_glass(rows: list[list], multiplier: float) -> list[ProcessedRow]:
         joined = " ".join(_cell_str(c) for c in row)
         if "wholesale" in joined.lower() or "mark-up" in joined.lower():
             if "Glass" in joined or "Mullion" in joined:
-                out.append(ProcessedRow(RowKind.SUBHEAD, [sanitize_retail_text(joined, multiplier)]))
+                out.append(ProcessedRow(RowKind.SUBHEAD, [_public_text(joined, multiplier)]))
             continue
         cells = _row_to_wide(row[: width + 1], multiplier, width, price_cols=price_cols)
         if any(cells):
@@ -275,7 +283,7 @@ def _color_block_wide(
         elif isinstance(c, (int, float)) and not isinstance(c, bool):
             out.append("")
         elif c is not None and c != "":
-            out.append(sanitize_retail_text(_cell_str(c), multiplier))
+            out.append(_public_text(_cell_str(c), multiplier))
         else:
             out.append("")
     while out and not out[-1]:
@@ -316,7 +324,7 @@ def _process_quick_ship(rows: list[list], multiplier: float) -> list[ProcessedRo
             started = True
         if not started:
             if "Quick Ship" in joined:
-                out.append(ProcessedRow(RowKind.SUBHEAD, [sanitize_retail_text(joined, multiplier)]))
+                out.append(ProcessedRow(RowKind.SUBHEAD, [_public_text(joined, multiplier)]))
             continue
         width = 4
         cells = _row_to_wide(row[: width + 1], multiplier, width, price_cols={4})
@@ -360,5 +368,7 @@ def forks_valley_forbidden_text(rows: list[ProcessedRow]) -> list[str]:
             s = str(c)
             bad.extend(forbidden_phrases(s))
             if re.search(r"\bwholesale\b", s, re.I):
+                bad.append(s)
+            if re.search(r"\bmark-?up\b", s, re.I):
                 bad.append(s)
     return bad

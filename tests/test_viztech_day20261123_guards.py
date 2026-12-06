@@ -230,3 +230,31 @@ def test_day20261123_dollar_line_counts_vs_source(tmp_path=None):
             assert "Profile Comfort Seat - Add $27" in text
             assert "Leather Seat - Add $122" in text
             assert "Double X Leather Seat & Back - Add $297" in text
+
+
+def test_combined_unf_fin_header_uses_the_next_finished_column():
+    """A packed Unf/Fin label is the unfinished column; prices sit in Fin columns."""
+    header = [
+        "Item",
+        "Desc",
+        "Unf.",
+        "Fin.",
+        "Unf.",
+        "Fin.",
+        "Unf.",
+        "Fin.",
+        "Unf. Fin.",
+        None,
+        "Unf.",
+        "Fin.",
+    ]
+    bench = ["ZB-1", "Sample bench", None, None, None, None, None, None, 81003, 81007, 81011, 81013]
+    rows = [header, bench]
+    assert _infer_price_cols(rows, 1) == {9, 11}
+    spots: list[SpotSample] = []
+    out = _process_sheet("Benches", rows, multiplier=2.7, spots=spots)
+    text = "\n".join(" ".join(map(str, r.cells)) for r in out)
+    assert "$218,719" in text
+    assert "$218,736" in text
+    assert "81003" not in text
+    assert "Unf" not in text
