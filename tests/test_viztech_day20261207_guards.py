@@ -1,0 +1,478 @@
+"""Guards for Viztech day20261207 extraction.
+
+Sample costs are made-up look-alikes. They are not cells from the Sandtree,
+Schrock, or Sharp Run workbooks, hidden sheets included. Retail expectations
+go through Decimal ceil.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from decimal import Decimal, ROUND_HALF_UP, ROUND_UP
+from pathlib import Path
+
+import pytest
+from openpyxl import Workbook
+from openpyxl.workbook.defined_name import DefinedName
+
+from scripts.builders_data import load_builders
+from scripts.dealer_book import RowKind
+from scripts.multipliers_data import load_multipliers
+from scripts.viztech_book import viztech_forbidden
+from scripts.viztech_day20261207 import (
+    DAY20261207_PROFILE_BUILDERS,
+    customer_text,
+    detect_basis,
+    infer_for_viztech_files,
+    is_day_pack_builder,
+    merge_builder_files,
+    normalize_builder_name,
+    retail_from_amount,
+    uses_compact_first_page,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
+VIZTECH_BOOK_SHA256 = "004aa0dd71fa6f845791f09aa0d793caa7c429e423508dcd985245f2bb686862"
+IMPORT_VIZTECH_BATCH_SHA256 = "d267d4e6d28378b1dedeb97a59f66692860608d70c7648114fd2e73ef01fbb76"
+
+# Look-alike amounts. None of these are vendor cells.
+OAK = Decimal("41.77")
+MAPLE = Decimal("23.41")
+CHERRY = Decimal("52.93")
+WALNUT = Decimal("14.29")
+BASE = Decimal("88.13")
+FINISH = Decimal("6.61")
+STORED = Decimal("71.39")
+FACTOR = Decimal("1.93")
+MARKUP = Decimal("0.37")
+ADD = Decimal("9.07")
+
+BUILDERS = (
+    "Sandtree Heirloom Furniture",
+    "Schrock's Furniture",
+    "Sharp Run Wood",
+)
+PDFS = {
+    "Sandtree Heirloom Furniture": "Sandtree_Heirloom_Furniture.pdf",
+    "Schrock's Furniture": "Schrock_s_Furniture.pdf",
+    "Sharp Run Wood": "Sharp_Run_Wood.pdf",
+}
+PACK_FILES = {
+    "Sandtree Heirloom Furniture": [
+        "sandtree-heirloom-furniture__Sandtree-Pricelist-0926.xlsx",
+    ],
+    "Schrock's Furniture": [
+        "schrocks-furniture__SF_2026_Pricelist_0326.xlsx",
+        "schrocks-furniture__SF_2026_Select_Series_Pricelist_0326.xlsx",
+    ],
+    "Sharp Run Wood": [
+        "sharp-run-wood__SRW_2026_Pricelist_0809.xlsx",
+    ],
+}
+PACK_ITEMS = {
+    "Sandtree Heirloom Furniture": 1958,
+    "Schrock's Furniture": 1438,
+    "Sharp Run Wood": 296,
+}
+PACK_SECTIONS = {
+    "Sandtree Heirloom Furniture": ["Price list"],
+    "Schrock's Furniture": ["Price list", "Select Series"],
+    "Sharp Run Wood": ["Price list"],
+}
+PACK_DATES = {
+    "Sandtree Heirloom Furniture": "2026-09-01",
+    "Schrock's Furniture": "2026-03-16",
+    "Sharp Run Wood": None,
+}
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _wide(rows):
+    return [row for row in rows if row.kind == RowKind.WIDE and row.cells and row.cells[0] != "Item"]
+
+
+def _blob(rows) -> str:
+    return "\n".join(" | ".join(row.cells) for row in rows)
+
+
+def _money(amount: Decimal, multiplier: float = 2.7) -> str:
+    return f"${retail_from_amount(amount, multiplier):,}"
+
+
+def _save(wb: Workbook, path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    return path
+
+
+def test_shared_engine_files_stay_hook_only():
+    assert _sha256(REPO_ROOT / "scripts" / "price_list_date.py") == PRICE_LIST_DATE_SHA256
+    assert _sha256(REPO_ROOT / "scripts" / "viztech_book.py") == VIZTECH_BOOK_SHA256
+    assert _sha256(REPO_ROOT / "scripts" / "import_viztech_batch.py") == IMPORT_VIZTECH_BATCH_SHA256
+
+
+def test_day_profile_names_are_exact():
+    assert DAY20261207_PROFILE_BUILDERS == frozenset(BUILDERS)
+    for name in BUILDERS:
+        assert is_day_pack_builder(name)
+        assert is_day_pack_builder("@" + name)
+        assert not uses_compact_first_page(name)
+        assert normalize_builder_name("@" + name) == name
+    assert normalize_builder_name("Schrock\u2019s Furniture") == "Schrock's Furniture"
+    assert not is_day_pack_builder("Premier Woodcraft")
+
+
+def test_retail_ceil_uses_decimal():
+    assert retail_from_amount(OAK, 2.7) == int((OAK * Decimal("2.7")).to_integral_value(rounding=ROUND_UP))
+    product = OAK * Decimal("2.7")
+    assert product != product.to_integral_value()
+    assert retail_from_amount(MAPLE, 2.7) == int(
+        (MAPLE * Decimal("2.7")).to_integral_value(rounding=ROUND_UP)
+    )
+
+
+def test_customer_text_strips_dealer_language_and_scales_dollars():
+    assert customer_text(f"Add {MARKUP} for glaze", 2.7) == "Add 37% for glaze"
+    assert customer_text(f"Add ${OAK} once", 2.7) == f"Add {_money(OAK)} once"
+    assert customer_text("contact the shop", 2.7) == ""
+    assert "wholesale" not in customer_text("wholesale dealer terms", 2.7)
+    assert "dealer" not in customer_text("wholesale dealer terms", 2.7)
+
+
+def test_catalog_dates_use_printed_day_and_ignore_a_disagreeing_stamp(tmp_path):
+    sand = tmp_path / "Sandtree-Pricelist-0926.xlsx"
+    wb = Workbook()
+    wb.active.title = "Markup"
+    wb.active["A1"] = 1
+    _save(wb, sand)
+    assert infer_for_viztech_files([sand]).isoformat() == "2026-09-01"
+
+    schrock = tmp_path / "SF_2026_Pricelist_0326.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Terms"
+    ws["D55"] = "PRICES EFFECTIVE MARCH 16, 2026"
+    _save(wb, schrock)
+    assert infer_for_viztech_files([schrock]).isoformat() == "2026-03-16"
+
+    sharp = tmp_path / "SRW_2026_Pricelist_0809.xlsx"
+    wb = Workbook()
+    cover = wb.active
+    cover.title = "Cover"
+    cover["G2"] = "2026 Prices"
+    letter = wb.create_sheet("Letter")
+    letter.sheet_state = "hidden"
+    letter["A15"] = "Here is our February 1st 2022 price list."
+    _save(wb, sharp)
+    assert infer_for_viztech_files([sharp]) is None
+
+
+def _sandtree(path: Path, markup: float) -> None:
+    wb = Workbook()
+    mark = wb.active
+    mark.title = "Markup"
+    mark["A1"] = markup
+    master = wb.create_sheet("Master")
+    master.append(["Item Number", "Name", "Dimensions", "Poplar", "Oak", "Walnut"])
+    master.append(["ST-1", "Sample chest", "12 x 14", float(OAK), float(MAPLE), float(WALNUT)])
+    bedroom = wb.create_sheet("Bedroom")
+    bedroom.append(["Farmhouse", "", "", "Poplar", "Oak"])
+    bedroom.append(["Item #", "Description", "Dimensions", "Finished", "Finished"])
+    bedroom.append(
+        [
+            "ST-1",
+            '=IF(VLOOKUP(Bedroom!A3, Master!A:F, 2, FALSE)=0,"",VLOOKUP(Bedroom!A3, Master!A:F, 2, FALSE))',
+            '=IF(VLOOKUP(Bedroom!A3, Master!A:F, 3, FALSE)=0,"",VLOOKUP(Bedroom!A3, Master!A:F, 3, FALSE))',
+            '=IF(VLOOKUP(Bedroom!A3, Master!A:F, 4, FALSE)=0,"",ROUND(VLOOKUP(Bedroom!A3, Master!A:F, 4, FALSE),0))',
+            '=IF(VLOOKUP(Bedroom!A3, Master!A:F, 5, FALSE)=0,"",ROUND(VLOOKUP(Bedroom!A3, Master!A:F, 5, FALSE),0))',
+            '=IF(VLOOKUP(Bedroom!A3, Master!A:F, 6, FALSE)=0,"",ROUND(VLOOKUP(Bedroom!A3, Master!A:F, 6, FALSE),0))',
+        ]
+    )
+    _save(wb, path)
+
+
+def test_sandtree_uses_each_woods_rounded_finished_price(tmp_path):
+    path = _sandtree_path(tmp_path, 1)
+    assert detect_basis(path, "Sandtree Heirloom Furniture") == "wholesale"
+    result = merge_builder_files([path], builder_name="Sandtree Heirloom Furniture", multiplier=2.7)
+    assert result.warnings == []
+    item = _wide(result.rows)[0]
+    oak = _money(Decimal(OAK).to_integral_value(rounding=ROUND_HALF_UP))
+    maple = _money(Decimal(MAPLE).to_integral_value(rounding=ROUND_HALF_UP))
+    walnut = _money(Decimal(WALNUT).to_integral_value(rounding=ROUND_HALF_UP))
+    assert item.cells[0] == "ST-1"
+    assert item.cells[3:] == [oak, maple]
+    assert walnut not in item.cells
+    assert viztech_forbidden(result.rows) == []
+
+
+def _sandtree_path(tmp_path: Path, markup: float) -> Path:
+    path = tmp_path / "sandtree-heirloom-furniture__Sandtree-Pricelist-0926.xlsx"
+    _sandtree(path, markup)
+    return path
+
+
+def test_sandtree_retail_markup_is_not_multiplied(tmp_path):
+    path = _sandtree_path(tmp_path, float(FACTOR))
+    assert detect_basis(path, "Sandtree Heirloom Furniture") == "retail"
+    result = merge_builder_files([path], builder_name="Sandtree Heirloom Furniture", multiplier=2.7)
+    assert any("already retail" in warning for warning in result.warnings)
+    item = _wide(result.rows)[0]
+    assert item.cells[3] == "$42"
+    assert _money(Decimal(OAK).to_integral_value(rounding=ROUND_HALF_UP)) not in item.cells
+
+
+def _name(wb: Workbook, name: str, ref: str) -> None:
+    wb.defined_names.add(DefinedName(name=name, attr_text=ref))
+
+
+def _schrock(path: Path, furniture_markup: Decimal) -> None:
+    wb = Workbook()
+    terms = wb.active
+    terms.title = "Terms"
+    terms["N7"] = float(furniture_markup)
+    terms["O7"] = 0
+    terms["P7"] = 1
+    _name(wb, "F", "Terms!$N$7")
+    _name(wb, "M", "Terms!$O$7")
+    _name(wb, "S", "Terms!$P$7")
+    _name(wb, "Twin", "Finishing!$A$2")
+    finishing = wb.create_sheet("Finishing")
+    finishing["A2"] = float(FINISH)
+    items = wb.create_sheet("All Items")
+    items.cell(1, 7, "Oak")
+    items.cell(1, 8, "Cherry")
+    items.cell(1, 12, "Estimated Finishing Costs")
+    items.cell(7, 1, "QB-7")
+    items.cell(7, 2, "Sample bed")
+    items.cell(7, 6, "40 x 20")
+    items.cell(7, 7, "=IF(EFC=TRUE,(ROUNDUP((O7+O7*F)+$L7,0)),(O7+O7*F))")
+    items.cell(7, 8, "=IF(EFC=TRUE,(ROUNDUP((P7+P7*F)+$L7,0)),(P7+P7*F))")
+    items.cell(7, 12, "=ROUNDUP((N7+N7*M)*S,0)")
+    items.cell(7, 14, "=Twin")
+    items.cell(7, 15, float(BASE))
+    items.cell(7, 16, f"=ROUNDUP(O7*{FACTOR},0)")
+    select = wb.create_sheet("Select Series")
+    select.cell(1, 8, "Oak Brown Maple")
+    select.cell(1, 9, "Estimated Finishing Costs")
+    select.cell(1, 10, "Finished Price")
+    select.cell(4, 1, "QB-8")
+    select.cell(4, 2, "Sample chest")
+    select.cell(4, 8, "=ROUNDUP((N4+N4*F),0)")
+    select.cell(4, 9, "=ROUNDUP((L4+L4*M)*S,0)")
+    select.cell(4, 10, "=H4+I4")
+    select.cell(4, 12, "=Twin")
+    select.cell(4, 14, float(OAK))
+    _save(wb, path)
+
+
+def test_schrock_adds_finish_and_skips_a_species_factor(tmp_path):
+    path = tmp_path / "schrocks-furniture__SF_2026_Pricelist_0326.xlsx"
+    _schrock(path, Decimal("0"))
+    assert detect_basis(path, "Schrock's Furniture") == "wholesale"
+    result = merge_builder_files([path], builder_name="Schrock's Furniture", multiplier=2.7)
+    assert result.warnings == []
+    rows = {row.cells[0]: row.cells for row in _wide(result.rows)}
+    finished = _round_up(BASE) + _round_up(FINISH)
+    derived = _round_up(BASE * FACTOR) + _round_up(FINISH)
+    assert rows["QB-7"][-1] == _money(finished)
+    assert _money(derived) not in rows["QB-7"]
+    assert rows["QB-7"][3:-1] == [] or rows["QB-7"][3:] == [_money(finished)]
+    select_finished = _round_up(OAK) + _round_up(FINISH)
+    assert rows["QB-8"][3:] == [_money(select_finished)]
+    assert viztech_forbidden(result.rows) == []
+
+
+def _round_up(amount: Decimal) -> Decimal:
+    return amount.to_integral_value(rounding=ROUND_UP)
+
+
+def test_schrock_additional_markup_is_already_retail(tmp_path):
+    path = tmp_path / "schrocks-furniture__SF_2026_Pricelist_0326.xlsx"
+    _schrock(path, MARKUP)
+    assert detect_basis(path, "Schrock's Furniture") == "retail"
+    result = merge_builder_files([path], builder_name="Schrock's Furniture", multiplier=2.7)
+    assert any("already retail" in warning for warning in result.warnings)
+    item = next(row.cells for row in _wide(result.rows) if row.cells[0] == "QB-7")
+    furniture = _round_up(BASE * (Decimal("1") + MARKUP)) + _round_up(FINISH)
+    assert item[-1] == f"${int(furniture)}"
+    assert _money(furniture) not in item
+
+
+def _sharp(path: Path, markup: Decimal) -> None:
+    wb = Workbook()
+    control = wb.active
+    control.title = "Control"
+    control["D23"] = float(markup)
+    control["D26"] = 1
+    index = wb.create_sheet("Index")
+    index["A10"] = "Wholesale Pricelist"
+    ashton = wb.create_sheet("Ashton")
+    ashton.append(["", "", "", "", "Finished", "Finished", "Unfinished"])
+    ashton.append(["SKU #", "Item", "Width", "Depth", "Oak", "Cherry", "Oak raw"])
+    ashton.append(
+        [
+            "QX-4",
+            "Sample chest",
+            18,
+            12,
+            "=H3*Control!$D$23",
+            "=I3*Control!$D$23",
+            "=J3*Control!$D$23",
+        ]
+    )
+    ashton["H3"] = float(OAK)
+    ashton["I3"] = float(CHERRY)
+    ashton["J3"] = float(MAPLE)
+    master = wb.create_sheet("Master in progress")
+    master.sheet_state = "hidden"
+    master.append(["SKU"] + [""] * 5 + ["Derived", "Stored"])
+    master.append(["QX-9", "", "", "", "", f"=ROUND(G2*{FACTOR},0)", float(STORED)])
+    contour = wb.create_sheet("Contour")
+    contour.append(["", "", "", "", "", "Finished", "Finished"])
+    contour.append(["SKU #", "Item", "Width", "Depth", "Height", "Oak", "Cherry"])
+    contour.append(
+        [
+            "QX-9",
+            "Sample table",
+            18,
+            12,
+            16,
+            "=VLOOKUP($A3,'Master in progress'!$A:G,6,0)*Control!$D$23",
+            "=VLOOKUP($A3,'Master in progress'!$A:G,7,0)*Control!$D$23",
+        ]
+    )
+    _save(wb, path)
+
+
+def test_sharp_keeps_finished_columns_and_stored_master_amounts(tmp_path):
+    path = tmp_path / "sharp-run-wood__SRW_2026_Pricelist_0809.xlsx"
+    _sharp(path, Decimal("1"))
+    assert detect_basis(path, "Sharp Run Wood") == "wholesale"
+    result = merge_builder_files([path], builder_name="Sharp Run Wood", multiplier=2.7)
+    assert result.warnings == []
+    rows = {row.cells[0]: row.cells for row in _wide(result.rows)}
+    unfinished = _money(MAPLE)
+    assert rows["QX-4"][3:] == [_money(OAK), _money(CHERRY)]
+    assert unfinished not in rows["QX-4"]
+    assert rows["QX-9"][3:] == [_money(STORED)]
+    assert "wholesale" not in _blob(result.rows).casefold()
+    assert viztech_forbidden(result.rows) == []
+
+
+def test_sharp_markup_above_one_is_already_retail(tmp_path):
+    path = tmp_path / "sharp-run-wood__SRW_2026_Pricelist_0809.xlsx"
+    _sharp(path, FACTOR)
+    assert detect_basis(path, "Sharp Run Wood") == "retail"
+    result = merge_builder_files([path], builder_name="Sharp Run Wood", multiplier=2.7)
+    assert any("already retail" in warning for warning in result.warnings)
+    item = next(row.cells for row in _wide(result.rows) if row.cells[0] == "QX-4")
+    assert item[3] == _money(OAK * FACTOR, 1)
+    assert _money(OAK) not in item
+
+
+def test_committed_builders_use_the_multiplier_and_known_dates():
+    builders = {row["name"]: row for row in load_builders()}
+    multipliers = load_multipliers()
+    for name in BUILDERS:
+        assert builders[name]["pdf"] == f"sheets/{PDFS[name]}"
+        assert builders[name]["updated"] == "2026-12-07"
+        assert multipliers[name] == 2.7
+        assert (REPO_ROOT / "sheets" / PDFS[name]).is_file()
+    assert builders["Sandtree Heirloom Furniture"]["price_list_date"] == "2026-09-01"
+    assert builders["Schrock's Furniture"]["price_list_date"] == "2026-03-16"
+    assert "price_list_date" not in builders["Sharp Run Wood"]
+
+
+def _day_pack_dir() -> Path | None:
+    folder = Path("/tmp/viztech-day20261207/day20261207")
+    marker = folder / "manifest.tsv"
+    return folder if marker.is_file() else None
+
+
+def test_pack_literals_do_not_match_workbook_cells():
+    """Decimal look-alikes in this file are not numeric cells, hidden sheets included."""
+    root = _day_pack_dir()
+    if root is None:
+        pytest.skip("day pack workbooks are not on this machine")
+    import ast
+    import openpyxl
+
+    cells: set[str] = set()
+    for path in root.glob("*.xlsx"):
+        for data_only in (True, False):
+            wb = openpyxl.load_workbook(path, data_only=data_only)
+            try:
+                for name in wb.sheetnames:
+                    for row in wb[name].iter_rows(values_only=True):
+                        for value in row:
+                            if isinstance(value, bool) or value is None:
+                                continue
+                            if isinstance(value, (int, float)):
+                                cells.add(format(Decimal(str(value)).normalize(), "f"))
+                            elif isinstance(value, str):
+                                cells.add(value.strip())
+            finally:
+                wb.close()
+    tree = ast.parse(Path(__file__).read_text())
+    decimals: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            decimals.update(re.findall(r"\d+\.\d+", node.value))
+    leaked = sorted(token for token in decimals if token in cells or str(Decimal(token)) in cells)
+    assert leaked == []
+
+
+def test_pack_confirms_wholesale_basis_sections_and_counts():
+    root = _day_pack_dir()
+    if root is None:
+        pytest.skip("day pack workbooks are not on this machine")
+    for name, filenames in PACK_FILES.items():
+        paths = [root / filename for filename in filenames]
+        for path in paths:
+            assert detect_basis(path, name) == "wholesale"
+        found = infer_for_viztech_files(paths)
+        expected = PACK_DATES[name]
+        assert (found.isoformat() if found else None) == expected
+        result = merge_builder_files(paths, builder_name=name, multiplier=2.7)
+        assert result.warnings == []
+        sections = [row.cells[0] for row in result.rows if row.kind == RowKind.SECTION]
+        assert sections == PACK_SECTIONS[name]
+        assert len(_wide(result.rows)) == PACK_ITEMS[name]
+        assert viztech_forbidden(result.rows) == []
+        blob = _blob(result.rows)
+        assert not re.search(r"\b(?:wholesale|dealers?|viztech|password)\b", blob, re.I)
+        assert "Add 0." not in blob
+
+
+def test_committed_pdf_text_matches_parser_regen(tmp_path):
+    root = _day_pack_dir()
+    if root is None:
+        pytest.skip("day pack workbooks are not on this machine")
+    import pdfplumber
+
+    from scripts.pdf_builder import build_retail_pdf_processed
+
+    def _text(path: Path) -> str:
+        with pdfplumber.open(path) as pdf:
+            return "\n".join((page.extract_text() or "") for page in pdf.pages)
+
+    for name, filenames in PACK_FILES.items():
+        paths = [root / filename for filename in filenames]
+        result = merge_builder_files(paths, builder_name=name, multiplier=2.7)
+        assert not result.warnings
+        built = tmp_path / PDFS[name]
+        build_retail_pdf_processed(
+            result.rows,
+            builder_name=name,
+            updated="2026-12-07",
+            output_path=built,
+            compact_first_page=False,
+        )
+        assert _text(built) == _text(REPO_ROOT / "sheets" / PDFS[name])
