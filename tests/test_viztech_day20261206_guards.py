@@ -23,11 +23,11 @@ from scripts.viztech_day20261206 import (
     QUAD_M_TABLE_BANNER_COUNT,
     QUAD_M_WOOD_SPECIES_LINE_COUNT,
     QUAD_PULL_NOTE_PREFIXES,
+    build_quad_m_retail_pdf_processed,
     quad_m_decor_title_count,
     _QF_YARDAGE_HDR,
     _demath_bold,
     _finish_map,
-    _quad_species_plain,
     is_wood_species_banner,
     _parse_rock_matrix,
     _rock_base_rows,
@@ -988,12 +988,10 @@ def _assert_pack_layout(cells: set[str], prestige, expected: dict) -> None:
     assert quality.rows[pillow + 1].cells[0] == "Description"
     from pypdf import PdfReader
 
-    from scripts.pdf_builder import build_retail_pdf_processed
-
     quad_pdf = REPO_ROOT / "sheets" / "Quad_M_Rustics.pdf"
     if quad_pdf.is_file():
         built = Path("/tmp/quad-m-pack-pagecheck.pdf")
-        build_retail_pdf_processed(
+        build_quad_m_retail_pdf_processed(
             quad.rows,
             builder_name="Quad M Rustics",
             updated="2026-12-06",
@@ -1019,15 +1017,38 @@ def _quad_table_banner_titles(rows) -> list[str | None]:
     return banners
 
 
+def _wood_species_char_runs(pdf_path: Path) -> list[list[dict]]:
+    from collections import defaultdict
+
+    import pdfplumber
+
+    runs: list[list[dict]] = []
+    with pdfplumber.open(pdf_path) as pdf:
+        for page in pdf.pages:
+            by_top: dict[int, list[dict]] = defaultdict(list)
+            for ch in page.chars:
+                by_top[round(ch["top"])].append(ch)
+            for top in sorted(by_top):
+                line = "".join(
+                    c["text"] for c in sorted(by_top[top], key=lambda item: item["x0"])
+                )
+                if line.casefold().startswith("wood species"):
+                    runs.append(by_top[top])
+    return runs
+
+
 def test_quad_m_pdf_wood_species_text_layer_is_winansi_safe():
+    import scripts.pdf_builder as pdf_builder
+
     quad_pdf = REPO_ROOT / "sheets" / "Quad_M_Rustics.pdf"
     root = _pack_dir()
     if root is None or not quad_pdf.is_file():
         pytest.skip("day pack workbooks or Quad M PDF are not on this machine")
+    assert not getattr(pdf_builder, "_day20261206_species_bold", False)
     quad_path = next(root.glob("quad*"))
     quad = merge_builder_files([quad_path], builder_name="Quad M Rustics", multiplier=2.7)
     species_lines = [
-        _quad_species_plain(row.cells[0])
+        row.cells[0]
         for row in quad.rows
         if row.cells and is_wood_species_banner(row.cells[0])
     ]
@@ -1041,14 +1062,37 @@ def test_quad_m_pdf_wood_species_text_layer_is_winansi_safe():
     assert len(reader.pages) == 10
     blob = "\n".join((page.extract_text() or "") for page in reader.pages)
     assert "@@QBOLD@@" not in blob
+    species_pt = 8 + 1.2
+    char_runs = _wood_species_char_runs(quad_pdf)
+    assert len(char_runs) == QUAD_M_WOOD_SPECIES_LINE_COUNT
     for line in species_lines:
         assert line.casefold().startswith("wood species:")
         species_tail = line.split(":", 1)[1].strip()
         assert species_tail
         assert species_tail in blob
+    for run in char_runs:
+        for ch in run:
+            assert "Bold" in (ch.get("fontname") or "")
+            assert abs(float(ch.get("size") or 0) - species_pt) < 0.25
     assert quad_m_decor_title_count(blob) == QUAD_M_DECOR_TITLE_COUNT
     for prefix in QUAD_PULL_NOTE_PREFIXES:
         assert prefix in blob
+    import pdfplumber
+
+    regen = Path("/tmp/quad-m-committed-regen.pdf")
+    build_quad_m_retail_pdf_processed(
+        quad.rows,
+        builder_name="Quad M Rustics",
+        updated="2026-12-06",
+        output_path=regen,
+        compact_first_page=False,
+    )
+
+    def _pdf_text(path: Path) -> str:
+        with pdfplumber.open(path) as pdf:
+            return "\n".join((page.extract_text() or "") for page in pdf.pages)
+
+    assert _pdf_text(regen) == _pdf_text(quad_pdf)
 
 
 def test_pack_literals_do_not_match_workbook_cells():

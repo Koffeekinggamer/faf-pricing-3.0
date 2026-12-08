@@ -116,8 +116,6 @@ _FINISH_INCLUDED = "Category 1 finish included."
 # Workbook cells split "Yardage" / "Needed" across lines; joined labels must not
 # show a comma. Narrow no-break space keeps a unique test literal off workbooks.
 _QF_YARDAGE_HDR = "Yardage\u202fNeeded"
-# Parsed-row tag for Quad M Wood Species prose (rendered Helvetica-Bold in PDF).
-_QUAD_SPECIES_BOLD_TAG = "@@QBOLD@@"
 QUAD_M_TABLE_BANNER_COUNT = 46
 QUAD_M_WOOD_SPECIES_LINE_COUNT = 11
 QUAD_M_DECOR_TITLE_COUNT = 2
@@ -135,39 +133,84 @@ def quad_m_decor_title_count(pdf_text: str) -> int:
     return (pdf_text or "").count(_DECOR_TABLE_TITLE)
 
 
-def _quad_species_plain(text: str) -> str:
-    bit = text or ""
-    if bit.startswith(_QUAD_SPECIES_BOLD_TAG):
-        return bit[len(_QUAD_SPECIES_BOLD_TAG) :]
-    return bit
-
-
 def _quad_species_prose(text: str) -> ProcessedRow:
-    return ProcessedRow(RowKind.PROSE, [f"{_QUAD_SPECIES_BOLD_TAG}{text}"])
+    """Prose row (not SUBHEAD) so Yellowstone tables stay on the same page."""
+    return ProcessedRow(RowKind.PROSE, [text])
 
 
-def _install_quad_species_prose_bold() -> None:
-    """Helvetica-Bold Wood Species lines without SUBHEAD page breaks."""
+def build_quad_m_retail_pdf_processed(
+    processed: list[ProcessedRow],
+    *,
+    builder_name: str,
+    updated: str,
+    output_path: Path,
+    **kwargs: object,
+) -> int:
+    """Build Quad M PDF with local 9.2pt Helvetica-Bold Wood Species paragraphs."""
+    from contextlib import contextmanager
+
     import scripts.pdf_builder as pdf_builder
-    from reportlab.platypus import Paragraph
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Paragraph, Spacer
 
+    from scripts.dealer_terms import filter_prose_cells, is_dealer_terms_text
     from scripts.pdf_plain_text import escape_for_paragraph_markup
 
-    if getattr(pdf_builder, "_day20261206_species_bold", False):
-        return
-    _orig = pdf_builder._p
+    species_pt = 8 + 1.2
 
-    def _p_with_species_bold(text: str, style):
-        plain = clean_pdf_plain_text(text)
-        assert_no_approx(plain)
-        if plain.startswith(_QUAD_SPECIES_BOLD_TAG):
-            body = plain[len(_QUAD_SPECIES_BOLD_TAG) :]
-            inner = escape_for_paragraph_markup(body, bold=False)
-            return Paragraph(f'<font name="Helvetica-Bold">{inner}</font>', style)
-        return _orig(text, style)
+    @contextmanager
+    def _quad_species_pdf_layout():
+        orig_p = pdf_builder._p
+        orig_prose = pdf_builder._prose_flowables
 
-    pdf_builder._p = _p_with_species_bold
-    pdf_builder._day20261206_species_bold = True
+        def _species_style(parent):
+            return ParagraphStyle(
+                "quadMWoodSpecies",
+                parent=parent,
+                fontName="Helvetica-Bold",
+                fontSize=species_pt,
+                leading=species_pt + 1.8,
+                spaceBefore=1,
+                spaceAfter=1,
+            )
+
+        def _p_quad_species(text: str, style):
+            plain = clean_pdf_plain_text(text)
+            assert_no_approx(plain)
+            if is_wood_species_banner(plain):
+                inner = escape_for_paragraph_markup(plain, bold=False)
+                return Paragraph(inner, _species_style(style))
+            return orig_p(text, style)
+
+        def _prose_quad_species(cells: list, body):
+            parts = filter_prose_cells(cells)
+            if not parts:
+                return []
+            flow: list = []
+            for part in parts:
+                if is_dealer_terms_text(part):
+                    continue
+                flow.append(_p_quad_species(part, body))
+                gap = 1 if is_wood_species_banner(clean_pdf_plain_text(part)) else 3
+                flow.append(Spacer(1, gap))
+            return flow
+
+        pdf_builder._p = _p_quad_species
+        pdf_builder._prose_flowables = _prose_quad_species
+        try:
+            yield
+        finally:
+            pdf_builder._p = orig_p
+            pdf_builder._prose_flowables = orig_prose
+
+    with _quad_species_pdf_layout():
+        return pdf_builder.build_retail_pdf_processed(
+            processed,
+            builder_name=builder_name,
+            updated=updated,
+            output_path=output_path,
+            **kwargs,
+        )
 
 
 def normalize_builder_name(name: str) -> str:
@@ -265,7 +308,7 @@ def _demath_bold(text: str) -> str:
 
 
 def is_wood_species_banner(text: str) -> bool:
-    plain = _demath_bold(_quad_species_plain(text))
+    plain = _demath_bold(text or "")
     return plain.casefold().startswith("wood species")
 
 
@@ -370,7 +413,6 @@ def customer_text(text: str, multiplier: float) -> str:
 def _subhead_or_prose(text: str) -> ProcessedRow:
     folded = text.casefold().rstrip(" .")
     if text.casefold().startswith("wood species:"):
-        # Prose + Helvetica-Bold tag. SUBHEAD orphans Yellowstone; table banners steal collections.
         return _quad_species_prose(text)
     if re.search(r"\bN/A\b", text, re.I):
         return ProcessedRow(RowKind.PROSE, [text])
@@ -2067,6 +2109,3 @@ def merge_builder_files(
     if not data:
         return ViztechBuildResult([], [], [], warnings + ["No content after merge"])
     return ViztechBuildResult(collapse_blank_rows(all_rows), [], [], warnings)
-
-
-_install_quad_species_prose_bold()
