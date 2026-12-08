@@ -71,6 +71,7 @@ DOCK_MOUNT_SAMPLE = "Dock Mount sample"
 GLOSS_PAINT_MULT = "ZZZ-XY Paint x 1.7"
 ACCENT_GLAZE_MULT = "Accent Glaze x 2.4"
 HIDDEN_LETTER_STAMP = "Retail catalog effective March 9th 2025 is attached."
+APPROX_DIMENSION_NOTE = "Sample piece sizing is approximately fourteen inches wide"
 _INSET_NOTE_RE = re.compile(r"inset\s+solid\s+sides?", re.I)
 
 # parser trigger phrases, only vendor strings kept
@@ -870,6 +871,33 @@ def test_schrock_merge_finishing_rewrite_and_wiping_drop_without_pack(tmp_path):
     assert finishing.casefold() not in blob.casefold()
     assert "Finishing add" in blob
     assert _money(_round_up(ADD)) in blob
+
+
+def test_sharp_merge_rewrites_approx_wording_without_pack(tmp_path):
+    path = tmp_path / "sharp-run-wood__SRW_2026_Pricelist_0809.xlsx"
+    wb = Workbook()
+    control = wb.active
+    control.title = "Control"
+    control["D23"] = 1
+    control["D26"] = 1
+    index = wb.create_sheet("Index")
+    index["A10"] = "Wholesale schedule"
+    cover = wb.create_sheet("Cover")
+    cover["A10"] = SHARP_NOTES_HDR
+    cover["A11"] = APPROX_DIMENSION_NOTE
+    ashton = wb.create_sheet("Ashton")
+    ashton.append(["", "", "", "", "FINISHED", "FINISHED", "UNFINISHED"])
+    ashton.append(["SKU code", "Detail", "WIDTH", "DEPTH", "Elm", "Birch", "Elm raw"])
+    ashton.append(["QX-4", "Sample chest", 18, 12, "=H3*Control!$D$23", "=I3*Control!$D$23", "=J3*Control!$D$23"])
+    ashton["H3"] = float(OAK)
+    ashton["I3"] = float(CHERRY)
+    ashton["J3"] = float(MAPLE)
+    _save(wb, path)
+    result = merge_builder_files([path], builder_name="Sharp Run Wood", multiplier=2.7)
+    blob = _blob(result.rows)
+    assert re.search(r"\bestimated\b", blob, re.I)
+    assert re.search(r"\bapprox", blob, re.I) is None
+    assert viztech_forbidden(result.rows) == []
 
 
 def test_sharp_merge_same_price_and_other_woods_without_pack(tmp_path):
