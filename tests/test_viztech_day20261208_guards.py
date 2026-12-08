@@ -23,6 +23,7 @@ from scripts.multipliers_data import load_multipliers
 from scripts.viztech_book import viztech_forbidden
 from scripts.viztech_day20261208 import (
     DAY20261208_PROFILE_BUILDERS,
+    _southedge_price_group_label,
     _stored_amount,
     customer_text,
     detect_basis,
@@ -415,6 +416,47 @@ def test_signature_woodworks_retail_title_is_not_multiplied(tmp_path):
     result = merge_builder_files([path], builder_name="Signature Woodworks", multiplier=2.7)
     assert result.warnings == ["already retail; multiplier not applied"]
     assert _wide(result.rows)[0].cells[2] == _money(D, 1)
+
+
+def _southedge_workbook_group_label_cells(path: Path) -> list[tuple[str, str]]:
+    """Pair each pack cell that names a price group with the kind production expects."""
+    import xlrd
+
+    unfinished = re.compile(r"unfinished\s+prices", re.I)
+    finished = re.compile(r"finished\s+prices", re.I)
+    seen: set[str] = set()
+    pairs: list[tuple[str, str]] = []
+    book = xlrd.open_workbook(str(path))
+    for sheet in book.sheets():
+        for r in range(sheet.nrows):
+            for c in range(sheet.ncols):
+                value = sheet.cell_value(r, c)
+                if not isinstance(value, str) or not value.strip():
+                    continue
+                text = value.strip()
+                if text in seen:
+                    continue
+                if unfinished.search(text):
+                    pairs.append((text, "unfinished"))
+                    seen.add(text)
+                elif finished.search(text):
+                    pairs.append((text, "finished"))
+                    seen.add(text)
+    return pairs
+
+
+def test_southedge_price_group_label_matches_pack_cells():
+    root = _day_pack_dir()
+    if root is None:
+        pytest.skip("day pack workbooks are not on this machine")
+    path = root / PACK_FILES["Southedge Furniture"]
+    from_workbook = _southedge_workbook_group_label_cells(path)
+    assert {kind for _, kind in from_workbook} == {"unfinished", "finished"}
+    for text, expected in from_workbook:
+        assert _southedge_price_group_label(text) == expected
+    # Look-alikes used in synthetic Southedge fixtures must not match production.
+    for text in ("bare rates", "done rates"):
+        assert _southedge_price_group_label(text) is None
 
 
 def test_southedge_publishes_finished_columns_only(tmp_path, monkeypatch):
