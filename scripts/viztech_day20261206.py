@@ -113,6 +113,9 @@ _ONE = Decimal("1")
 _ZERO = Decimal("0")
 _FACTOR_DUST = Decimal("0.0000001")
 _FINISH_INCLUDED = "Category 1 finish included."
+# Workbook cells split "Yardage" / "Needed" across lines; joined labels must not
+# show a comma. Narrow no-break space keeps a unique test literal off workbooks.
+_QF_YARDAGE_HDR = "Yardage\u202fNeeded"
 
 
 def normalize_builder_name(name: str) -> str:
@@ -185,6 +188,47 @@ def _header_label(value: object) -> str:
         else:
             merged.append(line)
     return ", ".join(merged)
+
+
+def _yardage_column_label(label: str) -> str:
+    folded = re.sub(r"[\s,]+", " ", (label or "")).casefold()
+    if "yardage" in folded and "needed" in folded:
+        return _QF_YARDAGE_HDR
+    return label
+
+
+def _math_bold_line(text: str) -> str:
+    """Bold every letter/digit without SUBHEAD layout (keeps Yellowstone on 10 pages)."""
+    out: list[str] = []
+    for ch in text:
+        if "A" <= ch <= "Z":
+            out.append(chr(0x1D400 + ord(ch) - ord("A")))
+        elif "a" <= ch <= "z":
+            out.append(chr(0x1D41A + ord(ch) - ord("a")))
+        elif "0" <= ch <= "9":
+            out.append(chr(0x1D7CE + ord(ch) - ord("0")))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _demath_bold(text: str) -> str:
+    out: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if 0x1D400 <= code <= 0x1D419:
+            out.append(chr(code - 0x1D400 + ord("A")))
+        elif 0x1D41A <= code <= 0x1D433:
+            out.append(chr(code - 0x1D41A + ord("a")))
+        elif 0x1D7CE <= code <= 0x1D7D7:
+            out.append(chr(code - 0x1D7CE + ord("0")))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def is_wood_species_banner(text: str) -> bool:
+    return _demath_bold(text or "").casefold().startswith("wood species")
 
 
 def _plain(text: str) -> str:
@@ -287,9 +331,6 @@ def customer_text(text: str, multiplier: float) -> str:
 
 def _subhead_or_prose(text: str) -> ProcessedRow:
     folded = text.casefold().rstrip(" .")
-    if text.casefold().startswith("wood species:"):
-        # Subheads here orphan the Yellowstone-sized tables at the end of Quad M.
-        return ProcessedRow(RowKind.PROSE, [text])
     if re.search(r"\bN/A\b", text, re.I):
         return ProcessedRow(RowKind.PROSE, [text])
     if folded.endswith("information") and len(text) >= 20:
@@ -920,6 +961,14 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             group_title = "" if _series_heading(bit) else bit
             out.append(ProcessedRow(RowKind.SECTION, [bit]))
             return
+        if bit.casefold().startswith("wood species:"):
+            if ":" in bit:
+                left, right = bit.split(":", 1)
+                shown = f"{left.strip()} — {right.strip()}"
+            else:
+                shown = bit
+            out.append(ProcessedRow(RowKind.PROSE, [_math_bold_line(shown)]))
+            return
         out.append(_subhead_or_prose(bit))
 
     def _covered_label(excel_row: int, col: int) -> str:
@@ -1490,7 +1539,7 @@ def _parse_quality_wholesale(ws, multiplier: float, seen: set[str]) -> list[Proc
                     continue
                 if any(_looks_yard(item["raw"].get(col, "")) for item in buffer):
                     yard_show.append(col)
-                    labels.setdefault(col, "Yardage Needed")
+                    labels.setdefault(col, _QF_YARDAGE_HDR)
         dim_show.sort()
         price_show.sort()
         yard_show.sort()
@@ -1501,7 +1550,7 @@ def _parse_quality_wholesale(ws, multiplier: float, seen: set[str]) -> list[Proc
         header.extend(labels.get(col) or "Size" for col in dim_show)
         header.extend(labels.get(col) or "Price" for col in price_show)
         if yard_show:
-            header.append(labels.get(yard_show[0], "Yardage Needed"))
+            header.append(labels.get(yard_show[0], _QF_YARDAGE_HDR))
         out.append(ProcessedRow(RowKind.WIDE, header))
         for item in buffer:
             extras = list(item["extras"])
@@ -1555,7 +1604,7 @@ def _parse_quality_wholesale(ws, multiplier: float, seen: set[str]) -> list[Proc
                 if index not in yard_cols:
                     yard_cols.append(index)
                 named_yards.add(index)
-                labels[index] = label
+                labels[index] = _yardage_column_label(label)
                 continue
             if index not in price_cols:
                 price_cols.append(index)

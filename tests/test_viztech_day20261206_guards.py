@@ -19,7 +19,10 @@ from scripts.builders_data import find_builder_by_name
 from scripts.dealer_book import RowKind
 from scripts.price_list_date import evaluate_price_list_update
 from scripts.viztech_day20261206 import (
+    _QF_YARDAGE_HDR,
+    _demath_bold,
     _finish_map,
+    is_wood_species_banner,
     _parse_rock_matrix,
     _rock_base_rows,
     _rock_entries,
@@ -224,9 +227,9 @@ def test_quad_skips_derived_sums_and_the_duplicate_pane(tmp_path):
     assert items["RM-921"][-2:] == ["$84", "$64"]
     header = next(row.cells for row in result.rows if row.kind == RowKind.WIDE and "Sample Octagon" in row.cells)
     assert "Straight Sample" in header
-    joined = " ".join(" ".join(map(str, row.cells)) for row in result.rows)
+    joined = " ".join(_demath_bold(" ".join(map(str, row.cells))) for row in result.rows)
     assert f"${retail_from_amount(OAK + WALNUT, 2.7):,}" not in joined
-    assert joined.count("Wood Species: Sample Aspen") == 2
+    assert joined.count("Wood Species — Sample Aspen") == 2
     assert f"Optional lights in sample cabinet: ${retail_from_amount(BASE, 2.7)}" in joined
     # Estimate ranges are not a finished price, so the whole block stays out.
     assert f"${retail_from_amount(BASE, 2.7)} - ${retail_from_amount(OAK, 2.7)}" not in joined
@@ -898,7 +901,7 @@ def _assert_pack_layout(cells: set[str], prestige, expected: dict) -> None:
     quad = merge_builder_files(expected["Quad M Rustics"][1], builder_name="Quad M Rustics", multiplier=2.7)
     quad_blob = "\n".join(" ".join(row.cells) for row in quad.rows)
     species = sum(
-        1 for row in quad.rows if row.cells and row.cells[0].casefold().startswith("wood species")
+        1 for row in quad.rows if row.cells and is_wood_species_banner(row.cells[0])
     )
     assert species == 11
     optional = next(cell for cell in cells if "optional lights" in cell.casefold())
@@ -942,7 +945,7 @@ def _assert_pack_layout(cells: set[str], prestige, expected: dict) -> None:
         assert match.group(0).casefold() in quality_blob.casefold()
     headers = [row.cells for row in quality.rows if row.kind == RowKind.WIDE and row.cells[:1] == ["Description"]]
     assert any(
-        header[:4] == ["Description", "D", "W", "H"] and "Yardage Needed" in header
+        header[:4] == ["Description", "D", "W", "H"] and _QF_YARDAGE_HDR in header
         for header in headers
     )
     for header in headers:
