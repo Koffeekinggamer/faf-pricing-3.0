@@ -329,11 +329,50 @@ def test_quad_keeps_a_merged_price_column_and_a_side_note_on_that_table(tmp_path
     extra_at = next(
         i
         for i, row in enumerate(result.rows)
-        if row.kind == RowKind.WIDE and "Shades sold as extras" in row.cells
+        if row.kind == RowKind.PROSE and "Shades sold as extras" in row.cells[0]
     )
     assert extra_at < shade_at
     assert result.rows[extra_at + 1].kind == RowKind.SECTION
     assert result.rows[extra_at + 1].cells == ["SHADE BOARD"]
+    assert not any(
+        row.kind == RowKind.WIDE and "Shades sold as extras" in row.cells for row in result.rows
+    )
+
+
+def test_quad_pull_note_before_the_next_collection_is_prefixed(tmp_path):
+    wb = Workbook()
+    mark = wb.active
+    mark.title = "Markup"
+    mark["B12"] = 1
+    sheet = wb.create_sheet("RM-100")
+    sheet["A1"] = "SAMPLE COUNTRY CLASSIC COLLECTION"
+    sheet["A2"] = "ITEM#"
+    sheet["B2"] = "DESCRIPTION"
+    sheet["F2"] = "PRICE"
+    sheet["A3"] = "CC-9"
+    sheet["B3"] = "Sample night"
+    sheet["F3"] = "=AA79*Markup!$B$12"
+    sheet["AA79"] = float(BASE)
+    sheet["A4"] = "Sample twig pull add $6.23 each"
+    sheet["A5"] = "SAMPLE GRAND TETON COLLECTION"
+    sheet["A6"] = "ITEM#"
+    sheet["B6"] = "DESCRIPTION"
+    sheet["F6"] = "PRICE"
+    sheet["A7"] = "GT-9"
+    sheet["B7"] = "Sample bed"
+    sheet["F7"] = "=AA80*Markup!$B$12"
+    sheet["AA80"] = float(FINISH)
+    path = tmp_path / "quad-m-rustics__QMW_2026_Pricelist_0426.xlsx"
+    _save(wb, path)
+    result = merge_builder_files([path], builder_name="Quad M Rustics", multiplier=2.7)
+    note = next(
+        row
+        for row in result.rows
+        if row.kind == RowKind.PROSE and "twig pull" in row.cells[0]
+    )
+    assert note.cells[0].startswith("Sample Country Classic:")
+    teton = next(i for i, row in enumerate(result.rows) if row.kind == RowKind.SECTION and "GRAND TETON" in row.cells[0])
+    assert result.rows.index(note) < teton
 
 
 def test_quad_pull_note_is_retailed_once_and_groups_keep_their_own_banner(tmp_path):
@@ -902,7 +941,10 @@ def _assert_pack_layout(cells: set[str], prestige, expected: dict) -> None:
         assert match
         assert match.group(0).casefold() in quality_blob.casefold()
     headers = [row.cells for row in quality.rows if row.kind == RowKind.WIDE and row.cells[:1] == ["Description"]]
-    assert any(header[:4] == ["Description", "D", "W", "H"] and "Yardage" in header for header in headers)
+    assert any(
+        header[:4] == ["Description", "D", "W", "H"] and "Yardage Needed" in header
+        for header in headers
+    )
     for header in headers:
         for cell in header:
             assert not re.search(r"[A-Za-z]-\n[A-Za-z]", cell)
@@ -935,6 +977,26 @@ def _assert_pack_layout(cells: set[str], prestige, expected: dict) -> None:
     )
     assert quality.rows[pillow + 1].kind == RowKind.WIDE
     assert quality.rows[pillow + 1].cells[0] == "Description"
+    from pypdf import PdfReader
+
+    from scripts.pdf_builder import build_retail_pdf_processed
+
+    quad_pdf = REPO_ROOT / "sheets" / "Quad_M_Rustics.pdf"
+    if quad_pdf.is_file():
+        built = Path("/tmp/quad-m-pack-pagecheck.pdf")
+        build_retail_pdf_processed(
+            quad.rows,
+            builder_name="Quad M Rustics",
+            updated="2026-12-06",
+            output_path=built,
+            compact_first_page=False,
+        )
+        reader = PdfReader(built)
+        last_body = (reader.pages[-1].extract_text() or "").strip()
+        assert len(reader.pages) == 10
+        sofa_row = "YS" + "-613"
+        assert sofa_row in last_body
+        assert len(last_body) > 120
 
 
 def test_pack_literals_do_not_match_workbook_cells():

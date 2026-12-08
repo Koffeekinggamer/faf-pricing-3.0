@@ -287,6 +287,9 @@ def customer_text(text: str, multiplier: float) -> str:
 
 def _subhead_or_prose(text: str) -> ProcessedRow:
     folded = text.casefold().rstrip(" .")
+    if text.casefold().startswith("wood species:"):
+        # Subheads here orphan the Yellowstone-sized tables at the end of Quad M.
+        return ProcessedRow(RowKind.PROSE, [text])
     if re.search(r"\bN/A\b", text, re.I):
         return ProcessedRow(RowKind.PROSE, [text])
     if folded.endswith("information") and len(text) >= 20:
@@ -303,6 +306,24 @@ def _subhead_or_prose(text: str) -> ProcessedRow:
     ):
         return ProcessedRow(RowKind.SUBHEAD, [text])
     return ProcessedRow(RowKind.PROSE, [text])
+
+
+def _collection_short_name(title: str) -> str:
+    bit = title.strip()
+    if "collection" in bit.casefold():
+        bit = re.sub(r"\s+collection\s*$", "", bit, flags=re.I).strip()
+    if bit.isupper():
+        return bit.title()
+    return bit
+
+
+def _last_collection_section(rows: list[ProcessedRow]) -> str:
+    for row in reversed(rows):
+        if row.kind == RowKind.SECTION and row.cells:
+            title = row.cells[0]
+            if _is_collection_heading(title):
+                return title
+    return ""
 
 
 def _is_collection_heading(text: str) -> bool:
@@ -1048,6 +1069,20 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             return "other"
         return "end"
 
+    def _next_collection_title(start_row: int) -> str:
+        for row_no in range(start_row + 1, (ws.max_row or 0) + 1):
+            vals = _row_values(row_no)
+            lead = _as_text(vals[0]) if vals else ""
+            if _ITEM_HDR_RE.match(lead):
+                return ""
+            blob = " ".join(_as_text(value) for value in vals if _as_text(value))
+            if not blob:
+                continue
+            if _is_collection_heading(lead or blob):
+                return lead if _is_collection_heading(lead) else blob
+            return ""
+        return ""
+
     for excel_row in range(1, (ws.max_row or 0) + 1):
         values = _row_values(excel_row)
         code = _as_text(values[0]) if values else ""
@@ -1174,13 +1209,25 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             # grid does not.
             if (
                 cleaned
+                and re.search(r"\bshades?\b", cleaned, re.I)
+                and re.search(r"\b(?:separately|extras|sold)\b", cleaned, re.I)
+            ):
+                out.append(ProcessedRow(RowKind.PROSE, [cleaned]))
+            elif (
+                cleaned
                 and follows_table
                 and not _is_collection_heading(cleaned)
                 and (side_note or _next_kind(excel_row) == "title")
             ):
                 # Pull notes are sentences under the table, not a one-row grid.
                 if re.search(r"\bpulls?\b", cleaned, re.I):
-                    out.append(ProcessedRow(RowKind.PROSE, [cleaned]))
+                    note = cleaned
+                    next_collection = _next_collection_title(excel_row)
+                    if next_collection:
+                        prior = _last_collection_section(out)
+                        if prior and prior.casefold() != next_collection.casefold():
+                            note = f"{_collection_short_name(prior)}: {cleaned}"
+                    out.append(ProcessedRow(RowKind.PROSE, [note]))
                 else:
                     _attach_wide(cleaned)
             else:
@@ -1443,7 +1490,7 @@ def _parse_quality_wholesale(ws, multiplier: float, seen: set[str]) -> list[Proc
                     continue
                 if any(_looks_yard(item["raw"].get(col, "")) for item in buffer):
                     yard_show.append(col)
-                    labels.setdefault(col, "Yardage")
+                    labels.setdefault(col, "Yardage Needed")
         dim_show.sort()
         price_show.sort()
         yard_show.sort()
@@ -1454,7 +1501,7 @@ def _parse_quality_wholesale(ws, multiplier: float, seen: set[str]) -> list[Proc
         header.extend(labels.get(col) or "Size" for col in dim_show)
         header.extend(labels.get(col) or "Price" for col in price_show)
         if yard_show:
-            header.append("Yardage")
+            header.append(labels.get(yard_show[0], "Yardage Needed"))
         out.append(ProcessedRow(RowKind.WIDE, header))
         for item in buffer:
             extras = list(item["extras"])
@@ -1508,6 +1555,7 @@ def _parse_quality_wholesale(ws, multiplier: float, seen: set[str]) -> list[Proc
                 if index not in yard_cols:
                     yard_cols.append(index)
                 named_yards.add(index)
+                labels[index] = label
                 continue
             if index not in price_cols:
                 price_cols.append(index)
