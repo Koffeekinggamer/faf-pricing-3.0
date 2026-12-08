@@ -89,6 +89,8 @@ def test_customer_text_drops_dealer_language_and_multiplies_dollars():
     assert customer_text("Call the dealer for wholesale pricing", 2.7) == ""
     assert customer_text("ph: 555-0148", 2.7) == ""
     assert customer_text("King board sample only", 2.7) == "King board sample only"
+    assert customer_text("Sample cushion, Stat.", 2.7) == "Sample cushion, Stat."
+    assert customer_text("King board sample only.", 2.7) == "King board sample only"
     assert "unfinished" not in customer_text("2024 Unfinished Price List Sample Ridge", 2.7).casefold()
 
 
@@ -203,6 +205,8 @@ def test_quad_skips_derived_sums_and_the_duplicate_pane(tmp_path):
     sheet["F6"] = float(BASE)
     lamps = wb.create_sheet("Lamps")
     lamps["A1"] = "Wood Species: Sample Aspen"
+    lamps["A2"] = "Sample antler pull"
+    lamps["F2"] = float(FINISH)
     lamps["A3"] = "Sample Antler Lamps"
     lamps["A4"] = "Description"
     lamps["B4"] = "Moose Sample"
@@ -224,10 +228,112 @@ def test_quad_skips_derived_sums_and_the_duplicate_pane(tmp_path):
     assert f"${retail_from_amount(OAK + WALNUT, 2.7):,}" not in joined
     assert joined.count("Wood Species: Sample Aspen") == 2
     assert f"Optional lights in sample cabinet: ${retail_from_amount(BASE, 2.7)}" in joined
-    assert f"${retail_from_amount(BASE, 2.7)} - ${retail_from_amount(OAK, 2.7)}" in joined
-    assert "Moose Sample" in joined
+    # Estimate ranges are not a finished price, so the whole block stays out.
+    assert f"${retail_from_amount(BASE, 2.7)} - ${retail_from_amount(OAK, 2.7)}" not in joined
+    assert "Sample Antler Lamps" not in joined
+    assert "Moose Sample" not in joined
+    assert "Sample floor lamp" not in joined
+    assert f"Sample antler pull: ${retail_from_amount(FINISH, 2.7)}" in joined
     assert "burl" not in joined.casefold()
     assert "$1" not in joined
+
+
+def test_quad_keeps_a_merged_price_column_and_a_side_note_on_that_table(tmp_path):
+    wb = Workbook()
+    mark = wb.active
+    mark.title = "Markup"
+    mark["B12"] = 1
+    sheet = wb.create_sheet("RM-100")
+    sheet["B4"] = "Sample Prior"
+    sheet.merge_cells("G4:G5")
+    sheet["G4"] = "WITH SAMPLE RAIL"
+    sheet["A5"] = "ITEM#"
+    sheet["B5"] = "DESCRIPTION"
+    sheet["F5"] = "PRICE"
+    sheet["A6"] = "RM-441"
+    sheet["B6"] = "Sample Bed"
+    sheet["F6"] = "=AA61*Markup!$B$12"
+    sheet["G6"] = "=AB61*Markup!$B$12"
+    sheet["AA61"] = float(OAK)
+    sheet["AB61"] = float(MAPLE)
+    sheet["A8"] = "ITEM#"
+    sheet["B8"] = "DESCRIPTION"
+    sheet["F8"] = "PRICE"
+    sheet["A9"] = "CC-441"
+    sheet["B9"] = "Sample Rail"
+    sheet["F9"] = "=AA62*Markup!$B$12"
+    sheet["AA62"] = float(BASE)
+    sheet["B10"] = "Sample Footboard"
+    sheet["F10"] = "kept with order"
+    sheet["A11"] = "ITEM#"
+    sheet["B11"] = "DESCRIPTION"
+    sheet["F11"] = "PRICE"
+    sheet["A12"] = "NX-12"
+    sheet["B12"] = "Sample Stand"
+    sheet["F12"] = "=AA63*Markup!$B$12"
+    sheet["AA63"] = float(FINISH)
+    sheet["B14"] = "SAMPLE HARBOR COLLECTION"
+    sheet["A15"] = "Sample top with a live rim"
+    sheet["F15"] = "Oak"
+    sheet["G15"] = "Hazel"
+    sheet["H15"] = "Birch"
+    sheet["A16"] = "ITEM#"
+    sheet["B16"] = "DESCRIPTION"
+    sheet["F16"] = "PRICE"
+    sheet["A17"] = "RX-17"
+    sheet["B17"] = "Sample Table"
+    sheet["F17"] = "=AA64*Markup!$B$12"
+    sheet["AA64"] = float(OPTION)
+    lamps = wb.create_sheet("Lamps")
+    lamps["A3"] = "ITEM#"
+    lamps["B3"] = "DESCRIPTION"
+    lamps["F3"] = "PRICE"
+    lamps["A4"] = "L-10"
+    lamps["B4"] = "Sample lamp"
+    lamps["F4"] = "=AA65*Markup!$B$12"
+    lamps["AA65"] = float(BASE)
+    lamps["B5"] = "Shades sold as extras"
+    lamps["B6"] = "SHADE BOARD"
+    lamps["A7"] = "ITEM#"
+    lamps["B7"] = "DESCRIPTION"
+    lamps["F7"] = "PRICE"
+    lamps["A8"] = "S-10"
+    lamps["B8"] = "Sample shade"
+    lamps["F8"] = "=AA66*Markup!$B$12"
+    lamps["AA66"] = float(SLIVER)
+    path = tmp_path / "quad-m-rustics__QMW_2026_Pricelist_0426.xlsx"
+    _save(wb, path)
+    result = merge_builder_files([path], builder_name="Quad M Rustics", multiplier=2.7)
+    header = next(row.cells for row in result.rows if row.kind == RowKind.WIDE and "RM-441" in " ".join(result.rows[result.rows.index(row) + 1].cells))
+    squashed = header[-1].replace("\n", "").replace("-", "")
+    assert squashed.replace(" ", "") == "WithSampleRail"
+    bed = next(row.cells for row in result.rows if row.cells[:1] == ["RM-441"])
+    assert bed[-2:] == [f"${retail_from_amount(OAK, 2.7)}", f"${retail_from_amount(MAPLE, 2.7)}"]
+    note_at = next(
+        i
+        for i, row in enumerate(result.rows)
+        if row.kind == RowKind.WIDE and "Sample Footboard: kept with order" in row.cells
+    )
+    stand_at = next(i for i, row in enumerate(result.rows) if row.cells[:1] == ["NX-12"])
+    assert note_at < stand_at
+    assert not any(
+        row.kind == RowKind.SUBHEAD and "Sample Footboard" in " ".join(row.cells) for row in result.rows
+    )
+    section_at = next(
+        i for i, row in enumerate(result.rows) if row.kind == RowKind.SECTION and "HARBOR" in row.cells[0]
+    )
+    assert result.rows[section_at + 1].kind == RowKind.PROSE
+    assert "live rim" in result.rows[section_at + 1].cells[0]
+    assert result.rows[section_at + 2].kind == RowKind.WIDE
+    shade_at = next(i for i, row in enumerate(result.rows) if row.cells[:1] == ["S-10"])
+    extra_at = next(
+        i
+        for i, row in enumerate(result.rows)
+        if row.kind == RowKind.WIDE and "Shades sold as extras" in row.cells
+    )
+    assert extra_at < shade_at
+    assert result.rows[extra_at + 1].kind == RowKind.SUBHEAD
+    assert result.rows[extra_at + 1].cells == ["SHADE BOARD"]
 
 
 def test_quality_keeps_percent_notes_and_does_not_copy_a_wood(tmp_path):
@@ -287,6 +393,102 @@ def test_quality_keeps_percent_notes_and_does_not_copy_a_wood(tmp_path):
     assert "Add $11 per piece" in prose
     assert "$70" not in prose
     assert prose_rows.index("+9%") < prose_rows.index("Sample leg height")
+
+
+def test_quality_sectionals_keep_repeated_upcharges_and_break_long_headers(tmp_path):
+    wb = Workbook()
+    mark = wb.active
+    mark.title = "Mark Up!"
+    mark["D25"] = 0
+    mark["D28"] = 0
+    wholesale = wb.create_sheet("Wholesale")
+    wholesale["B2"] = "D"
+    wholesale["C2"] = "W"
+    wholesale["D2"] = "H"
+    wholesale["F2"] = "Superfabricword"
+    wholesale["G2"] = "Yardage"
+    wholesale["A3"] = "Sample sofa"
+    wholesale["B3"] = '19"'
+    wholesale["C3"] = '17"'
+    wholesale["D3"] = '19"'
+    wholesale["F3"] = float(OAK)
+    wholesale["G3"] = "14 yds"
+    wholesale["B4"] = "D"
+    wholesale["C4"] = "W"
+    wholesale["D4"] = "W"
+    wholesale["E4"] = "H"
+    wholesale["A5"] = "Sample left sofa"
+    wholesale["B5"] = '19"'
+    wholesale["C5"] = '17"'
+    wholesale["D5"] = '40"'
+    wholesale["E5"] = '20"'
+    wholesale["F5"] = float(WALNUT)
+    wholesale["G5"] = "14 yds"
+    wholesale["A6"] = "Sample right sofa"
+    wholesale["B6"] = '19"'
+    wholesale["C6"] = '17"'
+    wholesale["D6"] = '40"'
+    wholesale["E6"] = '20"'
+    wholesale["F6"] = float(WALNUT)
+    wholesale["G6"] = "14 yds"
+    wholesale["A8"] = "Wall sample"
+    wholesale["B8"] = "Add"
+    wholesale["C8"] = float(OPTION)
+    wholesale["D8"] = "per place"
+    wholesale["G8"] = "Foot bin - Add"
+    wholesale["H8"] = float(BASE)
+    path = tmp_path / "quality-fabrications__QF-Price-List_June2026.xlsx"
+    _save(wb, path)
+    result = merge_builder_files([path], builder_name="Quality Fabrications", multiplier=2.7)
+    sectionals = [row for row in result.rows if row.kind == RowKind.WIDE and "sofa" in row.cells[0].casefold()]
+    assert [row.cells[0] for row in sectionals] == ["Sample sofa", "Sample left sofa", "Sample right sofa"]
+    money = f"${retail_from_amount(WALNUT, 2.7)}"
+    assert all(money in row.cells and "14 yds" in row.cells for row in sectionals[1:])
+    header = next(row.cells for row in result.rows if row.kind == RowKind.WIDE and row.cells[:5] == ["Description", "D", "W", "W", "H"])
+    assert any("\n" in cell and "Super" in cell for cell in header)
+    lines = [row.cells[0] for row in result.rows if row.kind == RowKind.PROSE]
+    assert f"Wall sample Add: ${retail_from_amount(OPTION, 2.7)} per place" in lines
+    assert f"Foot bin - Add: ${retail_from_amount(BASE, 2.7)}" in lines
+    assert not any(line.casefold().startswith("per place") for line in lines)
+
+
+def test_quality_customization_blocks_keep_their_own_headings(tmp_path):
+    wb = Workbook()
+    mark = wb.active
+    mark.title = "Mark Up!"
+    mark["D25"] = 0
+    mark["D28"] = 0
+    custom = wb.create_sheet("Customization")
+    custom.merge_cells("A1:F1")
+    custom["A1"] = "Sample Room Options Information"
+    custom["A2"] = "Sample Depth"
+    custom["B2"] = "N/A"
+    custom["A3"] = f"Sample two tone - Add ${OPTION} per piece"
+    custom["A4"] = "Sample includes line"
+    custom["A5"] = "  & 9100 Series"
+    custom["A6"] = "Sample Height on Cases"
+    custom["A7"] = "Add per span"
+    custom["B7"] = float(BASE)
+    custom["A8"] = "Adding Sample Racks"
+    custom["D8"] = "Add per bin"
+    custom["E8"] = float(OPTION)
+    path = tmp_path / "quality-fabrications__QF-Price-List_June2026.xlsx"
+    _save(wb, path)
+    result = merge_builder_files([path], builder_name="Quality Fabrications", multiplier=2.7)
+    rows = [(row.kind, " ".join(row.cells)) for row in result.rows]
+    assert (RowKind.SUBHEAD, "Sample Room Options Information") in rows
+    depth = next(i for i, (kind, text) in enumerate(rows) if text == "Sample Depth: N/A")
+    assert rows[depth][0] == RowKind.PROSE
+    tone = next(i for i, (_kind, text) in enumerate(rows) if text.startswith("Sample two tone"))
+    assert rows[tone - 1][1] != "Sample Depth"
+    assert rows[tone][0] == RowKind.PROSE
+    assert not any(text == "& 9100 Series" or text == "9100 Series" for _kind, text in rows)
+    assert any("Sample includes line & 9100 Series" in text for _kind, text in rows)
+    rack = next(i for i, (kind, text) in enumerate(rows) if kind == RowKind.SUBHEAD and text == "Adding Sample Racks")
+    assert rows[rack + 1] == (RowKind.PROSE, f"${retail_from_amount(OPTION, 2.7)} per bin")
+    height = next(i for i, (_kind, text) in enumerate(rows) if "Sample Height on Cases" in text)
+    assert "Adding Sample Racks" not in rows[height][1]
+    assert rack > height
 
 
 def test_quality_unknown_when_the_markup_box_is_not_zero(tmp_path):
@@ -554,8 +756,11 @@ def _assert_pack_layout(cells: set[str], prestige, expected: dict) -> None:
         if "antler" in cell.casefold() and "lamp" in cell.casefold() and len(cell) <= 20
     ]
     assert antlers
-    assert any(cell.casefold() in quad_blob.casefold() for cell in antlers)
-    assert any(re.search(r"\$[\d,]+ - \$[\d,]+", " ".join(row.cells)) for row in quad.rows)
+    assert all(cell.casefold() not in quad_blob.casefold() for cell in antlers)
+    assert not any(re.search(r"\$[\d,]+ - \$[\d,]+", " ".join(row.cells)) for row in quad.rows)
+    assert any(
+        "antler" in " ".join(row.cells).casefold() and "$" in " ".join(row.cells) for row in quad.rows
+    )
     burls = [
         cell
         for cell in cells
