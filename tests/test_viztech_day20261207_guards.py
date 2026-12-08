@@ -1,8 +1,8 @@
 """Guards for Viztech day20261207 extraction.
 
-Sample costs are made-up look-alikes. They are not cells from the Sandtree,
-Schrock, or Sharp Run workbooks, hidden sheets included. Retail expectations
-go through Decimal ceil.
+Sample costs and sheet labels are made-up look-alikes. They are not cells from
+the Sandtree, Schrock, or Sharp Run workbooks, hidden sheets included. Retail
+expectations go through Decimal ceil.
 """
 
 from __future__ import annotations
