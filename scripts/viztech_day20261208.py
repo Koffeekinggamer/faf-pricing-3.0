@@ -224,9 +224,15 @@ def _blankish(value: object) -> bool:
     return token in {"", "n/a", "na", "-", "—", "–"}
 
 
+_DISCLAIMER_RE = re.compile(
+    r"subject\s+to\s+change|without\s+notice",
+    re.I,
+)
+
+
 def _banner(text: str) -> bool:
     raw = _as_text(text)
-    if not raw or _PRICE_LIST_LINE_RE.search(raw):
+    if not raw or _PRICE_LIST_LINE_RE.search(raw) or _DISCLAIMER_RE.search(raw):
         return True
     token = re.sub(r"[^a-z]+", " ", raw.casefold()).strip()
     if token in {
@@ -271,7 +277,7 @@ def customer_text(text: str, multiplier: float) -> str:
     raw = clean_pdf_plain_text(str(text)).replace("\n", " ")
     raw = raw.replace("\u2019", "'").replace("\u2018", "'").replace("\u202f", " ")
     raw = re.sub(r"\s+", " ", raw).strip()
-    if not raw or _banner(raw):
+    if not raw or _banner(raw) or _DISCLAIMER_RE.search(raw):
         return ""
     cleaned = drop_unfinished_note_text(raw)
     if not cleaned:
@@ -1022,6 +1028,9 @@ def _parse_spotts(path: Path, multiplier: float) -> list[ProcessedRow]:
             _close(index)
             for mapped, rows in closed[index]:
                 table.set_header(_pretty(mapped))
+                # A later block can reuse the same finish labels. Force its
+                # own heading so that category row is not swallowed.
+                table.open = False
                 for cells in rows:
                     table.add(cells)
             closed[index] = []
@@ -1110,6 +1119,93 @@ def _parse_file(path: Path, builder_name: str, multiplier: float) -> list[Proces
     return []
 
 
+def _next_content(rows: list[ProcessedRow], index: int) -> int:
+    j = index + 1
+    while j < len(rows) and rows[j].kind == RowKind.BLANK:
+        j += 1
+    return j
+
+
+def _is_table_heading(rows: list[ProcessedRow], index: int) -> bool:
+    """A short heading whose next grid starts immediately."""
+    row = rows[index]
+    if row.kind not in (RowKind.SUBHEAD, RowKind.PROSE):
+        return False
+    if not row.cells or not str(row.cells[0]).strip():
+        return False
+    j = _next_content(rows, index)
+    if j >= len(rows):
+        return False
+    nxt = rows[j]
+    return bool(nxt.kind == RowKind.WIDE and nxt.cells and nxt.cells[0] == "Item")
+
+
+def _is_preface_note(rows: list[ProcessedRow], index: int) -> bool:
+    """A note after a grid and before the next grid's heading."""
+    row = rows[index]
+    if row.kind not in (RowKind.SUBHEAD, RowKind.PROSE) or _is_table_heading(rows, index):
+        return False
+    if not row.cells or not str(row.cells[0]).strip():
+        return False
+    j = _next_content(rows, index)
+    while j < len(rows):
+        if _is_table_heading(rows, j):
+            return True
+        if rows[j].kind in (RowKind.SUBHEAD, RowKind.PROSE):
+            j = _next_content(rows, j)
+            continue
+        return False
+    return False
+
+
+def _section_before_open_grid(rows: list[ProcessedRow]) -> int | None:
+    """Section that titles the grid still being filled."""
+    saw_header = False
+    for index in range(len(rows) - 1, -1, -1):
+        row = rows[index]
+        if not saw_header:
+            if row.kind == RowKind.WIDE and row.cells and row.cells[0] == "Item":
+                saw_header = True
+                continue
+            if row.kind != RowKind.WIDE:
+                return None
+            continue
+        if row.kind == RowKind.SECTION and row.cells:
+            return index
+        if row.kind == RowKind.WIDE:
+            continue
+        if row.kind in (RowKind.SUBHEAD, RowKind.PROSE, RowKind.BLANK):
+            continue
+        return None
+    return None
+
+
+def _keep_headings_with_tables(rows: list[ProcessedRow]) -> list[ProcessedRow]:
+    """Bind a collection heading to the grid it introduces.
+
+    The shared PDF builder keeps a pending section inside the next table,
+    after any page break that table needs. A loose subhead is emitted
+    before that break and strands at the bottom of the previous page.
+    A note that follows the grid is folded into that spanning title so it
+    cannot land alone on the following page.
+    """
+    out: list[ProcessedRow] = []
+    for index, row in enumerate(rows):
+        if _is_table_heading(rows, index):
+            out.append(ProcessedRow(RowKind.SECTION, [str(row.cells[0]).strip()]))
+            continue
+        if _is_preface_note(rows, index):
+            section_at = _section_before_open_grid(out)
+            if section_at is not None:
+                note = str(row.cells[0]).strip()
+                title = out[section_at].cells[0]
+                if note.casefold() not in title.casefold():
+                    out[section_at] = ProcessedRow(RowKind.SECTION, [f"{title} {note}"])
+                continue
+        out.append(row)
+    return out
+
+
 def merge_builder_files(
     paths: list[Path], *, builder_name: str, multiplier: float
 ) -> ViztechBuildResult:
@@ -1137,4 +1233,5 @@ def merge_builder_files(
     data = [row for row in all_rows if row.kind not in (RowKind.TITLE, RowKind.SECTION)]
     if not data:
         return ViztechBuildResult([], [], [], warnings + ["No content after merge"])
+    all_rows = _keep_headings_with_tables(all_rows)
     return ViztechBuildResult(collapse_blank_rows(all_rows), [], [], warnings)

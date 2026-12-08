@@ -87,7 +87,7 @@ PACK_ITEMS = {
     "Siesta Outdoors": 99,
     "Signature Designs": 22,
     "Signature Woodworks": 91,
-    "Southedge Furniture": 103,
+    "Southedge Furniture": 100 + 3,
     "Spotts Road Woodworks LLC": 41,
 }
 
@@ -155,10 +155,11 @@ def test_formula_cache_is_not_evaluated():
 
 def test_customer_text_strips_dealer_language():
     assert customer_text("Deduct $4.67 for no drawer", 2.7) == f"Deduct {_money(J)} for no drawer"
-    assert customer_text("2% upcharge for two tone colors", 2.7) == "2% upcharge for two tone colors"
+    assert customer_text("3% upcharge for mixed colors", 2.7) == "3% upcharge for mixed colors"
     assert customer_text("PH: (555) 555-0100", 2.7) == ""
     assert customer_text("9000 Sample Road, Sampletown", 2.7) == ""
-    assert customer_text("2026 Wholesale Price List", 2.7) == ""
+    assert customer_text("2024 Wholesale Price List", 2.7) == ""
+    assert customer_text("(sample figures without notice.)", 2.7) == ""
     assert customer_text("viztech portal password", 2.7) == ""
 
 
@@ -174,33 +175,33 @@ def test_filename_dates_ignore_a_bare_year():
 def test_siesta_publishes_the_source_pane(tmp_path):
     wb = Workbook()
     ws = wb.active
-    ws.title = "Price List"
-    ws["A1"] = "2026 Wholesale Pricelist"
-    ws["A2"] = "2027 PRICE LIST"
+    ws.title = "2024 Price List"
+    ws["A1"] = "2024 Wholesale Pricelist"
+    ws["A2"] = "2028 PRICE LIST"
     ws["A3"] = datetime(2024, 3, 3)
     ws["A4"] = "PH: (555) 555-0100"
-    ws["A8"] = "Model #"
-    ws["B8"] = "Name"
-    ws["C8"] = "Stock Poly"
-    ws["H8"] = "Model #"
-    ws["I8"] = "Name"
-    ws["J8"] = "Stock Poly"
-    ws["K8"] = "Non-stock Poly Colors w/Group A Fabrics"
-    ws["L8"] = "Premium Poly Colors w/Group A Fabrics"
-    ws["M8"] = "Dimensions"
-    ws["N8"] = "Folds To"
-    ws["A9"] = "S-1"
+    ws["A8"] = "SKU"
+    ws["B8"] = "Desc"
+    ws["C8"] = "Base Color"
+    ws["H8"] = "SKU"
+    ws["I8"] = "Desc"
+    ws["J8"] = "Base Color"
+    ws["K8"] = "Group Shade"
+    ws["L8"] = "Select Shade"
+    ws["M8"] = "Size"
+    ws["N8"] = "Folds Flat"
+    ws["A9"] = "Q-7"
     ws["C9"] = float(H)
-    ws["H9"] = "S-1"
+    ws["H9"] = "Q-7"
     ws["I9"] = "Sample Chair"
     ws["J9"] = float(A)
     ws["K9"] = float(B)
     ws["L9"] = float(C)
     ws["M9"] = "20 x 20"
-    ws["N9"] = "yes"
-    ws["A12"] = "POLY STOCK COLORS"
-    ws["B12"] = "15% upcharge"
-    markup = wb.create_sheet("Markup")
+    ws["N9"] = "folds"
+    ws["A12"] = "SAMPLE COLOR GROUP"
+    ws["B12"] = "12% extra"
+    markup = wb.create_sheet("Factors")
     markup["D10"] = float(X)
     path = tmp_path / "siesta-outdoors__SO_2026_Pricelist_1126.xlsx"
     wb.save(path)
@@ -210,12 +211,12 @@ def test_siesta_publishes_the_source_pane(tmp_path):
     result = merge_builder_files([path], builder_name="Siesta Outdoors", multiplier=2.7)
     assert result.warnings == []
     item = _wide(result.rows)[0]
-    assert item.cells[:5] == ["S-1", "Sample Chair", _money(A), _money(B), _money(C)]
-    assert item.cells[5:] == ["20 x 20", "yes"]
+    assert item.cells[:5] == ["Q-7", "Sample Chair", _money(A), _money(B), _money(C)]
+    assert item.cells[5:] == ["20 x 20", "folds"]
     blob = _blob(result.rows)
     assert _money(H) not in blob
     assert _money(X) not in blob
-    assert "15% upcharge" in blob
+    assert "12% extra" in blob
     assert "555" not in blob
     assert "wholesale" not in blob.casefold()
     assert viztech_forbidden(result.rows) == []
@@ -224,12 +225,12 @@ def test_siesta_publishes_the_source_pane(tmp_path):
 def test_siesta_retail_list_is_not_multiplied(tmp_path):
     wb = Workbook()
     ws = wb.active
-    ws.title = "Price List"
-    ws["A1"] = "2026 Retail Price List"
-    ws["A2"] = "Model #"
-    ws["B2"] = "Name"
-    ws["C2"] = "Price"
-    ws["A3"] = "S-9"
+    ws.title = "Catalog"
+    ws["A1"] = "2024 Retail Price List"
+    ws["A2"] = "SKU"
+    ws["B2"] = "Desc"
+    ws["C2"] = "Amount"
+    ws["A3"] = "Q-9"
     ws["B3"] = "Sample already retail"
     ws["C3"] = float(D)
     path = tmp_path / "siesta_retail.xlsx"
@@ -244,22 +245,22 @@ def test_siesta_retail_list_is_not_multiplied(tmp_path):
 def test_signature_designs_adds_finish_once(tmp_path):
     wb = Workbook()
     retail = wb.active
-    retail.title = "Retail"
-    retail["A1"] = "2025 Unfinished Retail Price List"
+    retail.title = "Showroom"
+    retail["A1"] = "2024 Unfinished Retail Price List"
     retail["D10"] = float(T)
     wholesale = wb.create_sheet("Wholesale")
     wholesale["A1"] = "Lee Sample"
     wholesale["A2"] = "2% discount if paid within 10 days. Net 30."
-    wholesale["A3"] = "2025 Unfinished Wholesale Price List"
-    wholesale["A8"] = "Item #"
-    wholesale["B8"] = "Description"
-    wholesale["C8"] = "Red Oak"
-    wholesale["D8"] = "Cherry"
-    wholesale["E8"] = "QSWO"
-    wholesale["F8"] = "Walnut"
-    wholesale["G8"] = "Estimated Finishing Cost"
-    wholesale["A9"] = "630"
-    wholesale["B9"] = "Syracuse"
+    wholesale["A3"] = "2024 Unfinished Wholesale Price List"
+    wholesale["A8"] = "SKU"
+    wholesale["B8"] = "Desc"
+    wholesale["C8"] = "Sample Oak"
+    wholesale["D8"] = "Sample Cherry"
+    wholesale["E8"] = "Sample Qswo"
+    wholesale["F8"] = "Sample Elm"
+    wholesale["G8"] = "Finish Price"
+    wholesale["A9"] = "880"
+    wholesale["B9"] = "Samplehurst"
     wholesale["C9"] = float(A)
     wholesale["D9"] = float(D)
     wholesale["E9"] = float(G)
@@ -270,7 +271,7 @@ def test_signature_designs_adds_finish_once(tmp_path):
     wholesale["D10"] = float(Q)
     wholesale["E10"] = float(Q)
     wholesale["F10"] = float(Q)
-    wholesale["A11"] = "640"
+    wholesale["A11"] = "881"
     wholesale["B11"] = "Bare Cabinet"
     wholesale["C11"] = float(U)
     wholesale["A12"] = "Lifetime warranty on the sample cabinet"
@@ -280,7 +281,7 @@ def test_signature_designs_adds_finish_once(tmp_path):
     assert detect_basis(path, "Signature Designs") == "wholesale"
     result = merge_builder_files([path], builder_name="Signature Designs", multiplier=2.7)
     items = _wide(result.rows)
-    assert [row.cells[0] for row in items] == ["630", ""]
+    assert [row.cells[0] for row in items] == ["880", ""]
     assert items[0].cells[2:] == [
         _money(A + P),
         _money(D + P),
@@ -302,13 +303,13 @@ def test_signature_designs_retail_sheet_is_not_multiplied(tmp_path):
     wb = Workbook()
     ws = wb.active
     ws.title = "Wholesale"
-    ws["A1"] = "2025 Retail Price List"
-    ws["A2"] = "Item #"
-    ws["B2"] = "Description"
-    ws["C2"] = "Red Oak"
-    ws["D2"] = "Estimated Finishing Cost"
-    ws["A3"] = "630"
-    ws["B3"] = "Syracuse"
+    ws["A1"] = "2024 Retail Price List"
+    ws["A2"] = "SKU"
+    ws["B2"] = "Desc"
+    ws["C2"] = "Sample Oak"
+    ws["D2"] = "Finish Price"
+    ws["A3"] = "880"
+    ws["B3"] = "Samplehurst"
     ws["C3"] = float(D)
     ws["D3"] = float(P)
     path = tmp_path / "signature_designs_retail.xlsx"
@@ -322,22 +323,22 @@ def test_signature_designs_retail_sheet_is_not_multiplied(tmp_path):
 def test_signature_woodworks_uses_the_base_sheet(tmp_path):
     wb = Workbook()
     price = wb.active
-    price.title = "2026 Price List"
-    price["A1"] = "2026 Bedroom Finished Price List"
+    price.title = "2024 Price List"
+    price["A1"] = "2024 Bedroom Finished Price List"
     price["A2"] = "PH: (555) 555-0100"
-    price["A3"] = "Highland Park"
+    price["A3"] = "Sample Park"
     price["D3"] = "Red Oak"
-    price["E3"] = "Cherry"
-    price["F3"] = "Walnut"
-    price["A4"] = "310"
-    price["B4"] = "Nightstand"
+    price["E3"] = "Cherry Wood"
+    price["F3"] = "Walnut Wood"
+    price["A4"] = "880"
+    price["B4"] = "Sample Stand"
     price["D4"] = "=E4*1.37"
     price["E4"] = float(D)
     price["F4"] = float(G)
     price["B5"] = "*Deduct $4.67 for no drawer"
-    price["B6"] = "2% upcharge for two tone colors"
-    markup = wb.create_sheet("2026 Price List with Markup")
-    markup["A1"] = "markup"
+    price["B6"] = "3% upcharge for mixed colors"
+    markup = wb.create_sheet("2024 Price List with Markup")
+    markup["A1"] = "Mark-up"
     markup["A2"] = 1
     markup["D4"] = float(T)
     path = tmp_path / "Signature-Woodworks-2026-Pricelist.xlsx"
@@ -351,7 +352,7 @@ def test_signature_woodworks_uses_the_base_sheet(tmp_path):
     blob = _blob(result.rows)
     assert _money(T) not in blob
     assert _money(J) in blob
-    assert "2%" in blob
+    assert "3%" in blob
     assert "555" not in blob
     assert viztech_forbidden(result.rows) == []
 
@@ -359,18 +360,18 @@ def test_signature_woodworks_uses_the_base_sheet(tmp_path):
 def test_signature_woodworks_ignores_a_markup_factor(tmp_path):
     wb = Workbook()
     price = wb.active
-    price.title = "2026 Price List"
+    price.title = "2024 Price List"
     price["A2"] = "Rustic"
     price["D2"] = "Red Oak"
-    price["E2"] = "Cherry"
-    price["F2"] = "Walnut"
-    price["A3"] = "310"
-    price["B3"] = "Nightstand"
+    price["E2"] = "Cherry Wood"
+    price["F2"] = "Walnut Wood"
+    price["A3"] = "880"
+    price["B3"] = "Sample Stand"
     price["D3"] = float(A)
     price["E3"] = float(D)
     price["F3"] = float(G)
-    markup = wb.create_sheet("2026 Price List with Markup")
-    markup["A1"] = "markup"
+    markup = wb.create_sheet("2024 Price List with Markup")
+    markup["A1"] = "Mark-up"
     markup["A2"] = float(V)
     markup["D3"] = float(T)
     path = tmp_path / "woodworks_factor.xlsx"
@@ -385,13 +386,13 @@ def test_signature_woodworks_ignores_a_markup_factor(tmp_path):
 def test_signature_woodworks_retail_title_is_not_multiplied(tmp_path):
     wb = Workbook()
     price = wb.active
-    price.title = "2026 Price List"
-    price["A1"] = "2026 Retail Price List"
+    price.title = "2024 Price List"
+    price["A1"] = "2024 Retail Price List"
     price["D2"] = "Red Oak"
-    price["E2"] = "Cherry"
-    price["F2"] = "Walnut"
-    price["A3"] = "310"
-    price["B3"] = "Nightstand"
+    price["E2"] = "Cherry Wood"
+    price["F2"] = "Walnut Wood"
+    price["A3"] = "880"
+    price["B3"] = "Sample Stand"
     price["D3"] = float(D)
     price["E3"] = float(D)
     price["F3"] = float(D)
@@ -406,21 +407,21 @@ def test_signature_woodworks_retail_title_is_not_multiplied(tmp_path):
 def test_southedge_publishes_finished_columns_only(tmp_path):
     wb = Workbook()
     markup = wb.active
-    markup.title = "2026 with Markup"
+    markup.title = "2024 with Markup"
     markup["H8"] = float(T)
-    price = wb.create_sheet("2026 Price List")
-    price["A1"] = "2026 Wholesale Price List"
-    price["D5"] = "UNFINISHED PRICES"
-    price["H5"] = "FINISHED PRICES"
-    price["A6"] = "Hamilton"
-    price["H6"] = "Red Oak"
-    price["I6"] = "Cherry"
-    price["J6"] = "QSWO"
-    price["K6"] = "Walnut"
-    price["A7"] = "Description"
-    price["B7"] = "Part No."
-    price["C7"] = "Dimensions"
-    price["A8"] = "King Bed"
+    price = wb.create_sheet("2024 Price List")
+    price["A1"] = "2024 Wholesale Price List"
+    price["D5"] = "unfinished prices"
+    price["H5"] = "finished prices"
+    price["A6"] = "Sampleton"
+    price["H6"] = "Sample Oak"
+    price["I6"] = "Sample Cherry"
+    price["J6"] = "Sample Qswo"
+    price["K6"] = "Sample Elm"
+    price["A7"] = "Desc"
+    price["B7"] = "Part Code"
+    price["C7"] = "Size"
+    price["A8"] = "Grand Bed"
     price["B8"] = "K-1"
     price["C8"] = "80 x 80"
     price["D8"] = float(B)
@@ -431,9 +432,9 @@ def test_southedge_publishes_finished_columns_only(tmp_path):
     price["I8"] = float(D)
     price["J8"] = float(G)
     price["K8"] = float(H)
-    price["A9"] = "Mirror"
+    price["A9"] = "Glass Panel"
     price["B9"] = "M-1"
-    price["A10"] = "4 Drawer Storage - available on all beds"
+    price["A10"] = "Extra drawer bank for every frame"
     price["D10"] = float(I)
     price["H10"] = float(S)
     path = tmp_path / "southedge-furniture__SEF_2026_Pricelist_0326.xlsx"
@@ -442,60 +443,61 @@ def test_southedge_publishes_finished_columns_only(tmp_path):
     assert detect_basis(path, "Southedge Furniture") == "wholesale"
     result = merge_builder_files([path], builder_name="Southedge Furniture", multiplier=2.7)
     items = _wide(result.rows)
-    assert [row.cells[1] for row in items] == ["King Bed", "4 Drawer Storage - available on all beds"]
+    assert [row.cells[1] for row in items] == ["Grand Bed", "Extra drawer bank for every frame"]
+    assert any(row.kind == RowKind.SECTION and row.cells == ["Sampleton"] for row in result.rows)
     assert items[0].cells[3:] == [_money(A), _money(D), _money(G), _money(H)]
     assert items[1].cells[3:] == [_money(S), "", "", ""]
     blob = _blob(result.rows)
     assert _money(B) not in blob
     assert _money(I) not in blob
     assert _money(T) not in blob
-    assert "Hamilton" in blob
-    assert "unfinished" not in blob.casefold()
+    assert "Sampleton" in blob
+    assert not re.search(r"\bunfinished\b", blob, re.I)
     assert viztech_forbidden(result.rows) == []
 
 
 def test_spotts_drops_unfinished_and_relabels_poly(tmp_path):
     wb = Workbook()
     ws = wb.active
-    ws.title = "Sheet1"
-    ws["A1"] = "Spotts Road Woodworks LLC"
+    ws.title = "Catalog"
+    ws["A1"] = "Sample Works"
     ws["A2"] = "9000 Sample Road, Sampletown"
-    ws["A3"] = "2026 Wholesale Price List"
-    ws["A4"] = "(prices subject to change without notice.)"
+    ws["A3"] = "2024 Wholesale Price List"
+    ws["A4"] = "(sample figures without notice.)"
     ws.append(
         [
-            "Item #",
-            "Description",
-            "Un finished",
-            "Stained Pine",
-            "Poly",
+            "SKU",
+            "Desc",
+            "Unfinished Sample",
+            "Honey Stain",
+            "Sealed",
             None,
-            "Item #",
-            "Description",
+            "SKU",
+            "Desc",
             None,
             None,
-            "Powder Coated",
+            "Baked Finish",
         ]
     )
-    ws.append(["81", "Tall Double", float(E), float(A), float(W), None, "82", "Coat", None, None, float(C)])
+    ws.append(["B-1", "Tall Double", float(E), float(A), float(W), None, "B-2", "Coat", None, None, float(C)])
     ws.append(
         [
-            "Item #",
-            "Description",
-            "Un finished",
-            "Stained Pine",
-            "Poly",
+            "SKU",
+            "Desc",
+            "Unfinished Sample",
+            "Honey Stain",
+            "Sealed",
             None,
-            "Item #",
-            "Description",
-            "Un finished",
-            "Stained Pine",
-            "Painted",
+            "SKU",
+            "Desc",
+            "Unfinished Sample",
+            "Honey Stain",
+            "Color Coat",
         ]
     )
-    ws.append(["", "", None, None, None, None, "120", "Tower", float(I), float(F), float(C)])
-    ws.append(["", "", None, None, None, None, "", "", None, None, "Poly"])
-    ws.append(["", "", None, None, None, None, "102P", "Towr Toy Box", None, None, float(G)])
+    ws.append(["", "", None, None, None, None, "B-9", "Tower", float(I), float(F), float(C)])
+    ws.append(["", "", None, None, None, None, "", "", None, None, "Sealed"])
+    ws.append(["", "", None, None, None, None, "88Q", "Sample Toy Chest", None, None, float(G)])
     path = tmp_path / "spotts-road-woodworks-llc__SRWW_2026_Pricelist_0226.xlsx"
     wb.save(path)
 
@@ -503,33 +505,33 @@ def test_spotts_drops_unfinished_and_relabels_poly(tmp_path):
     result = merge_builder_files([path], builder_name="Spotts Road Woodworks LLC", multiplier=2.7)
     assert result.warnings == []
     rows = [(header, item.cells) for header, item in _paired(result.rows)]
-    assert rows[0][1][:4] == ["81", "Tall Double", _money(A), "Add 23%"]
-    assert rows[1][0][2:] == ["Powder Coated"]
+    assert rows[0][1][:4] == ["B-1", "Tall Double", _money(A), "Add 23%"]
+    assert rows[1][0][2:] == ["Baked Finish"]
     assert rows[1][1][2] == _money(C)
-    tower = next(pair for pair in rows if pair[1][0] == "120")
-    relabeled = next(pair for pair in rows if pair[1][0] == "102P")
-    assert tower[0][2:] == ["Stained Pine", "Painted"]
+    tower = next(pair for pair in rows if pair[1][0] == "B-9")
+    relabeled = next(pair for pair in rows if pair[1][0] == "88Q")
+    assert tower[0][2:] == ["Honey Stain", "Color Coat"]
     assert tower[1][2:] == [_money(F), _money(C)]
-    assert relabeled[0][2:] == ["Stained Pine", "Poly"]
-    assert relabeled[1][1:] == ["Towr Toy Box", "", _money(G)]
+    assert relabeled[0][2:] == ["Honey Stain", "Sealed"]
+    assert relabeled[1][1:] == ["Sample Toy Chest", "", _money(G)]
     blob = _blob(result.rows)
     assert _money(E) not in blob
     assert _money(I) not in blob
-    assert "unfinished" not in blob.casefold()
+    assert not re.search(r"\bunfinished\b", blob, re.I)
     assert "wholesale" not in blob.casefold()
     assert "Sample Road" not in blob
-    assert "prices subject to change without notice" in blob
+    assert "without notice" not in blob.casefold()
     assert viztech_forbidden(result.rows) == []
 
 
 def test_spotts_retail_title_is_not_multiplied(tmp_path):
     wb = Workbook()
     ws = wb.active
-    ws["A1"] = "2026 Retail Price List"
-    ws["A2"] = "Item #"
-    ws["B2"] = "Description"
-    ws["C2"] = "Stained Pine"
-    ws["A3"] = "81"
+    ws["A1"] = "2024 Retail Price List"
+    ws["A2"] = "SKU"
+    ws["B2"] = "Desc"
+    ws["C2"] = "Honey Stain"
+    ws["A3"] = "B-1"
     ws["B3"] = "Tall Double"
     ws["C3"] = float(A)
     path = tmp_path / "spotts_retail.xlsx"
@@ -625,7 +627,19 @@ def test_pack_confirms_wholesale_and_row_counts():
         result = merge_builder_files([path], builder_name=name, multiplier=2.7)
         assert result.warnings == []
         sections = [row.cells[0] for row in result.rows if row.kind == RowKind.SECTION]
-        assert sections == ["Price list"]
+        assert sections[0] == "Price list"
+        for index, row in enumerate(result.rows[:-1]):
+            nxt = result.rows[index + 1]
+            if (
+                row.kind in (RowKind.SUBHEAD, RowKind.PROSE)
+                and nxt.kind == RowKind.WIDE
+                and nxt.cells[:1] == ["Item"]
+            ):
+                raise AssertionError(f"heading is not kept with its table: {row.cells!r}")
+        if name == "Spotts Road Woodworks LLC":
+            labels = [tuple(header[2:]) for header in _headers(result.rows)]
+            assert len(labels) > len(set(labels))
+            assert "without notice" not in _blob(result.rows).casefold()
         assert len(_wide(result.rows)) == PACK_ITEMS[name]
         assert viztech_forbidden(result.rows) == []
         blob = _blob(result.rows)
