@@ -317,57 +317,116 @@ def _is_collection_heading(text: str) -> bool:
     return "collection" in folded and len(text) <= 60
 
 
-def _fit_header_label(label: str, *, limit: float = 28.0) -> str:
-    """Stack header words so a bold line fits the narrowest price column.
+def _series_heading(text: str) -> bool:
+    return bool(re.fullmatch(r"\d{3,4}\s+series", text.strip(), re.I))
 
-    Shared table layout will not break a long word, and a scaled column is
-    narrower than words such as the fabric and upcharge names. Break those
-    words here. Short labels stay one line. ``limit`` is the text width in
-    points; a price-only column is about 24pt, a fabric column about 28pt.
+
+def _category_heading(text: str) -> bool:
+    """A product-group title that must replace the previous table banner.
+
+    Collection names are handled separately. Short all-caps labels such as
+    upgrades stay notes so they do not steal the collection banner.
     """
+    if _series_heading(text):
+        return True
+    letters = [ch for ch in text if ch.isalpha()]
+    if len(letters) < 4 or len(text) > 40 or "$" in text or re.search(r"\d", text):
+        return False
+    if not all(ch.isupper() for ch in letters):
+        return False
+    folded = text.casefold().strip()
+    if folded in {"upgrades", "upgrade"} or "wood species" in folded or "collection" in folded:
+        return False
+    return True
+
+
+def _is_published_dimension(label: str) -> bool:
+    """A size column besides W/L/D/H, such as a top size."""
+    folded = re.sub(r"\s+", " ", label).strip().casefold()
+    if folded in {"w", "l", "d", "h", "size", "price", "description", "item"}:
+        return False
+    return bool(re.search(r"\bsize\b", folded))
+
+
+def _is_dimension_text(text: str) -> bool:
+    return bool(text) and bool(re.search(r"\d", text)) and bool(re.search(r"[x×\"]|'", text, re.I))
+
+
+def _fit_header_label(label: str, *, limit: float = 28.0) -> str:
+    """Wrap a header at spaces and at hyphens that are already in the word.
+
+    A price column is at least 0.48in, so a bold word of about 31pt still
+    sits inside it. A wider word has to lead the label: shared layout sizes
+    the column from the first line and will not break a word. ``limit`` is
+    kept so existing callers stay valid; words are not cut to it.
+    """
+    del limit
     from reportlab.pdfbase.pdfmetrics import stringWidth
-    font = "Helvetica-Bold"
-    size = 8.0
 
-    def _pieces(token: str) -> list[str]:
-        if stringWidth(token, font, size) <= limit:
-            return [token]
-        parts: list[str] = []
-        rest = token
-        while rest:
-            if stringWidth(rest, font, size) <= limit:
-                parts.append(rest)
-                break
-            cut = 1
-            for end in range(1, len(rest)):
-                trial = rest[:end] + "-"
-                if stringWidth(trial, font, size) <= limit:
-                    cut = end
-                else:
-                    break
-            parts.append(rest[:cut] + "-")
-            rest = rest[cut:]
-        return parts
+    raw = label.replace("\n", " ").strip()
+    tokens: list[str] = []
+    for piece in raw.split():
+        # A hyphen that is already in a too-wide token is a legal break.
+        bare = piece.strip("-")
+        if "-" in bare and stringWidth(piece, "Helvetica-Bold", 8.0) > 31.0:
+            bits = [bit for bit in piece.split("-") if bit]
+            for index, bit in enumerate(bits):
+                tokens.append(bit + ("-" if index < len(bits) - 1 else ""))
+        else:
+            tokens.append(piece)
+    tokens = [token for token in tokens if token]
+    if len(tokens) <= 1:
+        return tokens[0] if tokens else label
 
-    tokens = [token for token in re.split(r"\s+", label.replace("\n", " ").strip()) if token]
-    if not tokens:
-        return label
-    # Every word already fits. Leave the label alone so shared layout can
-    # stack short wood names the way it always has.
-    if all(stringWidth(token, font, size) <= limit for token in tokens):
-        return label
-    lines: list[str] = []
-    current = ""
-    for token in tokens:
-        for piece in _pieces(token):
-            trial = f"{current} {piece}".strip()
-            if current and stringWidth(trial, font, size) > limit:
-                lines.append(current)
-                current = piece
+    def _bold(text: str) -> float:
+        return stringWidth(text, "Helvetica-Bold", 8.0)
+
+    def _reg(text: str) -> float:
+        return stringWidth(text, "Helvetica", 8.0)
+
+    # Inside a 0.48in column after 3pt of padding on each side.
+    fits_price_col = 31.0
+    widest = max(tokens, key=_bold)
+    if _bold(widest) <= fits_price_col:
+        return " ".join(tokens)
+
+    def _gap(text: str) -> float:
+        return _bold(text) - _reg(text)
+
+    def _covers(first: str) -> bool:
+        # regular(first) + 8pt is the column; 3pt pad keeps the word in the cell.
+        return _reg(first) >= _bold(widest) - 5.0 and _gap(first) < 6.5
+
+    lines = list(tokens)
+    guard = 0
+    while len(lines) > 1 and not _covers(lines[0]) and guard < 8:
+        guard += 1
+        trial = f"{lines[0]} {lines[1]}".strip()
+        # A bold/regular gap under 6.5pt still ends inside the next cell's padding.
+        if _gap(trial) >= 6.5 or _reg(trial) > 130:
+            break
+        lines[0] = trial
+        del lines[1]
+    if not _covers(lines[0]):
+        rest = [token for token in tokens if token != widest]
+        lines = [widest, *rest]
+    if len(lines) > 2:
+        # Short words share a line when they still fit the column the first line opened.
+        budget = _reg(lines[0]) + 2
+        packed = [lines[0]]
+        current = ""
+        for token in lines[1:]:
+            trial = f"{current} {token}".strip()
+            if current and (_bold(trial) > budget or _gap(trial) >= 6.5):
+                packed.append(current)
+                current = token
             else:
                 current = trial
-    if current:
-        lines.append(current)
+        if current:
+            packed.append(current)
+        lines = packed
+    if len(lines) == 1:
+        return lines[0]
     return "\n".join(lines)
 
 
@@ -810,11 +869,13 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
     pending: list[list] = []
     header: dict | None = None
     block: list[dict] = []
+    group_title = ""
 
     def _row_values(excel_row: int) -> list:
         return [ws.cell(excel_row, col).value for col in range(1, max_col + 1)]
 
     def _emit_local(text: str) -> None:
+        nonlocal group_title
         bit = customer_text(text, multiplier)
         if not bit:
             return
@@ -822,6 +883,20 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             return
         if _is_collection_heading(bit):
             # Section titles are kept with the next table, including across a page break.
+            group_title = ""
+            out.append(ProcessedRow(RowKind.SECTION, [bit]))
+            return
+        if _category_heading(bit):
+            # A new product group gets its own banner. Leaving the previous
+            # collection title in place mislabels the tables that follow it.
+            if _series_heading(bit) and group_title:
+                titled = f"{group_title} - {bit}"
+                if out and out[-1].kind == RowKind.SECTION and out[-1].cells == [group_title]:
+                    out[-1] = ProcessedRow(RowKind.SECTION, [titled])
+                else:
+                    out.append(ProcessedRow(RowKind.SECTION, [titled]))
+                return
+            group_title = "" if _series_heading(bit) else bit
             out.append(ProcessedRow(RowKind.SECTION, [bit]))
             return
         out.append(_subhead_or_prose(bit))
@@ -856,9 +931,12 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
         return False
 
     def _attach_wide(text: str) -> None:
-        bit = customer_text(text, multiplier)
+        # ``text`` is already retail. Running it through customer_text again
+        # multiplies a converted dollar a second time.
+        bit = (text or "").strip()
         if not bit or not out or out[-1].kind != RowKind.WIDE:
-            _emit_local(text)
+            if bit:
+                out.append(ProcessedRow(RowKind.PROSE, [bit]))
             return
         width = len(out[-1].cells)
         cells = [""] * width
@@ -893,10 +971,21 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
         if not price_cols:
             block = []
             return
+        dim_show = [
+            (col, label)
+            for col, label in header.get("extra_dims", [])
+            if any(_is_dimension_text(item["extras"].get(col, "")) for item in block)
+        ]
         labels = [header["labels"].get(col) or "Price" for col in price_cols]
-        out.append(ProcessedRow(RowKind.WIDE, ["Item", "Description", "Size", *labels]))
+        out.append(
+            ProcessedRow(
+                RowKind.WIDE,
+                ["Item", "Description", "Size", *[label for _col, label in dim_show], *labels],
+            )
+        )
         for item in block:
             cells = [item["code"], item["desc"], item["size"]]
+            cells.extend(item["extras"].get(col, "") for col, _label in dim_show)
             cells.extend(
                 _money(item["amounts"][col], multiplier) if item["amounts"].get(col) is not None else ""
                 for col in price_cols
@@ -981,27 +1070,39 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
                 if _as_text(value).casefold() in {"w", "l", "d", "h"}
             ]
             labels = _labels_from(pending, values)
+            extra_dims = [
+                (index, labels.pop(index))
+                for index in sorted(labels)
+                if _is_published_dimension(labels[index])
+            ]
             for index in range(2, len(values)):
-                if index in labels or index in dim_cols:
+                if index in labels or index in dim_cols or any(index == col for col, _label in extra_dims):
                     continue
                 label = _covered_label(excel_row, index + 1)
                 folded = label.casefold()
                 if (
                     not label
                     or folded in {"item", "item #", "item#", "description", "w", "l", "d", "h", "price"}
+                    or _is_published_dimension(label)
                     or not _column_resolves(index, excel_row)
                 ):
+                    if label and _is_published_dimension(label) and not any(index == col for col, _name in extra_dims):
+                        extra_dims.append((index, label))
                     continue
                 if label.isupper():
                     label = label.title()
-                    # The column is only as wide as a price, so a long word
-                    # such as Footboard has to break or the last letters clip.
-                    label = _fit_header_label(label, limit=24.5)
+                # Wrap at spaces so a long price-column name stays a whole word.
+                label = _fit_header_label(label)
                 labels[index] = label
             price_cols = sorted(
                 index for index in labels if index not in dim_cols and index >= 2
             )
-            header = {"dim_cols": dim_cols, "labels": labels, "price_cols": price_cols}
+            header = {
+                "dim_cols": dim_cols,
+                "labels": labels,
+                "price_cols": price_cols,
+                "extra_dims": extra_dims,
+            }
             pending = []
             continue
         if header is not None and _CODE_RE.match(code):
@@ -1016,12 +1117,17 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
                 for col in header["dim_cols"]
                 if col < len(values) and _plain(_as_text(values[col]))
             ]
+            extras = {
+                col: _plain(_as_text(values[col])) if col < len(values) else ""
+                for col, _label in header.get("extra_dims", [])
+            }
             block.append(
                 {
                     "code": _plain(code),
                     "desc": customer_text(_as_text(values[1]) if len(values) > 1 else "", multiplier),
                     "size": " x ".join(size_bits),
                     "amounts": amounts,
+                    "extras": extras,
                 }
             )
             continue
@@ -1072,7 +1178,11 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
                 and not _is_collection_heading(cleaned)
                 and (side_note or _next_kind(excel_row) == "title")
             ):
-                _attach_wide(cleaned)
+                # Pull notes are sentences under the table, not a one-row grid.
+                if re.search(r"\bpulls?\b", cleaned, re.I):
+                    out.append(ProcessedRow(RowKind.PROSE, [cleaned]))
+                else:
+                    _attach_wide(cleaned)
             else:
                 _emit_local(joined)
         pending.append(values)
@@ -1424,6 +1534,36 @@ def _parse_quality_wholesale(ws, multiplier: float, seen: set[str]) -> list[Proc
         # Empty inherited price columns (no amount on these rows) stay hidden.
         named_price = set()
 
+    def _next_is_product(start: int) -> bool:
+        for row_no in range(start + 1, (ws.max_row or 0) + 1):
+            vals = [ws.cell(row_no, col).value for col in range(1, 13)]
+            if not any(_as_text(value) for value in vals):
+                continue
+            if _quality_header_row(vals):
+                return False
+            if not price_cols:
+                return False
+            amounts = [
+                _resolve_amount(ws, ws.cell(row_no, col + 1).value) for col in price_cols
+            ]
+            second = _as_text(vals[1]) if len(vals) > 1 else ""
+            return any(amount is not None for amount in amounts) and second.casefold() not in {
+                "add",
+                "n/a",
+                "na",
+            }
+        return False
+
+    def _table_heading(text: str) -> bool:
+        cleaned = text.strip()
+        if not cleaned or len(cleaned) > 48 or "$" in cleaned or "%" in cleaned:
+            return False
+        if cleaned[:1] in {"•", "-", "–"}:
+            return False
+        if re.search(r"\b(?:if|please|specify|add|deduct|terms)\b", cleaned, re.I):
+            return False
+        return True
+
     for excel_row in range(1, (ws.max_row or 0) + 1):
         values = [ws.cell(excel_row, col).value for col in range(1, 13)]
         if _quality_header_row(values):
@@ -1480,6 +1620,12 @@ def _parse_quality_wholesale(ws, multiplier: float, seen: set[str]) -> list[Proc
         _flush_products()
         note = texts[0] if len(texts) == 1 else " ".join(texts[:2])
         if "series" in note.casefold():
+            bit = customer_text(note, multiplier)
+            if bit:
+                out.append(ProcessedRow(RowKind.SECTION, [bit]))
+        elif len(texts) == 1 and _table_heading(note) and _next_is_product(excel_row):
+            # Drawn on the following table, so the heading cannot sit alone
+            # at the bottom of the previous page.
             bit = customer_text(note, multiplier)
             if bit:
                 out.append(ProcessedRow(RowKind.SECTION, [bit]))

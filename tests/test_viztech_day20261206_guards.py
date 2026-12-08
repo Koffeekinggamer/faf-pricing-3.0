@@ -332,8 +332,113 @@ def test_quad_keeps_a_merged_price_column_and_a_side_note_on_that_table(tmp_path
         if row.kind == RowKind.WIDE and "Shades sold as extras" in row.cells
     )
     assert extra_at < shade_at
-    assert result.rows[extra_at + 1].kind == RowKind.SUBHEAD
+    assert result.rows[extra_at + 1].kind == RowKind.SECTION
     assert result.rows[extra_at + 1].cells == ["SHADE BOARD"]
+
+
+def test_quad_pull_note_is_retailed_once_and_groups_keep_their_own_banner(tmp_path):
+    """A dollar already converted to retail must not be converted again.
+
+    Look-alike $6.23 retails to ceil(6.23 x 2.7) = 17. Applying 2.7 a second
+    time would print 46. The note is a line under its table, and the next
+    group title replaces the collection banner.
+    """
+    wb = Workbook()
+    mark = wb.active
+    mark.title = "Markup"
+    mark["B12"] = 1
+    sheet = wb.create_sheet("RM-100")
+    sheet["A1"] = "SAMPLE WICK COLLECTION"
+    sheet["A2"] = "ITEM#"
+    sheet["B2"] = "DESCRIPTION"
+    sheet["F2"] = "PRICE"
+    sheet["A3"] = "QL-3"
+    sheet["B3"] = "Sample cot"
+    sheet["F3"] = "=AA70*Markup!$B$12"
+    sheet["AA70"] = float(BASE)
+    sheet["A4"] = "Sample latch pull add $6.23 each"
+    sheet["A5"] = "SAMPLE GLOBE"
+    sheet["A6"] = "ITEM#"
+    sheet["B6"] = "DESCRIPTION"
+    sheet["F6"] = "PRICE"
+    sheet["A7"] = "QL-4"
+    sheet["B7"] = "Sample globe"
+    sheet["F7"] = "=AA71*Markup!$B$12"
+    sheet["AA71"] = float(FINISH)
+    sheet["A9"] = "SAMPLE BASES"
+    sheet["A10"] = "4400 Series"
+    sheet["A11"] = "ITEM#"
+    sheet["B11"] = "DESCRIPTION"
+    sheet["C11"] = "W"
+    sheet["D11"] = "D"
+    sheet["E11"] = "H"
+    sheet["F11"] = "Cap Size"
+    sheet["G11"] = "PRICE"
+    sheet["A12"] = "QB-3"
+    sheet["B12"] = "Sample base"
+    sheet["C12"] = '9"'
+    sheet["D12"] = '3"'
+    sheet["E12"] = '9"'
+    sheet["F12"] = '9" x 3"'
+    sheet["G12"] = "=AA72*Markup!$B$12"
+    sheet["AA72"] = float(OPTION)
+    path = tmp_path / "quad-m-rustics__QMW_2026_Pricelist_0426.xlsx"
+    _save(wb, path)
+    result = merge_builder_files([path], builder_name="Quad M Rustics", multiplier=2.7)
+    once = retail_from_amount(Decimal("6.23"), 2.7)
+    twice = retail_from_amount(once, 2.7)
+    assert once == 17
+    assert twice == 46
+    note = next(
+        row for row in result.rows if row.kind == RowKind.PROSE and "latch pull" in row.cells[0]
+    )
+    assert note.cells == [f"Sample latch pull add ${once} each"]
+    assert f"${twice}" not in note.cells[0]
+    assert not any(row.kind == RowKind.WIDE and "latch pull" in " ".join(row.cells) for row in result.rows)
+    current = None
+    banners = {}
+    for row in result.rows:
+        if row.kind == RowKind.SECTION:
+            current = row.cells[0]
+        elif row.kind == RowKind.WIDE and row.cells[:1] == ["Item"]:
+            banners.setdefault("last", current)
+        if row.cells[:1] == ["QL-4"]:
+            banners["globe"] = current
+        if row.cells[:1] == ["QB-3"]:
+            banners["base"] = current
+    assert banners["globe"] == "SAMPLE GLOBE"
+    assert banners["base"] == "SAMPLE BASES - 4400 Series"
+    base = next(row.cells for row in result.rows if row.cells[:1] == ["QB-3"])
+    assert '9" x 3"' in base
+    header = next(
+        row.cells
+        for row in result.rows
+        if row.kind == RowKind.WIDE and row.cells[:1] == ["Item"] and "Cap Size" in row.cells
+    )
+    assert header.index("Cap Size") < header.index("Price")
+
+
+def test_quality_pillow_heading_stays_on_its_table(tmp_path):
+    wb = Workbook()
+    mark = wb.active
+    mark.title = "Mark Up!"
+    mark["D25"] = 0
+    mark["D28"] = 0
+    wholesale = wb.create_sheet("Wholesale")
+    wholesale["B1"] = "Size"
+    wholesale["E1"] = "Price"
+    wholesale["A2"] = "Sample Pillow with Welt"
+    wholesale["A3"] = "P-9"
+    wholesale["B3"] = '9"'
+    wholesale["E3"] = float(BASE)
+    path = tmp_path / "quality-fabrications__QF-Price-List_June2026.xlsx"
+    _save(wb, path)
+    result = merge_builder_files([path], builder_name="Quality Fabrications", multiplier=2.7)
+    heading = next(i for i, row in enumerate(result.rows) if row.cells == ["Sample Pillow with Welt"])
+    assert result.rows[heading].kind == RowKind.SECTION
+    assert result.rows[heading + 1].kind == RowKind.WIDE
+    assert result.rows[heading + 1].cells[0] == "Description"
+    assert any(row.cells[:1] == ["P-9"] for row in result.rows)
 
 
 def test_quality_keeps_percent_notes_and_does_not_copy_a_wood(tmp_path):
@@ -406,13 +511,15 @@ def test_quality_sectionals_keep_repeated_upcharges_and_break_long_headers(tmp_p
     wholesale["C2"] = "W"
     wholesale["D2"] = "H"
     wholesale["F2"] = "Superfabricword"
-    wholesale["G2"] = "Yardage"
+    wholesale["G2"] = "Sample Premium Cloth"
+    wholesale["H2"] = "Yardage"
     wholesale["A3"] = "Sample sofa"
     wholesale["B3"] = '19"'
     wholesale["C3"] = '17"'
     wholesale["D3"] = '19"'
     wholesale["F3"] = float(OAK)
-    wholesale["G3"] = "14 yds"
+    wholesale["G3"] = float(MAPLE)
+    wholesale["H3"] = "14 yds"
     wholesale["B4"] = "D"
     wholesale["C4"] = "W"
     wholesale["D4"] = "W"
@@ -423,14 +530,16 @@ def test_quality_sectionals_keep_repeated_upcharges_and_break_long_headers(tmp_p
     wholesale["D5"] = '40"'
     wholesale["E5"] = '20"'
     wholesale["F5"] = float(WALNUT)
-    wholesale["G5"] = "14 yds"
+    wholesale["G5"] = float(MAPLE)
+    wholesale["H5"] = "14 yds"
     wholesale["A6"] = "Sample right sofa"
     wholesale["B6"] = '19"'
     wholesale["C6"] = '17"'
     wholesale["D6"] = '40"'
     wholesale["E6"] = '20"'
     wholesale["F6"] = float(WALNUT)
-    wholesale["G6"] = "14 yds"
+    wholesale["G6"] = float(MAPLE)
+    wholesale["H6"] = "14 yds"
     wholesale["A8"] = "Wall sample"
     wholesale["B8"] = "Add"
     wholesale["C8"] = float(OPTION)
@@ -445,7 +554,12 @@ def test_quality_sectionals_keep_repeated_upcharges_and_break_long_headers(tmp_p
     money = f"${retail_from_amount(WALNUT, 2.7)}"
     assert all(money in row.cells and "14 yds" in row.cells for row in sectionals[1:])
     header = next(row.cells for row in result.rows if row.kind == RowKind.WIDE and row.cells[:5] == ["Description", "D", "W", "W", "H"])
-    assert any("\n" in cell and "Super" in cell for cell in header)
+    # A single long word stays whole. A spaced name breaks on spaces, not letters.
+    assert any(cell == "Superfabricword" for cell in header)
+    premium = next(cell for cell in header if "Premium" in cell)
+    assert "Premium" in premium
+    assert not re.search(r"[A-Za-z]-\n[A-Za-z]", premium)
+    assert "\n" in premium
     lines = [row.cells[0] for row in result.rows if row.kind == RowKind.PROSE]
     assert f"Wall sample Add: ${retail_from_amount(OPTION, 2.7)} per place" in lines
     assert f"Foot bin - Add: ${retail_from_amount(BASE, 2.7)}" in lines
@@ -789,6 +903,38 @@ def _assert_pack_layout(cells: set[str], prestige, expected: dict) -> None:
         assert match.group(0).casefold() in quality_blob.casefold()
     headers = [row.cells for row in quality.rows if row.kind == RowKind.WIDE and row.cells[:1] == ["Description"]]
     assert any(header[:4] == ["Description", "D", "W", "H"] and "Yardage" in header for header in headers)
+    for header in headers:
+        for cell in header:
+            assert not re.search(r"[A-Za-z]-\n[A-Za-z]", cell)
+    assert any(
+        row.kind == RowKind.PROSE and "25 per pull" in " ".join(row.cells) for row in quad.rows
+    )
+    assert not any("68 per pull" in " ".join(row.cells) for row in quad.rows)
+    current = None
+    lamp_banner = None
+    size_banner = None
+    for row in quad.rows:
+        if row.kind == RowKind.SECTION:
+            current = row.cells[0]
+        elif row.kind == RowKind.WIDE and row.cells and row.cells[0].startswith("MTL-"):
+            lamp_banner = current
+        elif row.kind == RowKind.WIDE and any(re.fullmatch(r'\d+" x \d+"', cell) for cell in row.cells):
+            size_banner = current
+    assert lamp_banner and "FAITHFUL" not in lamp_banner.upper() and "DRIFT" not in lamp_banner.upper()
+    assert size_banner and "FAITHFUL" not in size_banner.upper() and "DRIFT" not in size_banner.upper()
+    assert any(
+        row.kind == RowKind.WIDE
+        and row.cells[:3] == ["Item", "Description", "Size"]
+        and any("size" in cell.casefold() and cell.casefold() != "size" for cell in row.cells)
+        for row in quad.rows
+    )
+    pillow = next(
+        i
+        for i, row in enumerate(quality.rows)
+        if row.kind == RowKind.SECTION and "welt" in row.cells[0].casefold()
+    )
+    assert quality.rows[pillow + 1].kind == RowKind.WIDE
+    assert quality.rows[pillow + 1].cells[0] == "Description"
 
 
 def test_pack_literals_do_not_match_workbook_cells():
