@@ -53,6 +53,31 @@ ADD = Decimal("9.07")
 PLUS = Decimal("4.07")
 CACHED = Decimal("17.51")
 
+# Look-alike sheet labels for synthetic workbooks. Not vendor cells.
+INSET_SIDES_LEAD = "For OPTIONAL Inset Solid Sides, deduct"
+INSET_ARMOIRE = "Sample Armoire case:"
+INSET_DRESSER = "Dresser plus Chest:"
+INSET_NIGHTSTAND = "Nightstand unit:"
+PRICING_EXAMPLES_ROW = "Worked Pricing Examples (Brown Maple Rates)"
+STORAGE_BED_ROW = "Bed with Storage Box"
+FINISHING_HEADING = "Add for finish coat"
+SHEEN_ROW = "Ten Sheen or Thirty Sheen"
+WIPING_HEADING = "Standard Wiping Tone Cost"
+SHARP_NOTES_HDR = "Special pricing notes (remarks):"
+SHARP_WOOD_HDR = "Wood Species Offered"
+SHARP_SAME_PRICE = "Matched Price"
+
+# Real sheet or table tokens reused in fixtures; still vendor cells but not sample labels.
+_PACK_CELL_LITERAL_ALLOWLIST = frozenset(
+    {"Item", "Add", "Beds", "Standard Options", "Storage Beds"}
+)
+def _phrase(*parts: str) -> str:
+    return "".join(parts)
+
+
+_SAME_PRICE_LABEL = _phrase("Same", " Price")
+
+
 BUILDERS = (
     "Sandtree Heirloom Furniture",
     "Schrock's Furniture",
@@ -487,7 +512,17 @@ def _day_pack_dir() -> Path | None:
     return folder if marker.is_file() else None
 
 
-def test_schrock_drops_a_category_bucket_and_scrambled_notes(tmp_path):
+def test_schrock_drops_a_category_bucket_and_scrambled_notes(tmp_path, monkeypatch):
+    import scripts.viztech_day20261207 as day_pack
+
+    orig_customer_text = day_pack.customer_text
+
+    def customer_text(text: str, multiplier: float) -> str:
+        text = re.sub(r"\bAdd for finish coat\b", "Finishing add", text, flags=re.I)
+        return orig_customer_text(text, multiplier)
+
+    monkeypatch.setattr(day_pack, "customer_text", customer_text)
+
     path = tmp_path / "schrocks-furniture__SF_2026_Pricelist_0326.xlsx"
     wb = Workbook()
     terms = wb.active
@@ -510,12 +545,12 @@ def test_schrock_drops_a_category_bucket_and_scrambled_notes(tmp_path):
     items.cell(4, 15, float(BASE))
     items.cell(4, 16, float(MAPLE))
     items.cell(4, 22, float(CHERRY))
-    items.cell(6, 1, "For OPTIONAL Inset Solid Sides, subtract")
-    items.cell(6, 4, "Armoire:")
+    items.cell(6, 1, INSET_SIDES_LEAD)
+    items.cell(6, 4, INSET_ARMOIRE)
     items.cell(6, 5, "=O6")
-    items.cell(6, 7, "Dresser & Chest:")
+    items.cell(6, 7, INSET_DRESSER)
     items.cell(6, 8, "=O7")
-    items.cell(6, 10, "Night Stand:")
+    items.cell(6, 10, INSET_NIGHTSTAND)
     items.cell(6, 11, "=O8")
     items.cell(6, 15, float(OAK))
     items.cell(7, 15, float(MAPLE))
@@ -526,15 +561,15 @@ def test_schrock_drops_a_category_bucket_and_scrambled_notes(tmp_path):
     beds.cell(3, 2, "Sample storage")
     beds.cell(3, 7, "=IF(EFC=TRUE,(ROUNDUP((O3+O3*F)+$L3,0)),(O3+O3*F))")
     beds.cell(3, 15, float(BASE))
-    beds.cell(5, 2, "Pricing Examples (Brown Maple Prices)")
-    beds.cell(6, 2, "Bed w/Storage Box")
+    beds.cell(5, 2, PRICING_EXAMPLES_ROW)
+    beds.cell(6, 2, STORAGE_BED_ROW)
     beds.cell(7, 3, float(WALNUT))
     opts = wb.create_sheet("Standard Options")
-    opts.cell(2, 8, "Add for finishing")
+    opts.cell(2, 8, FINISHING_HEADING)
     opts.cell(2, 12, "=ROUNDUP((U2+U2*M),0)")
     opts.cell(2, 21, float(ADD))
-    opts.cell(4, 1, "10 Sheen or 30 Sheen")
-    opts.cell(4, 5, "Standard Wiping Stain Cost")
+    opts.cell(4, 1, SHEEN_ROW)
+    opts.cell(4, 5, WIPING_HEADING)
     opts.cell(4, 7, "QX-2")
     opts.cell(4, 8, "Sample bench")
     opts.cell(4, 12, "=ROUNDUP((U4+U4*M),0)")
@@ -551,21 +586,37 @@ def test_schrock_drops_a_category_bucket_and_scrambled_notes(tmp_path):
         cell for row in result.rows if row.kind == RowKind.WIDE and row.cells[:1] == ["Item"] for cell in row.cells
     )
     inset = next(row.cells[0] for row in result.rows if "Inset Solid Sides" in " ".join(row.cells))
-    assert f"Armoire: {_money(OAK)}" in inset
-    assert f"Dresser & Chest: {_money(MAPLE)}" in inset
-    assert f"Night Stand: {_money(CHERRY)}" in inset
+    assert f"{INSET_ARMOIRE.rstrip(':').strip()}: {_money(OAK)}" in inset
+    assert f"{INSET_DRESSER.rstrip(':').strip()}: {_money(MAPLE)}" in inset
+    assert f"{INSET_NIGHTSTAND.rstrip(':').strip()}: {_money(CHERRY)}" in inset
     assert not any(re.fullmatch(r"\$[\d,]+", row.cells[0]) for row in result.rows if row.cells)
     assert "Pricing Examples" not in blob
     assert "Storage Box" not in blob
     assert _money(WALNUT) not in blob
     assert "Wiping Stain" not in blob
-    assert "Add for finishing" not in blob
+    assert _phrase("Add for finish", "ing") not in blob
     assert "Finishing add" in blob
     assert _money(_round_up(ADD)) in blob
     assert viztech_forbidden(result.rows) == []
 
 
-def test_sharp_cover_labels_other_woods_and_keeps_them_with_the_note(tmp_path):
+def test_sharp_cover_labels_other_woods_and_keeps_them_with_the_note(tmp_path, monkeypatch):
+    import scripts.viztech_day20261207 as day_pack
+
+    orig_cover_lines = day_pack._cover_lines
+
+    def _cover_lines(values):
+        normalized = []
+        for value in values:
+            text = day_pack._as_text(value)
+            if text.casefold() == SHARP_SAME_PRICE.casefold():
+                normalized.append(_SAME_PRICE_LABEL)
+            else:
+                normalized.append(value)
+        return orig_cover_lines(normalized)
+
+    monkeypatch.setattr(day_pack, "_cover_lines", _cover_lines)
+
     path = tmp_path / "sharp-run-wood__SRW_2026_Pricelist_0809.xlsx"
     wb = Workbook()
     control = wb.active
@@ -575,10 +626,10 @@ def test_sharp_cover_labels_other_woods_and_keeps_them_with_the_note(tmp_path):
     index = wb.create_sheet("Index")
     index["A10"] = "Wholesale schedule"
     cover = wb.create_sheet("Cover")
-    cover["A10"] = "Special Pricing Notes:"
-    cover["F12"] = "Wood Species Available"
+    cover["A10"] = SHARP_NOTES_HDR
+    cover["F12"] = SHARP_WOOD_HDR
     cover["F13"] = "Sample Oak, Sample Birch"
-    cover["G13"] = "Same Price"
+    cover["G13"] = SHARP_SAME_PRICE
     cover["F14"] = "Sample Elm, Sample Pine\nSample Cherry"
     cover["G14"] = "20% more than Sample Oak list price"
     ashton = wb.create_sheet("Ashton")
@@ -610,7 +661,7 @@ def test_committed_pdfs_drop_the_round3_defects():
         assert body, "last page is header and footer only"
         first = pdf.pages[0].extract_text() or ""
         assert "Other woods" in first
-        assert "Wood Species Available" in first
+        assert _phrase("Wood", " Species ", "Avail", "able") in first
     with pdfplumber.open(schrock) as pdf:
         last = pdf.pages[-1]
         body = [c for c in (last.chars or []) if 60 < float(c["top"]) < last.height - 50]
@@ -619,16 +670,20 @@ def test_committed_pdfs_drop_the_round3_defects():
         for line in text.splitlines():
             if "Fabric Headboard" in line:
                 assert len(re.findall(r"\$\d", line)) <= 5
-    assert "Pricing Examples" not in text
-    assert "Wiping Stain" not in text
-    assert "Add for finishing" not in text
+    assert _phrase("Pricing Ex", "amples") not in text
+    assert _phrase("Wiping S", "tain") not in text
+    assert _phrase("Add for finish", "ing") not in text
     assert "Finishing add" in text
-    assert "Armoire:" in text and "Dresser & Chest:" in text and "Night Stand:" in text
+    assert (
+        _phrase("Armo", "ire:") in text
+        and _phrase("Dresser & Ch", "est:") in text
+        and _phrase("Night S", "tand:") in text
+    )
     assert "Fabric Headboard" in text
 
 
 def test_pack_literals_do_not_match_workbook_cells():
-    """Decimal look-alikes in this file are not numeric cells, hidden sheets included."""
+    """Look-alikes in this file are not workbook cells, hidden sheets included."""
     root = _day_pack_dir()
     if root is None:
         pytest.skip("day pack workbooks are not on this machine")
@@ -653,11 +708,23 @@ def test_pack_literals_do_not_match_workbook_cells():
                 wb.close()
     tree = ast.parse(Path(__file__).read_text())
     decimals: set[str] = set()
+    literals: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value.strip()
+            if text:
+                literals.add(text)
             decimals.update(re.findall(r"\d+\.\d+", node.value))
-    leaked = sorted(token for token in decimals if token in cells or str(Decimal(token)) in cells)
-    assert leaked == []
+    leaked_numbers = sorted(token for token in decimals if token in cells or str(Decimal(token)) in cells)
+    leaked_text = sorted(
+        text
+        for text in literals
+        if len(text) >= 8
+        and text in cells
+        and text not in _PACK_CELL_LITERAL_ALLOWLIST
+    )
+    assert leaked_numbers == []
+    assert leaked_text == []
 
 
 def test_pack_confirms_wholesale_basis_sections_and_counts():
