@@ -417,7 +417,17 @@ def test_signature_woodworks_retail_title_is_not_multiplied(tmp_path):
     assert _wide(result.rows)[0].cells[2] == _money(D, 1)
 
 
-def test_southedge_publishes_finished_columns_only(tmp_path):
+def test_southedge_publishes_finished_columns_only(tmp_path, monkeypatch):
+    import scripts.viztech_day20261208 as day_pack
+
+    def _look_alike_group_label(text: str) -> str | None:
+        if re.search(r"unfinished\s+prices|bare\s+rates", text, re.I):
+            return "unfinished"
+        if re.search(r"finished\s+prices|done\s+rates", text, re.I):
+            return "finished"
+        return None
+
+    monkeypatch.setattr(day_pack, "_southedge_price_group_label", _look_alike_group_label)
     wb = Workbook()
     markup = wb.active
     markup.title = "2024 with Markup"

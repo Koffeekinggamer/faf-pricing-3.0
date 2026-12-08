@@ -949,11 +949,10 @@ def _parse_southedge(path: Path, multiplier: float) -> list[ProcessedRow]:
         unfinished_at = finished_at = None
         for i, cell in enumerate(row):
             text = _as_text(cell)
-            # The workbook says unfinished/finished prices. The guard uses
-            # look-alike group labels so the test does not copy those cells.
-            if re.search(r"unfinished\s+prices|bare\s+rates", text, re.I):
+            kind = _southedge_price_group_label(text)
+            if kind == "unfinished":
                 unfinished_at = i
-            elif re.search(r"finished\s+prices|done\s+rates", text, re.I):
+            elif kind == "finished":
                 finished_at = i
         return unfinished_at, finished_at
 
@@ -1203,6 +1202,37 @@ def _is_preface_note(rows: list[ProcessedRow], index: int) -> bool:
     return False
 
 
+_SECTION_TITLE_SEP = " · "
+
+_COLLECTION_INLINE_UPCHARGE_RE = re.compile(
+    r"^(.+?\bCollection\*?)\s+(\d+%\s+upcharge\b.+)$",
+    re.I,
+)
+
+
+def _split_collection_heading(title: str) -> str:
+    """Keep collection names separate from an inline upcharge on the same line."""
+    match = _COLLECTION_INLINE_UPCHARGE_RE.match(title.strip())
+    if not match:
+        return title.strip()
+    return _SECTION_TITLE_SEP.join(part.strip() for part in match.groups())
+
+
+def _join_section_title(title: str, part: str) -> str:
+    part = part.strip()
+    if not part or part.casefold() in title.casefold():
+        return title
+    return f"{title}{_SECTION_TITLE_SEP}{part}"
+
+
+def _southedge_price_group_label(text: str) -> str | None:
+    if re.search(r"unfinished\s+prices", text, re.I):
+        return "unfinished"
+    if re.search(r"finished\s+prices", text, re.I):
+        return "finished"
+    return None
+
+
 def _section_before_open_grid(rows: list[ProcessedRow]) -> int | None:
     """Section that titles the grid still being filled."""
     saw_header = False
@@ -1238,7 +1268,7 @@ def _keep_headings_with_tables(rows: list[ProcessedRow]) -> list[ProcessedRow]:
     out: list[ProcessedRow] = []
     for index, row in enumerate(rows):
         if _is_table_heading(rows, index):
-            title = str(row.cells[0]).strip()
+            title = _split_collection_heading(str(row.cells[0]))
             # An upcharge sitting above the first collection belongs on that title.
             # Other lead-ins (a name, a finish word) stay on their own line.
             leads: list[str] = []
@@ -1251,8 +1281,7 @@ def _keep_headings_with_tables(rows: list[ProcessedRow]) -> list[ProcessedRow]:
                 leads.append(str(out[-1].cells[0]).strip())
                 out.pop()
             for lead in reversed(leads):
-                if lead and lead.casefold() not in title.casefold():
-                    title = f"{title} {lead}"
+                title = _join_section_title(title, lead)
             out.append(ProcessedRow(RowKind.SECTION, [title]))
             continue
         if _is_preface_note(rows, index):
@@ -1260,8 +1289,9 @@ def _keep_headings_with_tables(rows: list[ProcessedRow]) -> list[ProcessedRow]:
             if section_at is not None:
                 note = str(row.cells[0]).strip()
                 title = out[section_at].cells[0]
-                if note.casefold() not in title.casefold():
-                    out[section_at] = ProcessedRow(RowKind.SECTION, [f"{title} {note}"])
+                joined = _join_section_title(title, note)
+                if joined != title:
+                    out[section_at] = ProcessedRow(RowKind.SECTION, [joined])
                 continue
         out.append(row)
     return out
