@@ -451,5 +451,13 @@ def build_retail_pdf_processed(
     while story and isinstance(story[0], PageBreak):
         story.pop(0)
 
+    # Day packs pass trailing_spacer=False. A portrait table still ends with
+    # a 6pt spacer, and that spacer opens a blank page when the table already
+    # fills the frame. Drop only a spacer that is the last flowable. The
+    # default leaves every other builder's story unchanged.
+    if not trailing_spacer:
+        while story and isinstance(story[-1], Spacer):
+            story.pop()
+
     doc.build(story)
     return page_count_box["n"]

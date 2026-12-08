@@ -443,6 +443,10 @@ def customer_text(text: str, multiplier: float) -> str:
 
     cleaned = _ADD_DECIMAL_RE.sub(_add_decimal, cleaned)
     cleaned = re.sub(r"\bcosts?\b", "price", cleaned, flags=re.I)
+    # Vendor heading for the removed finish table. It is not a product.
+    if re.search(r"wiping stain", cleaned, re.I):
+        return ""
+    cleaned = re.sub(r"\bAdd for finishing\b", "Finishing add", cleaned, flags=re.I)
     cleaned = re.sub(r"approximat\w*", "estimated", cleaned, flags=re.I)
     cleaned = re.sub(r"\bapprox\.?", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
@@ -1059,6 +1063,15 @@ def _is_finished_price_label(label: str) -> bool:
     return bool(re.search(r"finished\s*price", label, re.I))
 
 
+def _schrock_price_label(label: str) -> bool:
+    """A wood or single price column. Category buckets are the raw price area."""
+    if _is_finish_label(label) or _is_finished_price_label(label):
+        return False
+    if _SPECIES_RE.search(label):
+        return True
+    return bool(re.fullmatch(r"price", label.strip(), re.I))
+
+
 def _parse_schrock_grid(
     ws, names: dict[str, Decimal], multiplier: float, wb=None, cache_ws=None
 ) -> list[ProcessedRow]:
@@ -1067,6 +1080,7 @@ def _parse_schrock_grid(
     header: list[str] | None = None
     max_col = min(ws.max_column or 1, 40)
     priced: dict[str, list[tuple[str, Decimal]]] = {}
+    skip_examples = False
     for row in ws.iter_rows(max_col=max_col):
         values = [_unwrap(cell.value) for cell in row]
         texts = [_as_text(value) for value in values]
@@ -1080,6 +1094,18 @@ def _parse_schrock_grid(
             header = None
             continue
         lead = next((text for text in texts if text and not text.startswith("=")), "")
+        if re.search(r"pricing examples", " ".join(texts), re.I):
+            # Worked examples whose numbers do not survive as a readable total.
+            skip_examples = True
+            continue
+        if skip_examples:
+            resume = _code(values[0] if values else None) and any(
+                isinstance(value, str) and "EFC=TRUE" in value.upper() for value in values
+            )
+            if resume:
+                skip_examples = False
+            else:
+                continue
         if (
             lead
             and re.search(r"\bcollection\b", lead, re.I)
@@ -1100,7 +1126,7 @@ def _parse_schrock_grid(
             columns = [
                 index
                 for index, label in labels.items()
-                if index not in finished_cols and not _is_finish_label(label)
+                if index not in finished_cols and _schrock_price_label(label)
             ]
             use_cols = finished_cols or columns
             pairs: list[tuple[str, Decimal]] = []
@@ -1151,8 +1177,56 @@ def _parse_schrock_grid(
                 desc_cell = desc if code and desc.casefold() != code.casefold() else ""
                 out.append(ProcessedRow(RowKind.WIDE, [item, desc_cell, dims, *shown]))
                 continue
+        inset = _inset_solid_sides_note(ws, values)
+        if inset is not None:
+            if inset:
+                _emit_note(out, inset, multiplier)
+            continue
         _schrock_loose_notes(out, ws, values, names, multiplier, wb, cache_ws)
     return out
+
+
+def _plain_cell_amount(ws, value) -> Decimal | None:
+    """A typed number, or a formula that only points at one."""
+    if _positive(value) and not isinstance(value, str):
+        return Decimal(str(value))
+    if not isinstance(value, str) or not value.startswith("="):
+        return None
+    match = _CELL_REF_RE.match(_compact_formula(value)[1:])
+    if not match:
+        return None
+    target = _cell(ws, match.group(1))
+    if isinstance(target, str) or not _positive(target):
+        return None
+    return Decimal(str(target))
+
+
+def _inset_solid_sides_note(ws, values) -> str | None:
+    """Pair each inset-side label with its own amount, or drop the note."""
+    texts = [_as_text(value) for value in values]
+    if not any(re.search(r"inset solid sides", text, re.I) for text in texts):
+        return None
+    lead = next(text for text in texts if re.search(r"inset solid sides", text, re.I))
+    priced: list[str] = []
+    index = 0
+    while index < len(values):
+        text = texts[index]
+        if (
+            not text
+            or text.startswith("=")
+            or re.search(r"inset solid sides", text, re.I)
+            or _is_number(values[index])
+        ):
+            index += 1
+            continue
+        amount = _plain_cell_amount(ws, values[index + 1]) if index + 1 < len(values) else None
+        if amount is None or amount <= 0:
+            return ""
+        priced.append(f"{text.rstrip(':').strip()}: ${amount}")
+        index += 2
+    if len(priced) < 2:
+        return ""
+    return lead.rstrip(" :") + " " + ", ".join(priced)
 
 
 def _schrock_loose_notes(out, ws, values, names, multiplier, wb, cache_ws=None) -> None:
@@ -1161,9 +1235,14 @@ def _schrock_loose_notes(out, ws, values, names, multiplier, wb, cache_ws=None) 
     run: list[str] = []
 
     def flush() -> None:
-        if run:
-            _emit_note(out, " ".join(run), multiplier)
-            run.clear()
+        if not run:
+            return
+        text = " ".join(run)
+        run.clear()
+        # A bare dollar is a backing cell for a note, not a customer line.
+        if re.fullmatch(r"\$[\d,]+(?:\.\d+)?", text.strip()):
+            return
+        _emit_note(out, text, multiplier)
 
     for value in values:
         if isinstance(value, str) and value.startswith("="):
@@ -1896,6 +1975,38 @@ def _cover_lines(values) -> list[str]:
     return lines
 
 
+def _sharp_species_list(text: str) -> bool:
+    """A cover line that only names woods. The price note beside it is dropped."""
+    folded = text.casefold().strip()
+    if not folded or folded == "other woods":
+        return folded == "other woods"
+    if "same price" in folded or "wood species" in folded:
+        return False
+    if re.search(
+        r"\b(?:collection|bed|table|chair|dresser|note|add|price|finish)\b",
+        folded,
+    ):
+        return False
+    return bool(_SPECIES_RE.search(text))
+
+
+def _label_other_woods(lines: list[str]) -> list[str]:
+    """Name the wood groups whose price relationship was not kept."""
+    labeled: list[str] = []
+    armed = False
+    inserted = False
+    for line in lines:
+        if "same price" in line.casefold():
+            armed = True
+            labeled.append(line)
+            continue
+        if armed and not inserted and _sharp_species_list(line) and line.casefold().strip() != "other woods":
+            labeled.append("Other woods")
+            inserted = True
+        labeled.append(line)
+    return labeled
+
+
 def _parse_sharp_cover(ws, multiplier: float) -> list[ProcessedRow]:
     """Read each cover column fully so finish labels stay with finishes."""
     out: list[ProcessedRow] = []
@@ -1913,7 +2024,7 @@ def _parse_sharp_cover(ws, multiplier: float) -> list[ProcessedRow]:
             continue
         left_lines.extend(_cover_lines(values[:4]))
         right_lines.extend(_cover_lines(values[4:8]))
-    for line in left_lines + right_lines:
+    for line in left_lines + _label_other_woods(right_lines):
         _emit_note(out, line, multiplier)
     return out
 
@@ -1975,6 +2086,8 @@ def _lead_note(text: str) -> bool:
     """A one-line label that introduces the next table, not a closing remark."""
     if not text or len(text) > 160:
         return False
+    if _sharp_species_list(text):
+        return False
     folded = text.casefold()
     if folded.startswith("when ") or "special features" in folded:
         return False
@@ -1984,6 +2097,8 @@ def _lead_note(text: str) -> bool:
 def _sharp_table_heading(text: str) -> bool:
     """Collection titles stay with the next table. Feature lines do not."""
     if not text or "$" in text or "%" in text:
+        return False
+    if _sharp_species_list(text):
         return False
     folded = text.casefold().strip()
     if "other wood" in folded or "same price" in folded:

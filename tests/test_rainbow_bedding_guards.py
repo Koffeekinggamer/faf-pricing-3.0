@@ -37,7 +37,9 @@ SHARED_SCRIPT_SHA256 = {
     # fraction in a bold style is drawn from DejaVu Sans Bold.
     # Re-pinned for day20261207: trailing_spacer and fresh_narrow_page default
     # to the previous page breaks. Only that day pack turns them off.
-    "pdf_builder.py": "c1dcfefd3399fb9f9d50298a540a7130c6c523061a957f5f5da6e98aee7110b8",
+    # Re-pinned again: that day pack also drops a final spacer so a full
+    # portrait page does not grow a blank page. The default is unchanged.
+    "pdf_builder.py": "a49a6234bf177e4da03da425584f07b993df369a4c9b56f42ce4e11ff3807006",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
