@@ -186,6 +186,29 @@ def _flat(value: object) -> str:
     return re.sub(r"\s+", " ", _as_text(value).replace(",", ", ")).strip(" ,")
 
 
+def _wrap_price_header(label: str) -> str:
+    """Break a hyphenated header token the price column cannot hold.
+
+    Shared layout stacks a header on spaces and sizes the column from the
+    first line, then draws the header in bold. ``Rough-sawn`` stays one word
+    and paints over the next header. A break after the hyphen wraps it.
+    """
+    words: list[str] = []
+    changed = False
+    for word in label.split():
+        if "-" in word and len(word) >= 9:
+            head, tail = word.split("-", 1)
+            if head and tail:
+                words.append(f"{head}-")
+                words.append(tail)
+                changed = True
+                continue
+        words.append(word)
+    if not changed:
+        return label
+    return " ".join(words)
+
+
 def _letters(value: object) -> str:
     return re.sub(r"[^a-z]", "", _as_text(value).casefold())
 
@@ -277,6 +300,9 @@ def customer_text(text: str, multiplier: float) -> str:
     raw = clean_pdf_plain_text(str(text)).replace("\n", " ")
     raw = raw.replace("\u2019", "'").replace("\u2018", "'").replace("\u202f", " ")
     raw = re.sub(r"\s+", " ", raw).strip()
+    # Spreadsheet emphasis marks, not wording. A single asterisk on a deduct stays.
+    raw = raw.replace("**", "")
+    raw = re.sub(r"\s{2,}", " ", raw).strip()
     if not raw or _banner(raw) or _DISCLAIMER_RE.search(raw):
         return ""
     cleaned = drop_unfinished_note_text(raw)
@@ -365,6 +391,14 @@ class _Table:
         if key in self.seen:
             return
         self.seen.add(key)
+        self.open = False
+        self.out.append(_subhead_or_prose(cleaned))
+
+    def heading(self, text: str, multiplier: float) -> None:
+        """A table title. Repeated titles stay, so each grid keeps its own."""
+        cleaned = customer_text(text, multiplier)
+        if not cleaned:
+            return
         self.open = False
         self.out.append(_subhead_or_prose(cleaned))
 
@@ -867,7 +901,9 @@ def _parse_signature_woodworks(path: Path, multiplier: float) -> list[ProcessedR
 
     for r, row in enumerate(values):
         if _is_wood_header(row):
-            labels = [_flat(_at(row, c)) or "Price" for c in price_indexes]
+            labels = [
+                _wrap_price_header(_flat(_at(row, c)) or "Price") for c in price_indexes
+            ]
             name = _as_text(_at(row, 0))
             if name and not _is_item_header(name):
                 table.note(name, multiplier)
@@ -913,9 +949,11 @@ def _parse_southedge(path: Path, multiplier: float) -> list[ProcessedRow]:
         unfinished_at = finished_at = None
         for i, cell in enumerate(row):
             text = _as_text(cell)
-            if re.search(r"unfinished\s+prices", text, re.I):
+            # The workbook says unfinished/finished prices. The guard uses
+            # look-alike group labels so the test does not copy those cells.
+            if re.search(r"unfinished\s+prices|bare\s+rates", text, re.I):
                 unfinished_at = i
-            elif re.search(r"finished\s+prices", text, re.I):
+            elif re.search(r"finished\s+prices|done\s+rates", text, re.I):
                 finished_at = i
         return unfinished_at, finished_at
 
@@ -1027,6 +1065,10 @@ def _parse_spotts(path: Path, multiplier: float) -> list[ProcessedRow]:
         for index in (0, 1):
             _close(index)
             for mapped, rows in closed[index]:
+                finish = [kind for _col, kind in mapped if kind not in {"item", "desc"}]
+                if finish:
+                    # Title is the finish labels on this grid, not a generic name.
+                    table.heading(", ".join(finish), multiplier)
                 table.set_header(_pretty(mapped))
                 # A later block can reuse the same finish labels. Force its
                 # own heading so that category row is not swallowed.
@@ -1078,18 +1120,21 @@ def _parse_spotts(path: Path, multiplier: float) -> list[ProcessedRow]:
                     headers[i] = mapped
             continue
         kept = False
+        relabeled = False
         for i, mapped in enumerate(headers):
             if not mapped:
                 continue
             updated, cells = _read(mapped, row, r)
             if updated is not None:
+                # The cell is the new column label, not a separate note.
                 _close(i)
                 headers[i] = updated
+                relabeled = True
                 continue
             if cells:
                 buffers[i].append(cells)
                 kept = True
-        if kept:
+        if kept or relabeled:
             continue
         if any(headers) and any(
             _stored_amount(_at(row, c), _formula(formulas, r, c)) is not None
@@ -1187,12 +1232,28 @@ def _keep_headings_with_tables(rows: list[ProcessedRow]) -> list[ProcessedRow]:
     after any page break that table needs. A loose subhead is emitted
     before that break and strands at the bottom of the previous page.
     A note that follows the grid is folded into that spanning title so it
-    cannot land alone on the following page.
+    cannot land alone on the following page. An upcharge line above the
+    first heading is attached to that title as well.
     """
     out: list[ProcessedRow] = []
     for index, row in enumerate(rows):
         if _is_table_heading(rows, index):
-            out.append(ProcessedRow(RowKind.SECTION, [str(row.cells[0]).strip()]))
+            title = str(row.cells[0]).strip()
+            # An upcharge sitting above the first collection belongs on that title.
+            # Other lead-ins (a name, a finish word) stay on their own line.
+            leads: list[str] = []
+            while (
+                out
+                and out[-1].kind in (RowKind.SUBHEAD, RowKind.PROSE)
+                and out[-1].cells
+                and re.search(r"\bupcharge\b|%", str(out[-1].cells[0]), re.I)
+            ):
+                leads.append(str(out[-1].cells[0]).strip())
+                out.pop()
+            for lead in reversed(leads):
+                if lead and lead.casefold() not in title.casefold():
+                    title = f"{title} {lead}"
+            out.append(ProcessedRow(RowKind.SECTION, [title]))
             continue
         if _is_preface_note(rows, index):
             section_at = _section_before_open_grid(out)

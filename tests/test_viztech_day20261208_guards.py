@@ -198,7 +198,7 @@ def test_siesta_publishes_the_source_pane(tmp_path):
     ws["K9"] = float(B)
     ws["L9"] = float(C)
     ws["M9"] = "20 x 20"
-    ws["N9"] = "folds"
+    ws["N9"] = "closes to"
     ws["A12"] = "SAMPLE COLOR GROUP"
     ws["B12"] = "12% extra"
     markup = wb.create_sheet("Factors")
@@ -212,7 +212,7 @@ def test_siesta_publishes_the_source_pane(tmp_path):
     assert result.warnings == []
     item = _wide(result.rows)[0]
     assert item.cells[:5] == ["Q-7", "Sample Chair", _money(A), _money(B), _money(C)]
-    assert item.cells[5:] == ["20 x 20", "folds"]
+    assert item.cells[5:] == ["20 x 20", "closes to"]
     blob = _blob(result.rows)
     assert _money(H) not in blob
     assert _money(X) not in blob
@@ -259,7 +259,7 @@ def test_signature_designs_adds_finish_once(tmp_path):
     wholesale["E8"] = "Sample Qswo"
     wholesale["F8"] = "Sample Elm"
     wholesale["G8"] = "Finish Price"
-    wholesale["A9"] = "880"
+    wholesale["A9"] = "8801"
     wholesale["B9"] = "Samplehurst"
     wholesale["C9"] = float(A)
     wholesale["D9"] = float(D)
@@ -281,7 +281,7 @@ def test_signature_designs_adds_finish_once(tmp_path):
     assert detect_basis(path, "Signature Designs") == "wholesale"
     result = merge_builder_files([path], builder_name="Signature Designs", multiplier=2.7)
     items = _wide(result.rows)
-    assert [row.cells[0] for row in items] == ["880", ""]
+    assert [row.cells[0] for row in items] == ["8801", ""]
     assert items[0].cells[2:] == [
         _money(A + P),
         _money(D + P),
@@ -308,7 +308,7 @@ def test_signature_designs_retail_sheet_is_not_multiplied(tmp_path):
     ws["B2"] = "Desc"
     ws["C2"] = "Sample Oak"
     ws["D2"] = "Finish Price"
-    ws["A3"] = "880"
+    ws["A3"] = "8801"
     ws["B3"] = "Samplehurst"
     ws["C3"] = float(D)
     ws["D3"] = float(P)
@@ -325,18 +325,20 @@ def test_signature_woodworks_uses_the_base_sheet(tmp_path):
     price = wb.active
     price.title = "2024 Price List"
     price["A1"] = "2024 Bedroom Finished Price List"
-    price["A2"] = "PH: (555) 555-0100"
-    price["A3"] = "Sample Park"
+    price["A2"] = "4% upcharge for sample tones"
+    price["A3"] = "Sample Park**"
     price["D3"] = "Red Oak"
-    price["E3"] = "Cherry Wood"
+    price["E3"] = "Wide-planked Maple"
     price["F3"] = "Walnut Wood"
-    price["A4"] = "880"
+    price["A4"] = "8801"
     price["B4"] = "Sample Stand"
     price["D4"] = "=E4*1.37"
     price["E4"] = float(D)
     price["F4"] = float(G)
     price["B5"] = "*Deduct $4.67 for no drawer"
     price["B6"] = "3% upcharge for mixed colors"
+    price["B7"] = "**Name the sample line**"
+    price["A8"] = "PH: (555) 555-0100"
     markup = wb.create_sheet("2024 Price List with Markup")
     markup["A1"] = "Mark-up"
     markup["A2"] = 1
@@ -354,6 +356,17 @@ def test_signature_woodworks_uses_the_base_sheet(tmp_path):
     assert _money(J) in blob
     assert "3%" in blob
     assert "555" not in blob
+    assert "**" not in blob
+    assert "Name the sample line" in blob
+    sections = [row.cells[0] for row in result.rows if row.kind == RowKind.SECTION]
+    assert any(
+        s.startswith("Sample Park") and "4% upcharge for sample tones" in s for s in sections
+    )
+    assert _headers(result.rows)[0][3] == "Wide- planked Maple"
+    assert not any(
+        row.kind in (RowKind.SUBHEAD, RowKind.PROSE) and "4%" in " ".join(row.cells)
+        for row in result.rows
+    )
     assert viztech_forbidden(result.rows) == []
 
 
@@ -365,7 +378,7 @@ def test_signature_woodworks_ignores_a_markup_factor(tmp_path):
     price["D2"] = "Red Oak"
     price["E2"] = "Cherry Wood"
     price["F2"] = "Walnut Wood"
-    price["A3"] = "880"
+    price["A3"] = "8801"
     price["B3"] = "Sample Stand"
     price["D3"] = float(A)
     price["E3"] = float(D)
@@ -391,7 +404,7 @@ def test_signature_woodworks_retail_title_is_not_multiplied(tmp_path):
     price["D2"] = "Red Oak"
     price["E2"] = "Cherry Wood"
     price["F2"] = "Walnut Wood"
-    price["A3"] = "880"
+    price["A3"] = "8801"
     price["B3"] = "Sample Stand"
     price["D3"] = float(D)
     price["E3"] = float(D)
@@ -411,8 +424,8 @@ def test_southedge_publishes_finished_columns_only(tmp_path):
     markup["H8"] = float(T)
     price = wb.create_sheet("2024 Price List")
     price["A1"] = "2024 Wholesale Price List"
-    price["D5"] = "unfinished prices"
-    price["H5"] = "finished prices"
+    price["D5"] = "bare rates"
+    price["H5"] = "done rates"
     price["A6"] = "Sampleton"
     price["H6"] = "Sample Oak"
     price["I6"] = "Sample Cherry"
@@ -504,6 +517,11 @@ def test_spotts_drops_unfinished_and_relabels_poly(tmp_path):
     assert detect_basis(path, "Spotts Road Woodworks LLC") == "wholesale"
     result = merge_builder_files([path], builder_name="Spotts Road Woodworks LLC", multiplier=2.7)
     assert result.warnings == []
+    titles = [row.cells[0] for row in result.rows if row.kind == RowKind.SECTION]
+    assert titles[0] == "Price list"
+    assert "Honey Stain, Sealed" in titles
+    assert "Baked Finish" in titles
+    assert "Honey Stain, Color Coat" in titles
     rows = [(header, item.cells) for header, item in _paired(result.rows)]
     assert rows[0][1][:4] == ["B-1", "Tall Double", _money(A), "Add 23%"]
     assert rows[1][0][2:] == ["Baked Finish"]
@@ -640,6 +658,27 @@ def test_pack_confirms_wholesale_and_row_counts():
             labels = [tuple(header[2:]) for header in _headers(result.rows)]
             assert len(labels) > len(set(labels))
             assert "without notice" not in _blob(result.rows).casefold()
+            current = None
+            titled = 0
+            for row in result.rows:
+                if row.kind == RowKind.SECTION:
+                    current = row.cells[0]
+                elif row.kind == RowKind.WIDE and row.cells[:1] == ["Item"]:
+                    assert current == ", ".join(row.cells[2:])
+                    assert current != "Price list"
+                    titled += 1
+            assert titled == len(labels)
+        if name == "Signature Woodworks":
+            assert "**" not in _blob(result.rows)
+            assert not any(
+                row.kind in (RowKind.SUBHEAD, RowKind.PROSE) for row in result.rows
+            )
+            from reportlab.pdfbase.pdfmetrics import stringWidth
+
+            for header in _headers(result.rows):
+                for cell in header[2:]:
+                    for token in cell.split():
+                        assert stringWidth(token, "Helvetica-Bold", 8) <= 36
         assert len(_wide(result.rows)) == PACK_ITEMS[name]
         assert viztech_forbidden(result.rows) == []
         blob = _blob(result.rows)
