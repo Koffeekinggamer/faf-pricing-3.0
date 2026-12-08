@@ -197,21 +197,6 @@ def _yardage_column_label(label: str) -> str:
     return label
 
 
-def _math_bold_line(text: str) -> str:
-    """Bold every letter/digit without SUBHEAD layout (keeps Yellowstone on 10 pages)."""
-    out: list[str] = []
-    for ch in text:
-        if "A" <= ch <= "Z":
-            out.append(chr(0x1D400 + ord(ch) - ord("A")))
-        elif "a" <= ch <= "z":
-            out.append(chr(0x1D41A + ord(ch) - ord("a")))
-        elif "0" <= ch <= "9":
-            out.append(chr(0x1D7CE + ord(ch) - ord("0")))
-        else:
-            out.append(ch)
-    return "".join(out)
-
-
 def _demath_bold(text: str) -> str:
     out: list[str] = []
     for ch in text:
@@ -228,7 +213,8 @@ def _demath_bold(text: str) -> str:
 
 
 def is_wood_species_banner(text: str) -> bool:
-    return _demath_bold(text or "").casefold().startswith("wood species")
+    plain = _demath_bold(text or "")
+    return plain.casefold().startswith("wood species")
 
 
 def _plain(text: str) -> str:
@@ -962,12 +948,14 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             out.append(ProcessedRow(RowKind.SECTION, [bit]))
             return
         if bit.casefold().startswith("wood species:"):
-            if ":" in bit:
-                left, right = bit.split(":", 1)
-                shown = f"{left.strip()} — {right.strip()}"
+            # Bold via the wide table's moss title row (Helvetica-Bold). A SUBHEAD
+            # paragraph costs a page on this book; math Unicode is not WinAnsi-safe.
+            if out and out[-1].kind == RowKind.SECTION:
+                collection = out[-1].cells[0]
+                out[-1] = ProcessedRow(RowKind.SECTION, [bit])
+                out.append(ProcessedRow(RowKind.PROSE, [collection]))
             else:
-                shown = bit
-            out.append(ProcessedRow(RowKind.PROSE, [_math_bold_line(shown)]))
+                out.append(ProcessedRow(RowKind.SECTION, [bit]))
             return
         out.append(_subhead_or_prose(bit))
 

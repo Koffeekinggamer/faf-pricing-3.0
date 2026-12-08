@@ -229,7 +229,7 @@ def test_quad_skips_derived_sums_and_the_duplicate_pane(tmp_path):
     assert "Straight Sample" in header
     joined = " ".join(_demath_bold(" ".join(map(str, row.cells))) for row in result.rows)
     assert f"${retail_from_amount(OAK + WALNUT, 2.7):,}" not in joined
-    assert joined.count("Wood Species — Sample Aspen") == 2
+    assert joined.count("Wood Species: Sample Aspen") == 2
     assert f"Optional lights in sample cabinet: ${retail_from_amount(BASE, 2.7)}" in joined
     # Estimate ranges are not a finished price, so the whole block stays out.
     assert f"${retail_from_amount(BASE, 2.7)} - ${retail_from_amount(OAK, 2.7)}" not in joined
@@ -1000,6 +1000,31 @@ def _assert_pack_layout(cells: set[str], prestige, expected: dict) -> None:
         sofa_row = "YS" + "-613"
         assert sofa_row in last_body
         assert len(last_body) > 120
+
+
+def test_quad_m_pdf_wood_species_text_layer_is_winansi_safe():
+    quad_pdf = REPO_ROOT / "sheets" / "Quad_M_Rustics.pdf"
+    root = _pack_dir()
+    if root is None or not quad_pdf.is_file():
+        pytest.skip("day pack workbooks or Quad M PDF are not on this machine")
+    quad_path = next(root.glob("quad*"))
+    quad = merge_builder_files([quad_path], builder_name="Quad M Rustics", multiplier=2.7)
+    banners = [
+        row.cells[0]
+        for row in quad.rows
+        if row.cells and is_wood_species_banner(row.cells[0])
+    ]
+    assert len(banners) == 11
+    from pypdf import PdfReader
+
+    reader = PdfReader(quad_pdf)
+    assert len(reader.pages) == 10
+    blob = "\n".join((page.extract_text() or "") for page in reader.pages)
+    for line in banners:
+        assert line.casefold().startswith("wood species:")
+        species_tail = line.split(":", 1)[1].strip()
+        assert species_tail
+        assert species_tail in blob
 
 
 def test_pack_literals_do_not_match_workbook_cells():
