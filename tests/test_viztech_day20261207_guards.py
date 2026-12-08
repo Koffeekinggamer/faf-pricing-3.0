@@ -28,6 +28,7 @@ from scripts.viztech_day20261207 import (
     is_day_pack_builder,
     merge_builder_files,
     normalize_builder_name,
+    pdf_build_options,
     retail_from_amount,
     uses_compact_first_page,
 )
@@ -36,7 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 VIZTECH_BOOK_SHA256 = "004aa0dd71fa6f845791f09aa0d793caa7c429e423508dcd985245f2bb686862"
-IMPORT_VIZTECH_BATCH_SHA256 = "d267d4e6d28378b1dedeb97a59f66692860608d70c7648114fd2e73ef01fbb76"
+IMPORT_VIZTECH_BATCH_SHA256 = "8578ceb85e6ea1e67b16f238e962589ea99e57d46a7a564cdeb391874cfba80d"
 
 # Look-alike amounts. None of these are vendor cells.
 OAK = Decimal("41.77")
@@ -76,7 +77,7 @@ PACK_FILES = {
 }
 # sha256 of the wide-row counts, joined in PACK_FILES order. The counts
 # themselves are not written here because those integers are workbook cells.
-WIDE_COUNT_SHA256 = "7a698e4d8a1c134409148e27825204be23b49ce1575bbc3625ba3bdcd63effb8"
+WIDE_COUNT_SHA256 = "120ca80c16b85e2b4435fd1e1699038a3e59835dcb4236d2dec446e806054f9c"
 PACK_DATES = {
     "Sandtree Heirloom Furniture": "2026-09-01",
     "Schrock's Furniture": "2026-03-16",
@@ -371,6 +372,12 @@ def test_customer_text_drops_catalog_marks_and_derivation_wording():
     assert "list price" not in kept.casefold()
     assert "Elm, Birch / Pine" in kept
     assert customer_text("Phone Stand sample", 2.7) == "Phone Stand sample"
+    assert customer_text("FVT-FT Paint x 2.0", 2.7) == ""
+    assert customer_text("Paint Glaze x 3.2", 2.7) == ""
+    assert customer_text(
+        "ADD the percentages and then multiply times list price.",
+        2.7,
+    ) == ""
 
 
 def _round_up(amount: Decimal) -> Decimal:
@@ -532,8 +539,15 @@ def test_pack_confirms_wholesale_basis_sections_and_counts():
         sections = [row.cells[0] for row in result.rows if row.kind == RowKind.SECTION]
         cursor = 0
         for want in (section_title_from_path(path) for path in paths):
+            # A filename that only says "Pricelist" is not a table title.
+            # Schrock and Sharp Run name each sheet instead.
+            if want.casefold() == "price list":
+                continue
             assert want in sections[cursor:]
             cursor = sections.index(want, cursor) + 1
+        if name in {"Schrock's Furniture", "Sharp Run Wood"}:
+            assert all(title.casefold() != "price list" for title in sections)
+            assert len(sections) >= 2
         counts.append(str(len(_wide(result.rows))))
         assert viztech_forbidden(result.rows) == []
         blob = _blob(result.rows)
@@ -566,5 +580,6 @@ def test_committed_pdf_text_matches_parser_regen(tmp_path):
             updated="2026-12-07",
             output_path=built,
             compact_first_page=False,
+            **pdf_build_options(name),
         )
         assert _text(built) == _text(REPO_ROOT / "sheets" / PDFS[name])

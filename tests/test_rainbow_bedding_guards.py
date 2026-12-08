@@ -35,7 +35,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SHARED_SCRIPT_SHA256 = {
     # Re-pinned: body paragraphs pass bold into the shared glyph fallback so a
     # fraction in a bold style is drawn from DejaVu Sans Bold.
-    "pdf_builder.py": "d515dcbe8a04c9aa1f27beb967174470b057a54b0636db9fc7582fc41b15f483",
+    # Re-pinned for day20261207: trailing_spacer and fresh_narrow_page default
+    # to the previous page breaks. Only that day pack turns them off.
+    "pdf_builder.py": "c1dcfefd3399fb9f9d50298a540a7130c6c523061a957f5f5da6e98aee7110b8",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
@@ -47,9 +49,9 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-    # Re-pinned for day20261207: a landscape table does not add a trailing
-    # spacer, which was opening a blank page before the next page break.
-    "pdf_table_layout.py": "8da2374908c8f9bf8f3e821e6df218c92f76eed46b3348a14c7f177ec3c6d161",
+    # Re-pinned for day20261207: the landscape trailing spacer stays on unless
+    # a caller opts out. The default matches the previous pagination.
+    "pdf_table_layout.py": "ce590630afd4aa5271171e9802d511ac4f3eb068d3386fa9bf8d824f7741693e",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of

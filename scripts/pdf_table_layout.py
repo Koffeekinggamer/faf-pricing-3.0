@@ -301,6 +301,7 @@ def wide_table_flowables(
     section_title: str | None = None,
     lock_landscape: bool = False,
     empty_as_dash: bool = True,
+    trailing_spacer: bool = True,
 ) -> list:
     rows = prune_empty_columns([[str(c) for c in r] for r in raw_rows])
     rows = [
@@ -438,12 +439,13 @@ def wide_table_flowables(
             flow.append(NextPageTemplate("landscape"))
             flow.append(PageBreak())
         append_table(rows, scaled)
-        if need_landscape:
-            # A spacer that does not fit opens a blank page before the next
-            # table's own page break. The template switch is enough.
-            flow.append(NextPageTemplate("portrait"))
-        else:
+        # Default keeps the spacer every builder already paginates with.
+        # Day packs that fill a landscape page can omit it: a spacer that
+        # does not fit opens a blank page before the next page break.
+        if trailing_spacer or not need_landscape:
             flow.append(Spacer(1, 6))
+        if need_landscape:
+            flow.append(NextPageTemplate("portrait"))
         return flow
 
     # Split measurement must use the same header layout
@@ -468,10 +470,10 @@ def wide_table_flowables(
         )
         append_table(sub_rows, sub_widths)
 
+    if trailing_spacer or lock_landscape:
+        flow.append(Spacer(1, 6))
     if not lock_landscape:
         flow.append(NextPageTemplate("portrait"))
-    else:
-        flow.append(Spacer(1, 6))
     return flow
 
 

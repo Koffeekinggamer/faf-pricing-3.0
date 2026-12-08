@@ -117,6 +117,11 @@ def main() -> int:
 
         slug = slugify(builder_name)
         pdf_path = SHEETS_DIR / f"{slug}.pdf"
+        day_pdf = (
+            day_pack_1207.pdf_build_options(builder_name)
+            if day_pack_1207.is_day_pack_builder(builder_name)
+            else {}
+        )
         pages = build_retail_pdf_processed(
             res.rows,
             builder_name=builder_name,
@@ -132,6 +137,7 @@ def main() -> int:
                 or day_pack_1205.uses_compact_first_page(builder_name)
                 or day_pack_1207.uses_compact_first_page(builder_name)
             ),
+            **day_pdf,
         )
         pdf_paths.append(pdf_path)
         pld_iso = incoming_pld.isoformat() if incoming_pld else None

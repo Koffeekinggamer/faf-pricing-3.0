@@ -38,7 +38,7 @@ PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5
 # Re-pinned for the day20261203 dispatch hook. price_list_date.py is unchanged.
 # Re-pinned again for the day20261205 dispatch hook only.
 VIZTECH_BOOK_SHA256 = "004aa0dd71fa6f845791f09aa0d793caa7c429e423508dcd985245f2bb686862"
-IMPORT_VIZTECH_BATCH_SHA256 = "d267d4e6d28378b1dedeb97a59f66692860608d70c7648114fd2e73ef01fbb76"
+IMPORT_VIZTECH_BATCH_SHA256 = "8578ceb85e6ea1e67b16f238e962589ea99e57d46a7a564cdeb391874cfba80d"
 
 
 def _sha256(path: Path) -> str:

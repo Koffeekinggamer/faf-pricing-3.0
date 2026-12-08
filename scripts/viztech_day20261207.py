@@ -183,6 +183,20 @@ def uses_compact_first_page(builder_name: str) -> bool:
     return False
 
 
+def pdf_build_options(builder_name: str) -> dict:
+    """PDF knobs for this day pack only.
+
+    The shared layout still inserts a landscape trailing spacer. On these
+    lists that spacer lands on its own page. Schrock's narrow option tables
+    also stay on the current page so a short landscape table is not stranded.
+    """
+    key = normalize_builder_name(builder_name).casefold()
+    return {
+        "trailing_spacer": False,
+        "fresh_narrow_page": key != "schrock's furniture",
+    }
+
+
 def retail_from_amount(amount: Decimal | int | float | str, multiplier: float) -> int:
     """ceil(amount x multiplier) with Decimal math, whole dollars."""
     product = Decimal(str(amount)) * Decimal(str(multiplier))
@@ -443,6 +457,7 @@ def customer_text(text: str, multiplier: float) -> str:
         or PHONE_NUMBER_RE.search(cleaned)
     ):
         return ""
+    had_call_for = bool(re.search(r"\bcall\s+for\b", cleaned, re.I))
     cleaned = strip_call_for_contact_phrases(cleaned)
     cleaned = re.sub(r"wholesale", "", cleaned, flags=re.I)
     cleaned = re.sub(r"dealers?", "", cleaned, flags=re.I)
@@ -460,6 +475,8 @@ def customer_text(text: str, multiplier: float) -> str:
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;|/-")
     if not cleaned or is_dealer_terms_text(cleaned):
         return ""
+    if had_call_for and "$" not in cleaned:
+        return ""
     if re.search(r"call\s+for|wholesale|dealer|\bcontact\b|\bfax\b", cleaned, re.I):
         return ""
     if re.search(
@@ -470,6 +487,24 @@ def customer_text(text: str, multiplier: float) -> str:
         return ""
     if had_wood_derivation and not re.search(r"[,/]", cleaned):
         return ""
+    # Finish multipliers and list-price instructions are process wording.
+    # A real dollar upcharge is scaled below and kept.
+    if re.search(
+        r"\bmultipl(?:y|ier)\b|\btimes\s+list\s+price\b|\bof\s+the\s+list\s+price\b|\blist\s+price\b",
+        cleaned,
+        re.I,
+    ):
+        return ""
+    # "Paint x 2.0" is a finish multiplier. A decimal at or above 10, or one
+    # followed by an inch mark ("x 39.75\""), is a dimension and stays.
+    if "$" not in cleaned:
+        for match in re.finditer(r"(?:^|\s)x\s*(\d+\.\d+)\b", cleaned, re.I):
+            if Decimal(match.group(1)) >= 10:
+                continue
+            tail = cleaned[match.end() : match.end() + 3]
+            if re.match(r"\s*[\"″']", tail):
+                continue
+            return ""
 
     def _repl(match: re.Match[str]) -> str:
         whole = match.group(1).replace(",", "")
@@ -977,6 +1012,31 @@ def _schrock_part(
     return pair[1]
 
 
+def _wood_header(label: str) -> str:
+    """Break a long grouped-species label so the shared header stacker does not
+    put every word on its own line.
+    """
+    text = re.sub(r"\s+", " ", label).strip(" ,")
+    if "\n" in text or text.count(" ") < 3:
+        return text
+    if text.count(",") >= 2:
+        parts = [part.strip() for part in text.split(",") if part.strip()]
+        lines: list[str] = []
+        buf: list[str] = []
+        for part in parts:
+            buf.append(part)
+            if len(buf) == 2:
+                lines.append(", ".join(buf))
+                buf = []
+        if buf:
+            lines.append(", ".join(buf))
+        return "\n".join(lines)
+    if "/" in text:
+        return text
+    words = text.split()
+    return "\n".join(" ".join(words[i : i + 3]) for i in range(0, len(words), 3))
+
+
 def _header_labels(values: list) -> dict[int, str]:
     labels: dict[int, str] = {}
     for index, value in enumerate(values):
@@ -1019,6 +1079,17 @@ def _parse_schrock_grid(
             labels = _header_labels(values)
             header = None
             continue
+        lead = next((text for text in texts if text and not text.startswith("=")), "")
+        if (
+            lead
+            and re.search(r"\bcollection\b", lead, re.I)
+            and not any(isinstance(value, str) and value.startswith("=") for value in values)
+        ):
+            title = customer_text(lead, multiplier) or lead
+            if title:
+                header = None
+                out.append(ProcessedRow(RowKind.SECTION, [title]))
+            continue
         code = _code(values[0] if values else None)
         if labels and (code or (len(texts) > 1 and texts[1] and not texts[1].startswith("="))):
             # "Finished Price" contains the word finish, but it is the
@@ -1035,10 +1106,15 @@ def _parse_schrock_grid(
             pairs: list[tuple[str, Decimal]] = []
             for index in use_cols:
                 value = values[index] if index < len(values) else None
-                if not isinstance(value, str) or not value.startswith("="):
-                    continue
-                resolved = _schrock_finished_pair(ws, value, names, wb, cache_ws=cache_ws)
-                if resolved is None or resolved[1] <= 0:
+                amount: Decimal | None = None
+                if _positive(value) and not isinstance(value, str):
+                    # A typed price in the wood column is already that column's amount.
+                    amount = Decimal(str(value))
+                elif isinstance(value, str) and value.startswith("="):
+                    resolved = _schrock_finished_pair(ws, value, names, wb, cache_ws=cache_ws)
+                    if resolved is not None and resolved[1] > 0:
+                        amount = resolved[1]
+                if amount is None or amount <= 0:
                     continue
                 label = labels[index]
                 if _is_finished_price_label(label):
@@ -1051,9 +1127,9 @@ def _parse_schrock_grid(
                         "Price",
                     )
                     label = species
-                pairs.append((label, resolved[1]))
+                pairs.append((label, amount))
             if pairs:
-                shown_labels = [label for label, _amount in pairs]
+                shown_labels = [_wood_header(label) for label, _amount in pairs]
                 if header != shown_labels:
                     header = shown_labels
                     out.append(
@@ -1072,7 +1148,8 @@ def _parse_schrock_grid(
                     desc = f"{desc} ({extra})" if desc else extra
                 shown = [_money(amount, multiplier) for _label, amount in pairs]
                 item = code or desc or "Option"
-                out.append(ProcessedRow(RowKind.WIDE, [item, desc, dims, *shown]))
+                desc_cell = desc if code and desc.casefold() != code.casefold() else ""
+                out.append(ProcessedRow(RowKind.WIDE, [item, desc_cell, dims, *shown]))
                 continue
         _schrock_loose_notes(out, ws, values, names, multiplier, wb, cache_ws)
     return out
@@ -1137,8 +1214,7 @@ def _parse_schrock(path: Path, multiplier: float) -> list[ProcessedRow]:
                 block = _parse_schrock_grid(wb[actual], names, multiplier, wb, cache_ws)
             if not block:
                 continue
-            if wanted.casefold() != "select series":
-                out.append(ProcessedRow(RowKind.SUBHEAD, [wanted]))
+            out.append(ProcessedRow(RowKind.SECTION, [wanted]))
             out.extend(block)
         return out
     finally:
@@ -1193,6 +1269,11 @@ def _schrock_customization(ws, names: dict[str, Decimal], multiplier: float, wb=
         ]
         if found and not any(isinstance(value, str) and value.startswith("=") for value in values):
             flush()
+            title = texts[0]
+            if title and title.casefold() not in {"wider", "higher", "deeper"}:
+                shown_title = customer_text(title, multiplier) or title
+                if shown_title:
+                    out.append(ProcessedRow(RowKind.SECTION, [shown_title]))
             bands_at = found
             table = [ProcessedRow(RowKind.WIDE, ["Item", "Charge", *[name for name, _size, _pct in found]])]
             continue
@@ -1208,6 +1289,17 @@ def _schrock_customization(ws, names: dict[str, Decimal], multiplier: float, wb=
             item = label
             if addon and addon.casefold() not in item.casefold():
                 item = f"{item} {addon}".strip()
+            # A band-only continuation is the same item's next size row, not a new header.
+            if not item and charge is None and any(bands) and len(table) > 1:
+                previous = table[-1].cells
+                for offset, band in enumerate(bands):
+                    if not band:
+                        continue
+                    slot = 2 + offset
+                    while len(previous) <= slot:
+                        previous.append("")
+                    previous[slot] = f"{previous[slot]} / {band}" if previous[slot] else band
+                continue
             shown = _money(charge, multiplier) if charge is not None else ""
             table.append(ProcessedRow(RowKind.WIDE, [item, shown, *bands]))
             continue
@@ -1282,14 +1374,84 @@ def _wood_bits(values, indexes) -> list[str]:
     return labels
 
 
+class _OptionPane:
+    """One print pane. Price rows stay in one table; notes stay in this pane."""
+
+    def __init__(self) -> None:
+        self.rows: list[ProcessedRow] = []
+        self.woods: list[str] = []
+        self.header: list[str] | None = None
+
+    def set_woods(self, woods: list[str]) -> None:
+        if woods:
+            self.woods = woods
+            self.header = None
+
+    def add_note(self, text: str) -> None:
+        if not text:
+            return
+        self.header = None
+        self.rows.append(_subhead_or_prose(text))
+
+    def add_prices(self, item: str, desc: str, prices: list[str]) -> None:
+        labels = [_wood_header(label) for label in (self.woods or ["Price"])]
+        if len(labels) < len(prices):
+            labels.extend(["Price"] * (len(prices) - len(labels)))
+        labels = labels[: len(prices)]
+        header = ["Item", "Description", *labels]
+        if self.header != header:
+            self.header = header
+            self.rows.append(ProcessedRow(RowKind.WIDE, header))
+        self.rows.append(ProcessedRow(RowKind.WIDE, [item, desc, *prices]))
+
+
+def _pane_fields(
+    values, text_indexes, price_indexes, ws, names, wb, multiplier: float, skip_index: int | None = None
+) -> tuple[str, list[str]]:
+    prices = _option_prices(ws, values, price_indexes, names, wb, multiplier)
+    bits: list[str] = []
+    for index in text_indexes:
+        if index >= len(values):
+            continue
+        value = values[index]
+        if skip_index is not None and index == skip_index and _code(value):
+            continue
+        if isinstance(value, str) and value.startswith("="):
+            continue
+        if _is_number(value) or _percent_number(value):
+            if _percent_number(value):
+                bits.append(_percent_number(value))
+            continue
+        text = _as_text(value)
+        if text:
+            bits.append(text)
+    line = customer_text(" ".join(bits), multiplier)
+    return line, prices
+
+
 def _parse_schrock_standard(ws, names, multiplier: float, wb, cache_ws) -> list[ProcessedRow]:
     """Keep the two print panes apart, and keep option headers on their price columns."""
     out: list[ProcessedRow] = []
     data = [[_unwrap(cell.value) for cell in row] for row in ws.iter_rows(max_col=16)]
     wood_labels: dict[int, str] = {}
-    left_woods: list[str] = []
-    right_woods: list[str] = []
     header: list[str] | None = None
+    left_pane = _OptionPane()
+    right_pane = _OptionPane()
+    panes_open = False
+
+    def flush_panes() -> None:
+        nonlocal panes_open, header
+        if not panes_open:
+            return
+        out.extend(left_pane.rows)
+        out.extend(right_pane.rows)
+        left_pane.rows = []
+        right_pane.rows = []
+        left_pane.header = None
+        right_pane.header = None
+        panes_open = False
+        header = None
+
     index = 0
     while index < len(data):
         values = data[index]
@@ -1298,14 +1460,19 @@ def _parse_schrock_standard(ws, names, multiplier: float, wb, cache_ws) -> list[
             index += 1
             continue
         species_cols = [i for i, text in enumerate(texts) if text and _SPECIES_RE.search(text)]
-        if species_cols and min(species_cols) >= 6 and not any(
+        full_width_woods = species_cols and min(species_cols) >= 6 and not any(
             isinstance(value, str) and value.startswith("=") for value in values
-        ):
+        )
+        plywood_row = any(re.search(r"\b(?:plywood|slats)\b", text, re.I) for text in texts)
+        efc_row = any(isinstance(value, str) and "EFC=TRUE" in value.upper() for value in values)
+        if full_width_woods or plywood_row or efc_row:
+            flush_panes()
+        if full_width_woods:
             wood_labels = _header_labels(values)
             header = None
             index += 1
             continue
-        if any(re.search(r"\b(?:plywood|slats)\b", text, re.I) for text in texts):
+        if plywood_row:
             plywood = next((text for text in texts if re.search(r"plywood", text, re.I)), "Plywood")
             slats = next((text for text in texts if re.search(r"slats", text, re.I)), "Slats")
             title = next((text for text in texts if text and "plywood" not in text.casefold() and "slat" not in text.casefold()), "")
@@ -1344,7 +1511,7 @@ def _parse_schrock_standard(ws, names, multiplier: float, wb, cache_ws) -> list[
                     continue
                 pairs.append((label, resolved[1]))
             if pairs:
-                shown_labels = [label for label, _amount in pairs]
+                shown_labels = [_wood_header(label) for label, _amount in pairs]
                 if header != shown_labels:
                     header = shown_labels
                     out.append(ProcessedRow(RowKind.WIDE, ["Item", "Description", "Dimensions", *shown_labels]))
@@ -1355,82 +1522,41 @@ def _parse_schrock_standard(ws, names, multiplier: float, wb, cache_ws) -> list[
                 out.append(ProcessedRow(RowKind.WIDE, [item, desc if code else "", "", *shown]))
                 index += 1
                 continue
+        panes_open = True
         fresh_left = _wood_bits(values, (3, 4))
         fresh_right = _wood_bits(values, (10, 11))
-        if fresh_left or fresh_right:
-            if fresh_left:
-                left_woods = fresh_left
-            if fresh_right:
-                right_woods = fresh_right
-            index += 1
-            continue
-        left_prices = _option_prices(ws, values, (3, 4), names, wb, multiplier)
-        right_prices = _option_prices(ws, values, (10, 11), names, wb, multiplier)
-        if any(left_prices) or any(right_prices):
-            left_rows: list[list[str]] = []
-            right_rows: list[list[str]] = []
-            side_notes: list[str] = []
-            while index < len(data):
-                row_values = data[index]
-                row_texts = [_as_text(value) for value in row_values]
-                row_left = _option_prices(ws, row_values, (3, 4), names, wb, multiplier)
-                row_right = _option_prices(ws, row_values, (10, 11), names, wb, multiplier)
-                if not any(row_left) and not any(row_right):
-                    break
-                if any(row_left):
-                    code = _code(row_values[0] if row_values else None)
-                    desc = customer_text(row_texts[1] if len(row_texts) > 1 else "", multiplier)
-                    item = code or desc or "Option"
-                    left_rows.append([item, desc if code else "", *row_left])
-                elif row_texts and row_texts[0]:
-                    note = _pane_line(ws, row_values, range(0, 6), names, wb, multiplier)
-                    if note:
-                        side_notes.append(note)
-                if any(row_right):
-                    code = _code(row_values[6] if len(row_values) > 6 else None)
-                    desc = customer_text(row_texts[7] if len(row_texts) > 7 else "", multiplier)
-                    extra = " ".join(
-                        row_texts[col]
-                        for col in (10, 11)
-                        if col < len(row_texts)
-                        and row_texts[col]
-                        and not row_texts[col].startswith("=")
-                    )
-                    if extra:
-                        desc = f"{desc} {extra}".strip()
-                    item = code or desc or "Option"
-                    right_rows.append([item, desc if code else "", *row_right])
-                elif len(row_texts) > 7 and row_texts[7]:
-                    note = _pane_line(ws, row_values, range(7, 12), names, wb, multiplier)
-                    if note:
-                        side_notes.append(note)
-                index += 1
-            for note in side_notes:
-                out.append(_subhead_or_prose(note))
-            if left_rows:
-                labels = (left_woods or ["Price"])[: max(len(row) - 2 for row in left_rows)]
-                out.append(ProcessedRow(RowKind.WIDE, ["Item", "Description", *labels]))
-                for row_cells in left_rows:
-                    out.append(ProcessedRow(RowKind.WIDE, row_cells[: 2 + len(labels)]))
-            if right_rows:
-                labels = (right_woods or ["Price"])[: max(len(row) - 2 for row in right_rows)]
-                out.append(ProcessedRow(RowKind.WIDE, ["Item", "Description", *labels]))
-                for row_cells in right_rows:
-                    out.append(ProcessedRow(RowKind.WIDE, row_cells[: 2 + len(labels)]))
-            header = None
-            continue
-        left = _pane_line(ws, values, range(0, 6), names, wb, multiplier)
-        right = _pane_line(ws, values, range(7, 12), names, wb, multiplier)
-        if left.casefold() in {"standard options", "item #", "item"}:
-            left = ""
-        if right.casefold() in {"standard options", "item #", "item"}:
-            right = ""
-        if left:
-            out.append(_subhead_or_prose(left))
-        if right and right != left:
-            out.append(_subhead_or_prose(right))
-        header = None
+        left_line, left_prices = _pane_fields(
+            values, range(0, 6), (3, 4, 5), ws, names, wb, multiplier, skip_index=0
+        )
+        right_line, right_prices = _pane_fields(
+            values, range(6, 12), (9, 10, 11), ws, names, wb, multiplier, skip_index=6
+        )
+        if fresh_left and not left_prices:
+            left_pane.set_woods(fresh_left)
+            left_line = ""
+        if fresh_right and not right_prices:
+            right_pane.set_woods(fresh_right)
+            right_line = ""
+        if left_line.casefold() in {"standard options", "item #", "item"}:
+            left_line = ""
+        if right_line.casefold() in {"standard options", "item #", "item"}:
+            right_line = ""
+        if left_prices:
+            code = _code(values[0] if values else None)
+            item = code or left_line or "Option"
+            desc = left_line if code and left_line.casefold() != code.casefold() else ""
+            left_pane.add_prices(item, desc, left_prices)
+        elif left_line:
+            left_pane.add_note(left_line)
+        if right_prices:
+            code = _code(values[6] if len(values) > 6 else None)
+            item = code or right_line or "Option"
+            desc = right_line if code and right_line.casefold() != code.casefold() else ""
+            right_pane.add_prices(item, desc, right_prices)
+        elif right_line and right_line != left_line:
+            right_pane.add_note(right_line)
         index += 1
+    flush_panes()
     return out
 
 
@@ -1656,6 +1782,8 @@ def _parse_sharp_sheet(ws, master: dict[str, list], factor: Decimal, options_fac
                 text = _as_text(value)
                 if not text or text == "0" or text.startswith("="):
                     continue
+                if re.fullmatch(r"other wood species available", text, re.I):
+                    continue
                 if bits and bits[-1] == text:
                     continue
                 bits.append(text)
@@ -1712,9 +1840,68 @@ def _parse_sharp_sheet(ws, master: dict[str, list], factor: Decimal, options_fac
     return out
 
 
+def _cover_lines(values) -> list[str]:
+    """One cover column. A cell that already has line breaks stays one note per line."""
+    lines: list[str] = []
+    pending: list[str] = []
+
+    def flush() -> None:
+        if pending:
+            lines.append(" ".join(pending))
+            pending.clear()
+
+    def attach_same_price() -> None:
+        if pending:
+            pending[-1] = f"{pending[-1]} — Same Price"
+        elif lines:
+            lines[-1] = f"{lines[-1]} — Same Price"
+
+    for value in values:
+        percent = _percent_number(value)
+        if percent:
+            pending.append(percent)
+            continue
+        if _positive(value) and not isinstance(value, str):
+            pending.append(f"${_as_text(value)}")
+            continue
+        if isinstance(value, str) and "\n" in value:
+            flush()
+            for part in value.splitlines():
+                text = _as_text(part)
+                if not text or text.startswith("="):
+                    continue
+                if text.casefold() == "same price":
+                    attach_same_price()
+                elif re.search(r"\blist price\b|\bmore than\b", text, re.I) or re.fullmatch(
+                    r"\(?unless listed differently\)?", text, re.I
+                ):
+                    continue
+                else:
+                    lines.append(text)
+            continue
+        text = _as_text(value)
+        if not text or text.startswith("="):
+            continue
+        if text.casefold() == "same price":
+            attach_same_price()
+            continue
+        # A derivation note shares the species row. Keep the species; drop the note.
+        if re.search(r"\blist price\b|\bmore than\b", text, re.I) or re.fullmatch(
+            r"\(?unless listed differently\)?", text, re.I
+        ):
+            flush()
+            continue
+        pending.append(text)
+    flush()
+    return lines
+
+
 def _parse_sharp_cover(ws, multiplier: float) -> list[ProcessedRow]:
+    """Read each cover column fully so finish labels stay with finishes."""
     out: list[ProcessedRow] = []
     started = False
+    left_lines: list[str] = []
+    right_lines: list[str] = []
     max_col = min(ws.max_column or 1, 8)
     for row in ws.iter_rows(max_col=max_col):
         values = [_unwrap(cell.value) for cell in row]
@@ -1724,24 +1911,10 @@ def _parse_sharp_cover(ws, multiplier: float) -> list[ProcessedRow]:
             started = True
         if not started or not blob:
             continue
-        left = values[:4]
-        right = values[4:8]
-        left_bits: list[str] = []
-        for value in left:
-            percent = _percent_number(value)
-            if percent:
-                left_bits.append(percent)
-            elif _positive(value):
-                left_bits.append(f"${_as_text(value)}")
-            else:
-                text = _as_text(value)
-                if text:
-                    left_bits.append(text)
-        right_bits = [_as_text(value) for value in right if _as_text(value) and not str(_unwrap(value)).startswith("=")]
-        if left_bits:
-            _emit_note(out, " ".join(left_bits), multiplier)
-        if right_bits:
-            _emit_note(out, " ".join(right_bits), multiplier)
+        left_lines.extend(_cover_lines(values[:4]))
+        right_lines.extend(_cover_lines(values[4:8]))
+    for line in left_lines + right_lines:
+        _emit_note(out, line, multiplier)
     return out
 
 
@@ -1769,7 +1942,9 @@ def _parse_sharp(path: Path, multiplier: float) -> list[ProcessedRow]:
             block = _parse_sharp_sheet(ws, master, factor, options_factor, multiplier)
             if not block:
                 continue
-            out.append(ProcessedRow(RowKind.SUBHEAD, [name]))
+            first = next((row.cells[0] for row in block if row.cells), "")
+            if name.casefold() not in first.casefold():
+                out.append(ProcessedRow(RowKind.SUBHEAD, [name]))
             out.extend(block)
         return out
     finally:
@@ -1806,7 +1981,30 @@ def _lead_note(text: str) -> bool:
     return True
 
 
-def _keep_headings_with_tables(rows: list[ProcessedRow]) -> list[ProcessedRow]:
+def _sharp_table_heading(text: str) -> bool:
+    """Collection titles stay with the next table. Feature lines do not."""
+    if not text or "$" in text or "%" in text:
+        return False
+    folded = text.casefold().strip()
+    if "other wood" in folded or "same price" in folded:
+        return False
+    if re.search(r"\b(?:slides|pulls|construction|features|joinery|hinges|legs)\b", folded):
+        return False
+    if re.search(r"\b(?:collection|beds?)\b", folded) and len(text) <= 90:
+        return True
+    return _is_group_heading(text) and len(text) <= 42
+
+
+def _schrock_table_heading(text: str) -> bool:
+    folded = text.casefold().strip()
+    if "collection" in folded and "$" not in text and len(text) <= 120:
+        return True
+    if folded in {"standard options", "customization", "quick ship", "storage beds", "all items", "select series"}:
+        return True
+    return _is_group_heading(text)
+
+
+def _keep_headings_with_tables(rows: list[ProcessedRow], heading=None) -> list[ProcessedRow]:
     """Put a group title on the following table so it is not left on the previous page.
 
     Short notes between that title and the table stay with it. A closing note
@@ -1828,7 +2026,7 @@ def _keep_headings_with_tables(rows: list[ProcessedRow]) -> list[ProcessedRow]:
             if row.kind not in (RowKind.SUBHEAD, RowKind.PROSE):
                 break
             text = row.cells[0] if row.cells else ""
-            if _is_group_heading(text):
+            if (heading or _is_group_heading)(text):
                 leads_table.add(cursor)
                 passed_heading = True
                 cursor -= 1
@@ -1847,7 +2045,14 @@ def _keep_headings_with_tables(rows: list[ProcessedRow]) -> list[ProcessedRow]:
     return converted
 
 
-def _merge_paths(paths: list[Path], *, builder_name: str, multiplier: float, parse_file) -> ViztechBuildResult:
+def _merge_paths(
+    paths: list[Path],
+    *,
+    builder_name: str,
+    multiplier: float,
+    parse_file,
+    heading=None,
+) -> ViztechBuildResult:
     title = f"{builder_name} Retail Price List"
     all_rows: list[ProcessedRow] = [ProcessedRow(RowKind.TITLE, [title])]
     warnings: list[str] = []
@@ -1860,7 +2065,14 @@ def _merge_paths(paths: list[Path], *, builder_name: str, multiplier: float, par
                 if basis == "retail"
                 else "could not confirm wholesale; multiplier not applied"
             )
-        all_rows.append(ProcessedRow(RowKind.SECTION, [section_title_from_path(path)]))
+        label = section_title_from_path(path)
+        # "Price list" is only the filename. Sheet titles carry these two books.
+        generic = label.casefold() == "price list" and normalize_builder_name(builder_name).casefold() in {
+            "schrock's furniture",
+            "sharp run wood",
+        }
+        if not generic:
+            all_rows.append(ProcessedRow(RowKind.SECTION, [label]))
         parsed = parse_file(path, applied)
         if not parsed:
             warnings.append(f"No rows from {path.name}")
@@ -1869,7 +2081,12 @@ def _merge_paths(paths: list[Path], *, builder_name: str, multiplier: float, par
     data = [row for row in all_rows if row.kind not in (RowKind.TITLE, RowKind.SECTION)]
     if not data:
         return ViztechBuildResult([], [], [], warnings + ["No content after merge"])
-    return ViztechBuildResult(collapse_blank_rows(_keep_headings_with_tables(all_rows)), [], [], warnings)
+    return ViztechBuildResult(
+        collapse_blank_rows(_keep_headings_with_tables(all_rows, heading=heading)),
+        [],
+        [],
+        warnings,
+    )
 
 
 def merge_builder_files(
@@ -1884,4 +2101,14 @@ def merge_builder_files(
     parser = parsers.get(key)
     if parser is None:
         return ViztechBuildResult([], [], [], [f"No day20261207 handler for {builder_name}"])
-    return _merge_paths(paths, builder_name=builder_name, multiplier=multiplier, parse_file=parser)
+    headings = {
+        "schrock's furniture": _schrock_table_heading,
+        "sharp run wood": _sharp_table_heading,
+    }
+    return _merge_paths(
+        paths,
+        builder_name=builder_name,
+        multiplier=multiplier,
+        parse_file=parser,
+        heading=headings.get(key),
+    )
