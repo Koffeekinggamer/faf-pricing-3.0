@@ -19,9 +19,13 @@ from scripts.builders_data import find_builder_by_name
 from scripts.dealer_book import RowKind
 from scripts.price_list_date import evaluate_price_list_update
 from scripts.viztech_day20261206 import (
-    _UNFINISHED_SECTION,
     _finish_map,
     _parse_rock_matrix,
+    _rock_base_rows,
+    _rock_entries,
+    _rock_finish_rows,
+    _resolve_amount,
+    _rock_title,
     customer_text,
     detect_basis,
     index_note,
@@ -80,11 +84,12 @@ def test_retail_ceils_with_decimal_and_finish_is_added_before_the_ceil():
 
 
 def test_customer_text_drops_dealer_language_and_multiplies_dollars():
-    assert customer_text(f"Add ${OPTION} per item", 2.7) == "Add $11 per item"
-    assert customer_text("Add 10% to standard cost", 2.7) == "+10%"
+    assert customer_text(f"Add ${OPTION} per piece", 2.7) == "Add $11 per piece"
+    assert customer_text("Add 9% to standard cost", 2.7) == "+9%"
     assert customer_text("Call the dealer for wholesale pricing", 2.7) == ""
-    assert customer_text("ph: 260-768-7244", 2.7) == ""
-    assert "unfinished" not in customer_text("2026 Unfinished Price List Yukon", 2.7).casefold()
+    assert customer_text("ph: 555-0148", 2.7) == ""
+    assert customer_text("King board sample only", 2.7) == "King board sample only"
+    assert "unfinished" not in customer_text("2024 Unfinished Price List Sample Ridge", 2.7).casefold()
 
 
 def test_prestige_note_does_not_mention_a_multiplier():
@@ -119,19 +124,20 @@ def _prestige(path: Path, markup: float) -> None:
     mark = wb.active
     mark.title = "MARKUP"
     mark["A1"] = markup
-    bed = wb.create_sheet("Brookfield Mission Collection")
+    bed = wb.create_sheet("Sample Mission Group")
     bed["A1"] = "Item #"
-    bed["B1"] = "Brookfield Mission Collection"
+    bed["B1"] = "Sample Mission Group"
     bed["C1"] = "Size"
-    bed["D1"] = "Oak"
-    bed["E1"] = "Rustic Walnut"
-    bed["A2"] = "B-100"
-    bed["B2"] = "Nightstand"
+    bed["D1"] = "Sample Oak"
+    bed["E1"] = "Sample Walnut"
+    bed["A2"] = "B-910"
+    bed["B2"] = "Sample board only"
     bed["C2"] = "28H"
-    bed["D2"] = "=ROUND(I2*(MARKUP!$A$1),0)"
-    bed["E2"] = "=ROUND(J2*(MARKUP!$A$1),0)"
-    bed["I2"] = float(OAK)
-    bed["J2"] = float(WALNUT)
+    bed["D2"] = "=ROUND(AA12*(MARKUP!$A$1),0)"
+    bed["E2"] = "=ROUND(AB12*(MARKUP!$A$1),0)"
+    bed["AA12"] = float(OAK)
+    bed["AB12"] = float(WALNUT)
+    bed["B3"] = "Specify if you want sample door option"
     _save(wb, path)
 
 
@@ -143,10 +149,13 @@ def test_prestige_uses_each_wood_source_only_when_markup_is_one(tmp_path):
     assert result.warnings == []
     items = _wide(result.rows)
     assert len(items) == 1
-    assert items[0].cells[0] == "B-100"
+    assert items[0].cells[0] == "B-910"
+    assert items[0].cells[1] == "Sample board only (specify if you want sample door option)"
+    assert not items[0].cells[1].endswith("only.")
     assert items[0].cells[-2:] == ["$47", "$64"]
+    assert not any(row.cells[0].casefold().startswith("specify if you want") for row in result.rows)
     header = next(row.cells for row in result.rows if row.kind == RowKind.WIDE and row.cells[0] == "Item")
-    assert "Rustic Walnut" in header[-1]
+    assert "Sample Walnut" in header[-1]
 
 
 def test_prestige_does_not_publish_when_markup_is_not_wholesale(tmp_path):
@@ -164,40 +173,61 @@ def test_quad_skips_derived_sums_and_the_duplicate_pane(tmp_path):
     mark.title = "Markup"
     mark["B12"] = 1
     sheet = wb.create_sheet("RM-100")
+    sheet["A1"] = "Wood Species: Sample Aspen"
     sheet["A3"] = "ITEM#"
     sheet["B3"] = "DESCRIPTION"
     sheet["C3"] = "W"
     sheet["D3"] = "L"
     sheet["E3"] = "H"
+    sheet["F2"] = "Sample Octagon"
     sheet["F3"] = "PRICE"
-    sheet["G2"] = "BED WITH STORAGE RAILS"
+    sheet["G2"] = "Straight Sample"
     sheet["H3"] = "ITEM#"
-    sheet["A4"] = "RM-101"
-    sheet["B4"] = "Twin Bed"
+    sheet["A4"] = "RM-901"
+    sheet["B4"] = "Sample Twin"
     sheet["C4"] = "45"
-    sheet["F4"] = "=M4*Markup!$B$12"
-    sheet["G4"] = "=N4*Markup!$B$12"
-    sheet["H4"] = "RM-101"
-    sheet["M4"] = float(OAK)
-    sheet["N4"] = "=M4+M10"
-    sheet["M10"] = float(WALNUT)
-    sheet["A5"] = "RM-121"
-    sheet["B5"] = "Deluxe Twin Bed"
-    sheet["F5"] = "=M5*Markup!$B$12"
-    sheet["G5"] = "=N5*Markup!$B$12"
-    sheet["H5"] = "RM-121"
-    sheet["M5"] = float(MAPLE)
-    sheet["N5"] = float(WALNUT)
+    sheet["F4"] = "=AA14*Markup!$B$12"
+    sheet["G4"] = "=AB14*Markup!$B$12"
+    sheet["H4"] = "RM-901"
+    sheet["AA14"] = float(OAK)
+    sheet["AB14"] = "=AA14+AA20"
+    sheet["AA20"] = float(WALNUT)
+    sheet["A5"] = "RM-921"
+    sheet["B5"] = "Sample Deluxe"
+    sheet["F5"] = "=AA15*Markup!$B$12"
+    sheet["G5"] = "=AB15*Markup!$B$12"
+    sheet["H5"] = "RM-921"
+    sheet["AA15"] = float(MAPLE)
+    sheet["AB15"] = float(WALNUT)
+    sheet["B6"] = "Optional lights in sample cabinet"
+    sheet["F6"] = float(BASE)
+    lamps = wb.create_sheet("Lamps")
+    lamps["A1"] = "Wood Species: Sample Aspen"
+    lamps["A3"] = "Sample Antler Lamps"
+    lamps["A4"] = "Description"
+    lamps["B4"] = "Moose Sample"
+    lamps["A5"] = "Sample floor lamp"
+    lamps["B5"] = f"${BASE}-${OAK}"
+    lamps["A7"] = "Sample Burl Tables"
+    lamps["A8"] = "Burl top"
+    lamps["B8"] = f"${SLIVER}-${SLIVER}"
     path = tmp_path / "quad-m-rustics__QMW_2026_Pricelist_0426.xlsx"
     _save(wb, path)
     assert detect_basis(path, "Quad M Rustics") == "wholesale"
     result = merge_builder_files([path], builder_name="Quad M Rustics", multiplier=2.7)
     items = {row.cells[0]: row.cells for row in _wide(result.rows)}
-    assert list(items) == ["RM-101", "RM-121"]
-    assert items["RM-101"][3:] == ["$47", ""]
-    assert items["RM-121"][-2:] == ["$84", "$64"]
+    assert items["RM-901"][3:] == ["$47", ""]
+    assert items["RM-921"][-2:] == ["$84", "$64"]
+    header = next(row.cells for row in result.rows if row.kind == RowKind.WIDE and "Sample Octagon" in row.cells)
+    assert "Straight Sample" in header
     joined = " ".join(" ".join(map(str, row.cells)) for row in result.rows)
     assert f"${retail_from_amount(OAK + WALNUT, 2.7):,}" not in joined
+    assert joined.count("Wood Species: Sample Aspen") == 2
+    assert f"Optional lights in sample cabinet: ${retail_from_amount(BASE, 2.7)}" in joined
+    assert f"${retail_from_amount(BASE, 2.7)} - ${retail_from_amount(OAK, 2.7)}" in joined
+    assert "Moose Sample" in joined
+    assert "burl" not in joined.casefold()
+    assert "$1" not in joined
 
 
 def test_quality_keeps_percent_notes_and_does_not_copy_a_wood(tmp_path):
@@ -207,38 +237,56 @@ def test_quality_keeps_percent_notes_and_does_not_copy_a_wood(tmp_path):
     mark["D25"] = 0
     mark["D28"] = 0
     wholesale = wb.create_sheet("Wholesale")
-    wholesale["A3"] = "500 SERIES"
+    wholesale["A3"] = "900 SERIES"
     wholesale["B3"] = "D"
     wholesale["C3"] = "W"
     wholesale["D3"] = "H"
-    wholesale["E3"] = "Red Oak"
-    wholesale["F3"] = "Cherry"
-    wholesale["A4"] = "Chairside End Table"
-    wholesale["B4"] = '24"'
-    wholesale["C4"] = '18"'
-    wholesale["D4"] = '24"'
-    wholesale["E4"] = "=ROUND(M4*(1+'Mark Up!'!$D$25),0)"
-    wholesale["F4"] = "=ROUND(N4*(1+'Mark Up!'!$D$25),0)"
-    wholesale["M4"] = float(OAK)
-    wholesale["N4"] = float(WALNUT)
-    wholesale["A5"] = "Walnut use QSWO price + 10%"
+    wholesale["E3"] = "Sample Oak"
+    wholesale["F3"] = "Sample Cherry"
+    wholesale["A4"] = "Sample Side Table"
+    wholesale["B4"] = '19"'
+    wholesale["C4"] = '17"'
+    wholesale["D4"] = '19"'
+    wholesale["E4"] = "=ROUND(AA14*(1+'Mark Up!'!$D$25),0)"
+    wholesale["F4"] = "=ROUND(AB14*(1+'Mark Up!'!$D$25),0)"
+    wholesale["AA14"] = float(OAK)
+    wholesale["AB14"] = float(WALNUT)
+    wholesale["A5"] = "Sample Walnut use Sample Oak price + 9%"
+    wholesale["A7"] = "Sample pair covers"
+    wholesale["E7"] = "Price"
+    wholesale["A8"] = "Sample pair order"
+    wholesale["B8"] = '19"'
+    wholesale["C8"] = '17"'
+    wholesale["D8"] = '19"'
+    wholesale["E8"] = "=ROUND(AA18*(1+'Mark Up!'!$D$25),0)"
+    wholesale["J8"] = "99 yds"
+    wholesale["AA18"] = float(OAK)
     custom = wb.create_sheet("Customization")
-    custom["A1"] = "Customization Information"
-    custom["A2"] = f"Custom 2 Tone Finishing - Add ${OPTION} per item"
-    custom["A3"] = "Elm use Brown Maple price"
+    custom["A1"] = "Sample option notes"
+    custom["A2"] = f"Sample tone finish - Add ${OPTION} per piece"
+    custom["A3"] = "Sample Elm use Sample Maple price"
+    custom["A10"] = "Down sizing sample width"
+    custom["A11"] = "Add 9% to standard cost"
+    custom["E10"] = "Sample leg height"
     path = tmp_path / "quality-fabrications__QF-Price-List_June2026.xlsx"
     _save(wb, path)
     assert detect_basis(path, "Quality Fabrications") == "wholesale"
     result = merge_builder_files([path], builder_name="Quality Fabrications", multiplier=2.7)
     items = _wide(result.rows)
-    assert len(items) == 1
-    assert items[0].cells[0] == "Chairside End Table"
+    assert len(items) == 2
+    assert items[0].cells[0] == "Sample Side Table"
     assert items[0].cells[-2:] == ["$47", "$64"]
-    prose = " ".join(row.cells[0] for row in result.rows if row.kind == RowKind.PROSE)
-    assert "use QSWO price + 10%" in prose
-    assert "use Brown Maple price" in prose
-    assert "Add $11 per item" in prose
+    assert items[1].cells[0] == "Sample pair order"
+    assert "19\"" in items[1].cells
+    assert "99 yds" in items[1].cells
+    assert items[1].cells[items[1].cells.index("99 yds") - 1] == "$47"
+    prose_rows = [row.cells[0] for row in result.rows if row.kind in {RowKind.PROSE, RowKind.SUBHEAD}]
+    prose = " ".join(prose_rows)
+    assert "use Sample Oak price" not in prose
+    assert "use Sample Maple price" not in prose
+    assert "Add $11 per piece" in prose
     assert "$70" not in prose
+    assert prose_rows.index("+9%") < prose_rows.index("Sample leg height")
 
 
 def test_quality_unknown_when_the_markup_box_is_not_zero(tmp_path):
@@ -254,17 +302,17 @@ def test_quality_unknown_when_the_markup_box_is_not_zero(tmp_path):
 
 def test_rock_adds_category_one_finish_to_each_woods_own_base():
     rows = [
-        ["2026 Unfinished Price List Mobile Murphy Beds"],
-        ["*not available without mattress*"],
-        [None, None, None, "Oak", "Brown Maple"],
-        ["Item", "Description", "Dimensions", "Sap Cherry", "Rustic QSWO"],
-        ["GLENWOOD MOBILE MURPHY"],
-        ["GLW-K", "King", "44h", float(OAK), float(WALNUT)],
-        ["GLW-Q", "Queen", "44h", float(MAPLE), None],
-        [None, None, None, "Oak", "Brown Maple"],
-        ["CONCORD MOBILE MURPHY"],
-        ["CO-K-MM", "King", "44h", float(MAPLE), None],
-        ["FINISHING COST @ SPECTRUM FINISHING"],
+        ["2024 Unfinished Price List Sample Murphy Beds"],
+        ["*sample mattress note*"],
+        [None, None, None, "Sample Oak", "Sample Maple"],
+        ["Item", "Description", "Dimensions", "Sample Cherry", "Sample Quartered"],
+        ["SAMPLE GLEN GROUP"],
+        ["GLX-K", "King", "44h", float(OAK), float(WALNUT)],
+        ["GLX-Q", "Queen", "44h", float(MAPLE), None],
+        [None, None, None, "Sample Oak", "Sample Maple"],
+        ["SAMPLE CONCORD GROUP"],
+        ["CX-K-MM", "King", "44h", float(MAPLE), None],
+        ["Finishing cost @ sample shop"],
         ["KING", f"${FINISH} cat.1"],
         ["QUEEN", f"${QUEEN_FINISH} cat.1"],
     ]
@@ -273,10 +321,10 @@ def test_rock_adds_category_one_finish_to_each_woods_own_base():
     assert finish["queen"] == QUEEN_FINISH
     parsed = _parse_rock_matrix(rows, 2.7, finish)
     items = {row.cells[0]: row.cells for row in parsed if row.kind == RowKind.WIDE and row.cells[0] != "Item"}
-    assert items["GLW-K"][-2:] == ["$69", "$85"]
-    assert items["GLW-Q"][-2:] == ["$95", ""]
-    assert items["CO-K-MM"][-2:] == ["$106", ""]
-    assert items["GLW-K"][-1] != items["GLW-K"][-2]
+    assert items["GLX-K"][-2:] == ["$69", "$85"]
+    assert items["GLX-Q"][-2:] == ["$95", ""]
+    assert items["CX-K-MM"][-2:] == ["$106", ""]
+    assert items["GLX-K"][-1] != items["GLX-K"][-2]
     blob = " ".join(cell for row in parsed for cell in row.cells)
     assert "unfinished" not in blob.casefold()
     assert "cost" not in blob.casefold()
@@ -285,9 +333,9 @@ def test_rock_adds_category_one_finish_to_each_woods_own_base():
 
 def test_rock_collection_without_a_finish_schedule_is_not_priced():
     rows = [
-        ["2026 Unfinished Price List Yukon"],
-        ["Item", "Description", "Dimensions", "Sap Cherry"],
-        ["YK-1", "King", "82", float(OAK)],
+        ["2024 Unfinished Price List Sample Ridge"],
+        ["Item", "Description", "Dimensions", "Sample Cherry"],
+        ["YX-9", "King", "82", float(OAK)],
     ]
     assert _finish_map(rows) == {}
     assert _parse_rock_matrix(rows, 2.7, {}) == []
@@ -296,36 +344,64 @@ def test_rock_collection_without_a_finish_schedule_is_not_priced():
 def test_rock_file_without_finish_keeps_a_section_and_a_warning(tmp_path):
     wb = Workbook()
     mark = wb.active
-    mark.title = "Yukon Markup"
+    mark.title = "Sample Ridge Markup"
     mark["A1"] = "Markup"
     mark["A2"] = 0
-    product = wb.create_sheet("Yukon")
-    product["A1"] = "2026 Unfinished Price List Yukon"
+    product = wb.create_sheet("Sample Ridge")
+    product["A1"] = "2024 Unfinished Price List Sample Ridge"
     product["A2"] = "Item"
     product["B2"] = "Description"
     product["C2"] = "Dimensions"
-    product["D2"] = "Sap Cherry"
-    product["A3"] = "YK-1"
+    product["D2"] = "Sample Cherry"
+    product["A3"] = "YX-9"
     product["B3"] = "King"
     product["D3"] = float(OAK)
     path = tmp_path / "rock-country-furniture__2026_Pricelist_Yukon.xlsx"
     _save(wb, path)
     assert detect_basis(path, "Rock Country Furniture") == "wholesale"
     result = merge_builder_files([path], builder_name="Rock Country Furniture", multiplier=2.7)
+    assert result.rows == []
     assert any("unfinished only" in warning for warning in result.warnings)
-    prose = [row.cells[0] for row in result.rows if row.kind == RowKind.PROSE]
-    assert _UNFINISHED_SECTION in prose
-    assert not any(row.kind == RowKind.WIDE for row in result.rows)
-    blob = " ".join(cell for row in result.rows for cell in row.cells)
-    assert "$47" not in blob
-    assert "unfinished" not in blob.casefold()
+    assert not any("No finished prices are listed" in warning for warning in result.warnings)
+
+
+def test_rock_uses_the_visible_markup_finish(tmp_path):
+    wb = Workbook()
+    hidden = wb.active
+    hidden.title = "Sample Ridge"
+    hidden.sheet_state = "hidden"
+    hidden["A1"] = "2024 Unfinished Price List Sample Ridge"
+    hidden["A2"] = "Item"
+    hidden["B2"] = "Description"
+    hidden["C2"] = "Dimensions"
+    hidden["D2"] = "Sample Oak"
+    hidden["A3"] = "GLX-K"
+    hidden["B3"] = "King"
+    hidden["D3"] = float(OAK)
+    hidden["A8"] = "Finishing cost @ sample shop"
+    hidden["A9"] = "KING"
+    hidden["B9"] = f"${QUEEN_FINISH} cat.1"
+    mark = wb.create_sheet("Sample Ridge Markup")
+    mark["A1"] = "Markup"
+    mark["A2"] = 0
+    mark["A3"] = "GLX-K"
+    mark["B3"] = "King"
+    mark["D3"] = float(MAPLE)
+    mark["A8"] = "Finishing cost @ sample shop"
+    mark["A9"] = "KING"
+    mark["B9"] = f"${FINISH} cat.1"
+    path = tmp_path / "rock-country-furniture__2026_Pricelist_Sample.xlsx"
+    _save(wb, path)
+    result = merge_builder_files([path], builder_name="Rock Country Furniture", multiplier=2.7)
+    items = {row.cells[0]: row.cells for row in _wide(result.rows)}
+    assert items["GLX-K"][-1] == f"${retail_from_amount(OAK + FINISH, 2.7):,}"
 
 
 def test_rainbow_pack_is_older_than_the_live_list_and_publishes_nothing(tmp_path):
     wb = Workbook()
     ws = wb.active
-    ws.title = "Quiet Night"
-    ws["A1"] = "prices effective January 1st 2026"
+    ws.title = "Sample Night"
+    ws["A1"] = "sample note for the skip path"
     path = tmp_path / "rainbow-bedding__RB_2026_Pricelist_0726.xlsx"
     _save(wb, path)
     incoming = infer_for_viztech_files([path])
@@ -381,6 +457,135 @@ def _pack_cells(root: Path) -> set[str]:
     return cells
 
 
+def _positive_cell(row: list, index: int) -> bool:
+    if index >= len(row):
+        return False
+    cell = row[index]
+    return isinstance(cell, (int, float)) and not isinstance(cell, bool) and cell > 0
+
+
+def _size_from_row(row: list) -> str:
+    text = str(row[1] or "").casefold() if len(row) > 1 else ""
+    if "king" in text:
+        return "king"
+    return ""
+
+
+def _labels_above_item(path: Path) -> set[str]:
+    from openpyxl import load_workbook
+
+    found: set[str] = set()
+    wb = load_workbook(path, data_only=False)
+    try:
+        for name in wb.sheetnames:
+            ws = wb[name]
+            for cells in ws.iter_rows(min_row=2, max_row=min(ws.max_row or 1, 80), max_col=10):
+                if not any(
+                    isinstance(cell.value, str) and cell.value.strip().casefold().replace(" ", "") == "item#"
+                    for cell in cells
+                ):
+                    continue
+                if cells[0].column != 1:
+                    continue
+                above = list(
+                    ws.iter_rows(
+                        min_row=cells[0].row - 1,
+                        max_row=cells[0].row - 1,
+                        max_col=cells[-1].column,
+                    )
+                )[0]
+                code = above[0].value if above else ""
+                desc = above[1].value if len(above) > 1 else ""
+                blob = f"{code or ''} {desc or ''}".casefold()
+                if "wood species" not in blob and str(desc or "").strip():
+                    continue
+                for cell, item_cell in zip(above, cells):
+                    item_text = item_cell.value.strip() if isinstance(item_cell.value, str) else ""
+                    if item_text.casefold() != "price":
+                        continue
+                    text = cell.value.strip() if isinstance(cell.value, str) else ""
+                    if (
+                        not text
+                        or text.startswith("=")
+                        or text.casefold() in {"price", "item#", "item #", "description"}
+                        or len(text) >= 48
+                        or "$" in text
+                        or customer_text(text, 2.7) != text
+                    ):
+                        continue
+                    has_amount = False
+                    for offset in range(1, 16):
+                        value = ws.cell(cells[0].row + offset, cell.column).value
+                        if isinstance(value, str) and value.strip().casefold().replace(" ", "") == "item#":
+                            break
+                        if _resolve_amount(ws, value) is not None:
+                            has_amount = True
+                            break
+                    if has_amount:
+                        found.add(text)
+    finally:
+        wb.close()
+    return found
+
+
+def _assert_pack_layout(cells: set[str], prestige, expected: dict) -> None:
+    notes = [cell for cell in cells if "specify if you want" in cell.casefold()]
+    assert notes
+    for note in notes:
+        folded = note.casefold()
+        assert any(
+            folded in " ".join(row.cells).casefold() and row.kind == RowKind.WIDE for row in prestige.rows
+        )
+        assert not any(row.cells and row.cells[0].casefold() == folded for row in prestige.rows)
+    assert not any(
+        cell.endswith("Only.") or cell.endswith("only.") for row in prestige.rows for cell in row.cells
+    )
+    quad = merge_builder_files(expected["Quad M Rustics"][1], builder_name="Quad M Rustics", multiplier=2.7)
+    quad_blob = "\n".join(" ".join(row.cells) for row in quad.rows)
+    species = sum(
+        1 for row in quad.rows if row.cells and row.cells[0].casefold().startswith("wood species")
+    )
+    assert species == 11
+    optional = next(cell for cell in cells if "optional lights" in cell.casefold())
+    assert any(optional in " ".join(row.cells) and "$" in " ".join(row.cells) for row in quad.rows)
+    antlers = [
+        cell
+        for cell in cells
+        if "antler" in cell.casefold() and "lamp" in cell.casefold() and len(cell) <= 20
+    ]
+    assert antlers
+    assert any(cell.casefold() in quad_blob.casefold() for cell in antlers)
+    assert any(re.search(r"\$[\d,]+ - \$[\d,]+", " ".join(row.cells)) for row in quad.rows)
+    burls = [
+        cell
+        for cell in cells
+        if "burl" in cell.casefold() and "table" in cell.casefold() and len(cell) <= 30
+    ]
+    assert burls
+    assert all(cell.casefold() not in quad_blob.casefold() for cell in burls)
+    labels = _labels_above_item(expected["Quad M Rustics"][1][0])
+    assert labels
+    for label in labels:
+        assert label in quad_blob
+    quality = merge_builder_files(
+        expected["Quality Fabrications"][1], builder_name="Quality Fabrications", multiplier=2.7
+    )
+    quality_blob = "\n".join(" ".join(row.cells) for row in quality.rows)
+    derivations = [cell for cell in cells if re.search(r"\buse\b.+\bprices?\b", cell, re.I) and len(cell) <= 80]
+    assert derivations
+    for note in derivations:
+        assert note.casefold() not in quality_blob.casefold()
+    assert "Add, Add" not in quality_blob
+    series = [cell for cell in cells if re.search(r"\b(?:2025|2026|4575)\s+series\b", cell, re.I)]
+    assert series
+    for title in series:
+        match = re.search(r"(?:2025|2026|4575)\s+series", title, re.I)
+        assert match
+        assert match.group(0).casefold() in quality_blob.casefold()
+    headers = [row.cells for row in quality.rows if row.kind == RowKind.WIDE and row.cells[:1] == ["Description"]]
+    assert any(header[:4] == ["Description", "D", "W", "H"] and "Yardage" in header for header in headers)
+
+
 def test_pack_literals_do_not_match_workbook_cells():
     root = _pack_dir()
     if root is None:
@@ -397,6 +602,41 @@ def test_pack_literals_do_not_match_workbook_cells():
             decimals.update(re.findall(r"\d+\.\d+", node.value))
     leaked = sorted(token for token in decimals if token in cells or str(Decimal(token)) in cells)
     assert leaked == []
+    structural = {
+        "MARKUP",
+        "Markup",
+        "Item #",
+        "ITEM#",
+        "Size",
+        "DESCRIPTION",
+        "Description",
+        "Dimensions",
+        "Item",
+        "PRICE",
+        "Price",
+        "price",
+        "description",
+        "King",
+        "Queen",
+        "KING",
+        "QUEEN",
+        "W",
+        "L",
+        "H",
+        "D",
+    }
+    copied = sorted(
+        {
+            node.value.strip()
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value.strip() in cells
+            and node.value.strip() not in structural
+            and len(node.value.strip()) >= 4
+        }
+    )
+    assert copied == []
 
 
 def test_pack_basis_dates_and_rainbow_skip():
@@ -419,14 +659,45 @@ def test_pack_basis_dates_and_rainbow_skip():
     assert allow is False
     assert "2026-07-01" in reason
     assert "2027-01-01" in reason
-    rock = merge_builder_files(expected["Rock Country Furniture"][1], builder_name="Rock Country Furniture", multiplier=2.7)
+    rock_files = expected["Rock Country Furniture"][1]
+    priced_titles = [
+        _rock_title(path)
+        for path in sorted(rock_files, key=lambda item: item.name)
+        if _finish_map(_rock_finish_rows(_rock_entries(path)))
+    ]
+    rock = merge_builder_files(rock_files, builder_name="Rock Country Furniture", multiplier=2.7)
     sections = [row.cells[0] for row in rock.rows if row.kind == RowKind.SECTION]
-    assert sections == ["Yukon", "Legacy", "Beaumont", "Mobile Murphy's", "Youth", "Edgewood"]
+    assert sections[0] == priced_titles[0]
+    assert len(priced_titles) == 1
+    unpublished = [
+        _rock_title(path)
+        for path in rock_files
+        if not _finish_map(_rock_finish_rows(_rock_entries(path)))
+    ]
+    assert unpublished
+    assert not any(title in sections for title in unpublished)
     assert sum("unfinished only" in warning for warning in rock.warnings) == 5
     blob = " ".join(cell for row in rock.rows for cell in row.cells)
-    assert not re.search(r"wholesale|dealer|cost|unfinished|approx|contact|call for", blob, re.I)
+    assert "No finished prices are listed" not in blob
+    assert not re.search(r"wholesale|dealer|cost|unfinished|approx|contact|call for|markup", blob, re.I)
+    murphy = next(path for path in rock_files if _finish_map(_rock_finish_rows(_rock_entries(path))))
+    entries = _rock_entries(murphy)
+    finish = _finish_map(_rock_finish_rows(entries))
+    hidden_finish = _finish_map(_rock_base_rows(entries))
+    assert finish["king"] != hidden_finish["king"]
+    base = next(
+        Decimal(str(row[3]))
+        for row in _rock_base_rows(entries)
+        if row and isinstance(row[0], str) and _size_from_row(row) == "king" and _positive_cell(row, 3)
+    )
+    published = next(row.cells[3] for row in rock.rows if row.kind == RowKind.WIDE and row.cells[3].startswith("$"))
+    assert published == f"${retail_from_amount(base + finish['king'], 2.7):,}"
+    assert published != f"${retail_from_amount(base + hidden_finish['king'], 2.7):,}"
+    cells = _pack_cells(root)
     prestige = merge_builder_files(expected["Prestige Furniture"][1], builder_name="Prestige Furniture", multiplier=2.7)
     headers = " ".join(
         " ".join(row.cells) for row in prestige.rows if row.kind == RowKind.WIDE and row.cells[:1] == ["Item"]
     )
-    assert "Rustic Walnut" in headers
+    walnuts = [cell for cell in cells if "walnut" in cell.casefold() and len(cell) < 24]
+    assert any(cell in headers for cell in walnuts)
+    _assert_pack_layout(cells, prestige, expected)

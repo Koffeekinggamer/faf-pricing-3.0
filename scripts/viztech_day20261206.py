@@ -84,6 +84,19 @@ _COST_PERCENT_RE = re.compile(
     r"\badd\s+(\d+(?:\.\d+)?)\s*%\s+to\s+(?:the\s+)?(?:standard\s+)?costs?\b",
     re.I,
 )
+_WOOD_DERIVE_LINE_RE = re.compile(
+    r"^[A-Za-z][A-Za-z &'./-]{0,40}\buse\b.+\bprices?\b",
+    re.I,
+)
+_WOOD_DERIVE_CLAUSE_RE = re.compile(
+    r"\s*[-–—:]?\s*\buse\b.{0,80}\bprices?\b\.?",
+    re.I,
+)
+_ONLY_PERIOD_RE = re.compile(r"(\b[Oo]nly)\.$")
+_ESTIMATE_RANGE_RE = re.compile(r"\$\s*\d[\d,]*(?:\.\d+)?\s*[-–]\s*\$\s*\d")
+_YARD_RE = re.compile(r"\d\s*(?:yd|yds|yards?)\b", re.I)
+_SPAN_UNIT_RE = re.compile(r"add(?:\s+per\s+[\w/]+)?", re.I)
+_DIM_TEXT_RE = re.compile(r"\d|\"|'|½|¼|¾|⅓|⅔|⅛")
 _FORBIDDEN_LINE_RE = re.compile(r"\b(?:password|https?://|www\.)|\bviztech\b", re.I)
 _PRICE_LIST_LINE_RE = re.compile(
     r"price\s*list|prices?\s+effective|table\s+of\s+contents",
@@ -97,7 +110,6 @@ _DIM_RE = re.compile(r"\d")
 _ONE = Decimal("1")
 _ZERO = Decimal("0")
 _FACTOR_DUST = Decimal("0.0000001")
-_UNFINISHED_SECTION = "No finished prices are listed for this collection."
 _FINISH_INCLUDED = "Category 1 finish included."
 
 
@@ -184,11 +196,35 @@ def _is_street_text(text: str) -> bool:
     return bool(STREET_LINE_RE.search(text or ""))
 
 
+def _strip_wood_derivation(text: str) -> str:
+    """Drop notes that price one wood from another. Keep the rest of a sentence."""
+    compact = re.sub(r"\s+", " ", text).strip()
+    if not compact:
+        return ""
+    if _WOOD_DERIVE_LINE_RE.match(compact) and len(compact) <= 80:
+        return ""
+    return _WOOD_DERIVE_CLAUSE_RE.sub("", compact).strip(" -–—")
+
+
+def _retail_dollars_in_text(text: str, multiplier: float) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        whole = match.group(1).replace(",", "")
+        cents = match.group(2)
+        amount = Decimal(whole) if not cents else Decimal(f"{whole}.{cents}")
+        if amount <= 0:
+            return match.group(0)
+        return f"${retail_from_amount(amount, multiplier):,}"
+
+    retailed = DOLLAR_RE.sub(_repl, text)
+    return re.sub(r"(\d)\s*-\s*(\$)", r"\1 - \2", retailed)
+
+
 def customer_text(text: str, multiplier: float) -> str:
     """Retail wording. Drops dealer, contact, and unfinished-only language."""
     if not text or not str(text).strip():
         return ""
     raw = _plain(str(text))
+    raw = _strip_wood_derivation(raw)
     if not raw or _PRICE_LIST_LINE_RE.search(raw):
         return ""
     if re.search(r"wholesale|\bdealers?\b|call\s+for|\bcontact\b|\bfax\b", raw, re.I):
@@ -232,6 +268,7 @@ def customer_text(text: str, multiplier: float) -> str:
 
     cleaned = DOLLAR_RE.sub(_repl, cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
+    cleaned = _ONLY_PERIOD_RE.sub(r"\1", cleaned)
     if not cleaned:
         return ""
     assert_no_approx(cleaned)
@@ -632,8 +669,24 @@ def _parse_prestige_sheet(ws, sheet_name: str, multiplier: float, seen: set[str]
             continue
         if any(_ITEM_HDR_RE.match(text) for text in texts):
             continue
+        note = texts[0]
+        if re.search(r"\bspecify if you want\b", note, re.I):
+            attached = customer_text(note, multiplier)
+            if (
+                attached
+                and out
+                and out[-1].kind == RowKind.WIDE
+                and out[-1].cells
+                and out[-1].cells[0] not in {"Item", "Description"}
+            ):
+                desc_at = 1 if len(out[-1].cells) > 1 else 0
+                current = out[-1].cells[desc_at]
+                if attached.casefold() not in current.casefold():
+                    lead = attached[0].lower() + attached[1:]
+                    out[-1].cells[desc_at] = f"{current} ({lead})"
+            continue
         before = len(out)
-        _emit_note(out, texts[0], multiplier, seen)
+        _emit_note(out, note, multiplier, seen)
         if len(out) > before:
             header_open = False
     if not any(row.kind == RowKind.WIDE for row in out):
@@ -680,6 +733,14 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
     def _row_values(excel_row: int) -> list:
         return [ws.cell(excel_row, col).value for col in range(1, max_col + 1)]
 
+    def _emit_local(text: str) -> None:
+        bit = customer_text(text, multiplier)
+        if not bit:
+            return
+        if out and out[-1].cells == [bit]:
+            return
+        out.append(_subhead_or_prose(bit))
+
     def _flush() -> None:
         nonlocal block
         if not block or header is None:
@@ -704,13 +765,27 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             out.append(ProcessedRow(RowKind.WIDE, cells))
         block = []
 
+    def _label_row(values: list) -> bool:
+        code = _as_text(values[0]) if values else ""
+        desc = _as_text(values[1]) if len(values) > 1 else ""
+        if "wood species" in f"{code} {desc}".casefold():
+            return True
+        # A note such as "Bench Footboard / no extra charge" is not a column title.
+        return not desc and not _CODE_RE.match(code)
+
     def _labels_from(rows: list[list], header_values: list) -> dict[int, str]:
         labels: dict[int, str] = {}
-        for values in rows + [header_values]:
+        usable = [row for row in rows if _label_row(row)]
+        for values in usable[-1:] + [header_values]:
             for index, value in enumerate(values):
                 label = _header_label(value)
                 folded = label.casefold()
-                if not label or folded in {"item", "item #", "item#", "description", "w", "l", "d", "h"}:
+                if (
+                    not label
+                    or folded in {"item", "item #", "item#", "description", "w", "l", "d", "h"}
+                    or folded == "price"
+                ):
+                    # A specific name above the grid wins over a generic PRICE cell.
                     if folded == "price" and index not in labels:
                         labels[index] = "Price"
                     continue
@@ -718,11 +793,72 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
                     labels[index] = label
         return labels
 
+    mode = ""
+    antler_header: list[tuple[int, str]] = []
+    antler_open = False
+
+    def _heading(text: str) -> str:
+        folded = text.casefold()
+        if "burl" in folded and "table" in folded:
+            return "burl"
+        if "antler" in folded and "lamp" in folded:
+            return "antler"
+        return ""
+
+    def _emit_antler_row(values: list) -> None:
+        nonlocal antler_open
+        labels = [label for index, label in antler_header if index > 0]
+        if not antler_open:
+            out.append(ProcessedRow(RowKind.WIDE, ["Description", *labels]))
+            antler_open = True
+        cells = [customer_text(_as_text(values[0]) if values else "", multiplier) or _plain(_as_text(values[0]))]
+        for index, _label in antler_header:
+            if index == 0:
+                continue
+            raw = _as_text(values[index]) if index < len(values) else ""
+            cells.append(_retail_dollars_in_text(raw, multiplier) if raw else "")
+        if any(cell for cell in cells[1:]):
+            out.append(ProcessedRow(RowKind.WIDE, cells))
+
     for excel_row in range(1, (ws.max_row or 0) + 1):
         values = _row_values(excel_row)
         code = _as_text(values[0]) if values else ""
+        title = code.strip()
+        section = _heading(title) if title and not _CODE_RE.match(code) else ""
+        if section:
+            _flush()
+            mode = section
+            antler_header = []
+            antler_open = False
+            if section == "antler":
+                _emit_local(title)
+            continue
+        if mode == "burl":
+            # Estimate ranges are not finished prices.
+            continue
+        if mode == "antler":
+            blob = " ".join(_as_text(value) for value in values if _as_text(value))
+            if not blob:
+                continue
+            if "$" not in blob and not any(_resolve_amount(ws, value) for value in values):
+                found = [
+                    (index, _plain(_as_text(value)))
+                    for index, value in enumerate(values)
+                    if _plain(_as_text(value))
+                ]
+                if found and not antler_header:
+                    antler_header = found
+                    continue
+                bit = customer_text(blob, multiplier)
+                if bit:
+                    _emit_local(bit)
+                continue
+            if antler_header and "$" in blob:
+                _emit_antler_row(values)
+                continue
         if _ITEM_HDR_RE.match(code):
             _flush()
+            mode = ""
             dim_cols = [
                 index
                 for index, value in enumerate(values)
@@ -762,19 +898,55 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             text = _as_text(values[index])
             if text and not str(values[index]).startswith("=") and not _ITEM_HDR_RE.match(text):
                 note_bits.append(text)
+        resolved = [
+            amount
+            for value in values
+            if (amount := _resolve_amount(ws, value)) is not None
+        ]
+        if len(resolved) == 1 and note_bits:
+            label = customer_text(" ".join(note_bits), multiplier)
+            if label:
+                out.append(
+                    ProcessedRow(RowKind.PROSE, [f"{label}: {_money(resolved[0], multiplier)}"])
+                )
+            continue
+        joined = " ".join(note_bits)
+        if joined and _ESTIMATE_RANGE_RE.search(joined):
+            continue
         if note_bits:
-            _emit_note(out, " ".join(note_bits), multiplier, seen)
+            _emit_local(joined)
         pending.append(values)
     _flush()
+    del seen
     return out
 
 
 def _quality_header_row(values: list) -> bool:
-    labels = [_header_label(value).casefold() for value in values[:12]]
-    if any(label in {"d", "w", "h"} for label in labels):
-        return True
-    blob = " ".join(labels)
-    return any(token in blob for token in ("red oak", "yardage", "any wood", "upcharge"))
+    """A column-header row. Long sentences in column A are notes, not headers."""
+    for index, value in enumerate(values[:12]):
+        if index == 0:
+            continue
+        label = _header_label(value)
+        if not label or len(label) > 80:
+            continue
+        folded = label.casefold()
+        if folded in {"d", "w", "h", "price", "size"}:
+            return True
+        if any(token in folded for token in ("red oak", "yardage", "any wood", "upcharge")):
+            return True
+    return False
+
+
+def _quality_header_has_dims(values: list) -> bool:
+    return any(_header_label(value).casefold() in {"d", "w", "h"} for value in values[:12])
+
+
+def _looks_dim(text: str) -> bool:
+    return bool(text) and bool(_DIM_TEXT_RE.search(text))
+
+
+def _looks_yard(text: str) -> bool:
+    return bool(_YARD_RE.search(text or ""))
 
 
 def _parse_quality(path: Path, multiplier: float) -> list[ProcessedRow]:
@@ -794,41 +966,143 @@ def _parse_quality(path: Path, multiplier: float) -> list[ProcessedRow]:
         wb.close()
 
 
+def _quality_banners(ws) -> set[int]:
+    banners: set[int] = set()
+    for merged in ws.merged_cells.ranges:
+        if merged.min_col == 1 and merged.max_col >= 4:
+            banners.add(merged.min_row)
+    return banners
+
+
+def _pane_bits(ws, excel_row: int, cols: range) -> tuple[list[str], Decimal | None]:
+    texts: list[str] = []
+    amount: Decimal | None = None
+    for col in cols:
+        value = ws.cell(excel_row, col).value
+        resolved = _resolve_amount(ws, value)
+        if resolved is not None and amount is None:
+            amount = resolved
+            continue
+        text = _as_text(value)
+        if not text or str(value).startswith("="):
+            continue
+        if text.casefold() in {"n/a", "na"}:
+            continue
+        texts.append(text)
+    return texts, amount
+
+
+def _is_quality_span(ws, excel_row: int) -> bool:
+    """Description in A, unit in D, price in E. One record, not two columns."""
+    description = _as_text(ws.cell(excel_row, 1).value)
+    if not description or _as_text(ws.cell(excel_row, 2).value) or _as_text(ws.cell(excel_row, 3).value):
+        return False
+    unit = _as_text(ws.cell(excel_row, 4).value)
+    amount = _resolve_amount(ws, ws.cell(excel_row, 5).value)
+    return amount is not None and bool(_SPAN_UNIT_RE.fullmatch(unit.strip()))
+
+
+def _coalesce_continuations(lines: list[str]) -> list[str]:
+    joined: list[str] = []
+    for line in lines:
+        text = re.sub(r"\s+", " ", line).strip()
+        if not text:
+            continue
+        if joined and not re.search(r"[.!?]$", joined[-1]) and (
+            text[:1].islower() or text.casefold().startswith("a ")
+        ):
+            joined[-1] = f"{joined[-1]} {text}".strip()
+        else:
+            joined.append(text)
+    return joined
+
+
+def _append_quality_line(out: list[ProcessedRow], text: str, multiplier: float, seen: set[str]) -> None:
+    del seen
+    bit = customer_text(text, multiplier)
+    if not bit:
+        return
+    if bit.casefold() in {"barnwood", "other wood species"}:
+        return
+    if out and " ".join(out[-1].cells).casefold() == bit.casefold():
+        return
+    out.append(_subhead_or_prose(bit))
+
+
 def _parse_quality_options(ws, multiplier: float, seen: set[str]) -> list[ProcessedRow]:
+    """Read each customization column top to bottom, then the other column.
+
+    Rows that put the description on the left and the price on the right stay
+    one line. Continuation rows are joined before wording is cleaned.
+    """
     out: list[ProcessedRow] = [ProcessedRow(RowKind.SUBHEAD, ["Customization"])]
-    for excel_row in range(1, (ws.max_row or 0) + 1):
-        for start, end in ((1, 3), (4, 7)):
-            price_at = None
-            amount = None
-            for col in range(start, end + 1):
-                resolved = _resolve_amount(ws, ws.cell(excel_row, col).value)
-                if resolved is not None:
-                    price_at = col
-                    amount = resolved
-                    break
-            texts = []
-            for col in range(start, end + 1):
-                if col == price_at:
+    banners = _quality_banners(ws)
+    left_buf: list[tuple[str, Decimal | None]] = []
+    right_buf: list[tuple[str, Decimal | None]] = []
+    skip_left: set[int] = set()
+    skip_right: set[int] = set()
+    last = ws.max_row or 0
+
+    def _flush_columns() -> None:
+        for buf in (left_buf, right_buf):
+            pending_notes: list[str] = []
+
+            def _dump_notes() -> None:
+                for line in _coalesce_continuations(pending_notes):
+                    _append_quality_line(out, line, multiplier, seen)
+                pending_notes.clear()
+
+            for text, amount in buf:
+                if amount is None:
+                    pending_notes.append(text)
                     continue
-                text = _as_text(ws.cell(excel_row, col).value)
-                if text and not str(ws.cell(excel_row, col).value).startswith("="):
-                    texts.append(text)
-            if amount is not None and price_at is not None:
-                label = customer_text(" ".join(texts), multiplier) or "Add"
-                unit = ""
-                nxt = _as_text(ws.cell(excel_row + 1, start).value) if excel_row < (ws.max_row or 0) else ""
-                if re.search(r"add\s+per", nxt, re.I) and not re.search(r"\bper\b", label, re.I):
-                    extra = customer_text(nxt, multiplier)
-                    if extra:
-                        label = f"{label}, {extra}"
+                _dump_notes()
+                label = customer_text(text, multiplier) or "Add"
                 line = f"{label}: {_money(amount, multiplier)}"
                 key = line.casefold()
                 if key not in seen:
                     seen.add(key)
                     out.append(ProcessedRow(RowKind.PROSE, [line]))
-                continue
-            if texts:
-                _emit_note(out, " ".join(texts), multiplier, seen)
+            _dump_notes()
+            buf.clear()
+
+    def _take(excel_row: int, cols: range, skip: set[int], buf: list[tuple[str, Decimal | None]]) -> None:
+        if excel_row in skip:
+            return
+        texts, amount = _pane_bits(ws, excel_row, cols)
+        if amount is not None and excel_row < last:
+            nxt_texts, nxt_amount = _pane_bits(ws, excel_row + 1, cols)
+            nxt = " ".join(nxt_texts)
+            if nxt_amount is None and re.match(r"add\s+per\b", nxt, re.I):
+                texts.append(nxt)
+                skip.add(excel_row + 1)
+        if amount is not None or texts:
+            buf.append((" ".join(texts), amount))
+
+    for excel_row in range(1, last + 1):
+        if _is_quality_span(ws, excel_row):
+            _flush_columns()
+            description = customer_text(_as_text(ws.cell(excel_row, 1).value), multiplier)
+            unit = re.sub(r"(?i)^add\b", "", _as_text(ws.cell(excel_row, 4).value)).strip()
+            amount = _resolve_amount(ws, ws.cell(excel_row, 5).value)
+            if description and amount is not None:
+                line = f"{description}: {_money(amount, multiplier)}"
+                if unit:
+                    line = f"{line} {unit}"
+                key = line.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    out.append(ProcessedRow(RowKind.PROSE, [line]))
+            continue
+        if excel_row in banners:
+            _flush_columns()
+            banner = _as_text(ws.cell(excel_row, 1).value)
+            if banner:
+                _append_quality_line(out, banner, multiplier, seen)
+            continue
+        _take(excel_row, range(1, 4), skip_left, left_buf)
+        _take(excel_row, range(4, 8), skip_right, right_buf)
+    _flush_columns()
     if not any(row.kind == RowKind.PROSE for row in out):
         return []
     return out
@@ -836,78 +1110,151 @@ def _parse_quality_options(ws, multiplier: float, seen: set[str]) -> list[Proces
 
 def _parse_quality_wholesale(ws, multiplier: float, seen: set[str]) -> list[ProcessedRow]:
     out: list[ProcessedRow] = []
-    header_open = False
-    price_cols: list[int] = []
+    labels: dict[int, str] = {}
     dim_cols: list[int] = []
+    price_cols: list[int] = []
     yard_cols: list[int] = []
-    labels: list[str] = []
+    named_price: set[int] = set()
+    named_dims: set[int] = set()
+    named_yards: set[int] = set()
+    buffer: list[dict] = []
 
-    def _open_header() -> None:
-        nonlocal header_open
-        if header_open:
+    def _flush_products() -> None:
+        nonlocal buffer
+        if not buffer:
+            return
+        dim_show = [
+            col
+            for col in dim_cols
+            if col in named_dims or any(_looks_dim(item["raw"].get(col, "")) for item in buffer)
+        ]
+        price_show = [
+            col
+            for col in price_cols
+            if col in named_price or any(item["amounts"].get(col) is not None for item in buffer)
+        ]
+        yard_show = [
+            col
+            for col in yard_cols
+            if col in named_yards or any(_looks_yard(item["raw"].get(col, "")) for item in buffer)
+        ]
+        if not yard_show:
+            for col in range(1, 12):
+                if col in dim_show or col in price_show:
+                    continue
+                if any(_looks_yard(item["raw"].get(col, "")) for item in buffer):
+                    yard_show.append(col)
+                    labels.setdefault(col, "Yardage")
+        dim_show.sort()
+        price_show.sort()
+        yard_show.sort()
+        if not price_show:
+            buffer = []
             return
         header = ["Description"]
-        if dim_cols:
-            header.extend(_header_label(ws.cell(header_excel, col + 1).value) or "Size" for col in dim_cols)
-        header.extend(labels)
-        if yard_cols:
+        header.extend(labels.get(col) or "Size" for col in dim_show)
+        header.extend(labels.get(col) or "Price" for col in price_show)
+        if yard_show:
             header.append("Yardage")
         out.append(ProcessedRow(RowKind.WIDE, header))
-        header_open = True
+        for item in buffer:
+            extras = list(item["extras"])
+            cells = [item["desc"]]
+            for col in dim_show:
+                raw = item["raw"].get(col, "")
+                if _looks_dim(raw) or raw in {"--", "—"}:
+                    cells.append(raw)
+                else:
+                    if raw and raw.casefold() not in {"add", "n/a", "na"}:
+                        extras.append(raw)
+                    cells.append("")
+            cells.extend(
+                _money(item["amounts"][col], multiplier) if item["amounts"].get(col) is not None else ""
+                for col in price_show
+            )
+            if yard_show:
+                cells.append(item["raw"].get(yard_show[0], ""))
+            for col, raw in item["raw"].items():
+                if col in dim_show or col in price_show or (yard_show and col == yard_show[0]):
+                    continue
+                if raw and re.fullmatch(r"per\s+[\w/]+", raw, re.I):
+                    extras.append(raw)
+            if extras:
+                extra = ", ".join(dict.fromkeys(extras))
+                cells[0] = f"{cells[0]}, {extra}" if cells[0] else extra
+            out.append(ProcessedRow(RowKind.WIDE, cells))
+        buffer = []
 
-    header_excel = 1
+    def _apply_header(values: list) -> None:
+        nonlocal dim_cols, price_cols, yard_cols, named_price, named_dims, named_yards
+        full = _quality_header_has_dims(values)
+        if full:
+            labels.clear()
+            dim_cols, price_cols, yard_cols = [], [], []
+        named_price, named_dims, named_yards = set(), set(), set()
+        for index, value in enumerate(values):
+            if index == 0:
+                continue
+            label = _header_label(value)
+            if not label:
+                continue
+            folded = label.casefold()
+            labels[index] = label
+            if folded in {"d", "w", "h"}:
+                if index not in dim_cols:
+                    dim_cols.append(index)
+                named_dims.add(index)
+                continue
+            if "yardage" in folded:
+                if index not in yard_cols:
+                    yard_cols.append(index)
+                named_yards.add(index)
+                continue
+            if index not in price_cols:
+                price_cols.append(index)
+            named_price.add(index)
+
     for excel_row in range(1, (ws.max_row or 0) + 1):
         values = [ws.cell(excel_row, col).value for col in range(1, 13)]
         if _quality_header_row(values):
-            header_excel = excel_row
-            dim_cols = [
-                index
-                for index, value in enumerate(values)
-                if _header_label(value).casefold() in {"d", "w", "h"}
-            ]
-            yard_cols = [
-                index
-                for index, value in enumerate(values)
-                if "yardage" in _header_label(value).casefold()
-            ]
-            price_cols = []
-            labels = []
-            for index, value in enumerate(values):
-                label = _header_label(value)
-                if index in dim_cols or index in yard_cols or index == 0 or not label:
-                    continue
-                if label.casefold() in {"d", "w", "h"}:
-                    continue
-                price_cols.append(index)
-                labels.append(label)
-            header_open = False
+            _flush_products()
+            _apply_header(values)
             name = _as_text(values[0])
             if name and "series" in name.casefold():
+                # A section title is drawn on the table, so it cannot sit alone at the bottom of a page.
+                bit = customer_text(name, multiplier)
+                if bit:
+                    out.append(ProcessedRow(RowKind.SECTION, [bit]))
+            elif name and len(name) > 8:
                 _emit_note(out, name, multiplier, seen)
             continue
-        amounts = [
-            _resolve_amount(ws, ws.cell(excel_row, col + 1).value) for col in price_cols
-        ]
+        amounts = {
+            col: _resolve_amount(ws, ws.cell(excel_row, col + 1).value) for col in price_cols
+        }
         second = _as_text(values[1]) if len(values) > 1 else ""
-        is_product = any(amount is not None for amount in amounts) and second.casefold() not in {
+        is_product = any(amount is not None for amount in amounts.values()) and second.casefold() not in {
             "add",
             "n/a",
             "na",
         }
         if is_product:
-            _open_header()
-            cells = [customer_text(_as_text(values[0]), multiplier)]
-            for col in dim_cols:
-                cells.append(_plain(_as_text(values[col]) if col < len(values) else ""))
-            cells.extend(_money(amount, multiplier) if amount is not None else "" for amount in amounts)
-            if yard_cols:
-                yard = _plain(_as_text(values[yard_cols[0]]) if yard_cols[0] < len(values) else "")
-                cells.append(yard)
-            out.append(ProcessedRow(RowKind.WIDE, cells))
+            raw = {
+                col: _plain(_as_text(values[col]) if col < len(values) else "")
+                for col in range(1, 12)
+            }
+            extras: list[str] = []
+            buffer.append(
+                {
+                    "desc": customer_text(_as_text(values[0]), multiplier),
+                    "raw": raw,
+                    "amounts": amounts,
+                    "extras": extras,
+                }
+            )
             continue
         if any(_resolve_amount(ws, ws.cell(excel_row, col).value) for col in range(1, 13)):
+            _flush_products()
             _emit_quality_options(out, ws, excel_row, multiplier, seen)
-            header_open = False
             continue
         texts = [
             _as_text(value)
@@ -916,10 +1263,15 @@ def _parse_quality_wholesale(ws, multiplier: float, seen: set[str]) -> list[Proc
         ]
         if not texts:
             continue
-        before = len(out)
-        _emit_note(out, texts[0] if len(texts) == 1 else " ".join(texts[:2]), multiplier, seen)
-        if len(out) > before:
-            header_open = False
+        _flush_products()
+        note = texts[0] if len(texts) == 1 else " ".join(texts[:2])
+        if "series" in note.casefold():
+            bit = customer_text(note, multiplier)
+            if bit:
+                out.append(ProcessedRow(RowKind.SECTION, [bit]))
+        else:
+            _emit_note(out, note, multiplier, seen)
+    _flush_products()
     return out
 
 
@@ -991,20 +1343,65 @@ def _size_key(text: str) -> str | None:
     return None
 
 
-def _rock_product_rows(path: Path) -> list[list]:
-    sheets = _workbook_matrices(path)
-    name = next(sheet for sheet in sheets if "markup" not in sheet.casefold())
-    return sheets[name]
+def _rock_entries(path: Path) -> list[tuple[str, bool, list[list]]]:
+    """(sheet name, visible, rows). xlrd visibility 0 is the shown sheet."""
+    if path.suffix.lower() == ".xlsx":
+        wb = openpyxl.load_workbook(path, data_only=True)
+        try:
+            entries: list[tuple[str, bool, list[list]]] = []
+            for name in wb.sheetnames:
+                ws = wb[name]
+                rows = [[cell.value for cell in row] for row in ws.iter_rows()]
+                entries.append((name, ws.sheet_state == "visible", rows))
+            return entries
+        finally:
+            wb.close()
+    import xlrd
+
+    book = xlrd.open_workbook(str(path), formatting_info=True)
+    try:
+        entries = []
+        for sheet in book._sheet_list:
+            rows = []
+            for r in range(sheet.nrows):
+                row = []
+                for c in range(sheet.ncols):
+                    cell = sheet.cell(r, c)
+                    if cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                        row.append(None)
+                    else:
+                        row.append(cell.value)
+                rows.append(row)
+            entries.append((sheet.name, sheet.visibility == 0, rows))
+        return entries
+    finally:
+        book.release_resources()
+
+
+def _rock_finish_rows(entries: list[tuple[str, bool, list[list]]]) -> list[list]:
+    """Finishing estimates from the visible Markup sheet."""
+    markup = [entry for entry in entries if "markup" in entry[0].casefold()]
+    visible = [entry for entry in markup if entry[1]]
+    chosen = visible[0] if visible else (markup[0] if markup else None)
+    return chosen[2] if chosen else []
+
+
+def _rock_base_rows(entries: list[tuple[str, bool, list[list]]]) -> list[list]:
+    """Unfinished grid. The hidden plain sheet has one wood block, not the markup copy."""
+    plain = [entry for entry in entries if "markup" not in entry[0].casefold()]
+    hidden = [entry for entry in plain if not entry[1]]
+    chosen = hidden[0] if hidden else (plain[0] if plain else None)
+    return chosen[2] if chosen else []
 
 
 def _parse_rock(path: Path, multiplier: float) -> list[ProcessedRow]:
     if detect_basis(path, "Rock Country Furniture") != "wholesale":
         return []
-    rows = _rock_product_rows(path)
-    finish = _finish_map(rows)
+    entries = _rock_entries(path)
+    finish = _finish_map(_rock_finish_rows(entries))
     if not finish:
-        return [ProcessedRow(RowKind.PROSE, [_UNFINISHED_SECTION])]
-    return _parse_rock_matrix(rows, multiplier, finish)
+        return []
+    return _parse_rock_matrix(_rock_base_rows(entries), multiplier, finish)
 
 
 def _parse_rock_matrix(rows: list[list], multiplier: float, finish: dict[str, Decimal]) -> list[ProcessedRow]:
@@ -1088,9 +1485,17 @@ def _parse_rock_matrix(rows: list[list], multiplier: float, finish: dict[str, De
                 labels = _labels_from(band)
                 band = []
                 header_open = False
-            before = len(out)
-            _emit_note(out, code, multiplier, seen)
-            if len(out) > before:
+            bit = customer_text(code, multiplier)
+            if bit:
+                row = _subhead_or_prose(bit)
+                key = bit.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    # Collection titles are drawn on the following table.
+                    if row.kind == RowKind.SUBHEAD:
+                        out.append(ProcessedRow(RowKind.SECTION, [bit]))
+                    else:
+                        out.append(row)
                 header_open = False
     if not any(row.kind == RowKind.WIDE for row in out):
         return []
@@ -1147,10 +1552,13 @@ def merge_builder_files(
             warnings.append(f"{path.name}: {reason}")
             continue
         parsed = parser(path, multiplier)
-        if key == "rock country furniture" and parsed == [ProcessedRow(RowKind.PROSE, [_UNFINISHED_SECTION])]:
+        if key == "rock country furniture" and not any(
+            row.kind == RowKind.WIDE for row in parsed
+        ):
             warnings.append(
                 f"{_rock_title(path)}: unfinished only, no finish upcharge, not published"
             )
+            continue
         if not parsed:
             warnings.append(f"No rows from {path.name}")
             continue
