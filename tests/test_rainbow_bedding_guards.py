@@ -47,7 +47,9 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-    "pdf_table_layout.py": "91f2dbd348a836da236452dd15b3dded7c32491dbff3011fba05d6fa634fbcde",
+    # Re-pinned for day20261207: a landscape table does not add a trailing
+    # spacer, which was opening a blank page before the next page break.
+    "pdf_table_layout.py": "8da2374908c8f9bf8f3e821e6df218c92f76eed46b3348a14c7f177ec3c6d161",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of

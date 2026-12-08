@@ -90,6 +90,11 @@ _BASE_FORMULA_RE = re.compile(
     r"^=ROUNDUP\(\((\$?[A-Z]+\$?\d+)\+\1\*F\),0\)$",
     re.I,
 )
+# Finish amount with no stain factor, as on an options row.
+_MARKUP_ROUND_RE = re.compile(
+    r"^=ROUNDUP\(\((\$?[A-Z]+\$?\d+)\+\1\*M\),0\)$",
+    re.I,
+)
 _SUM_RE = re.compile(r"^=(\$?[A-Z]+\$?\d+)\+(\$?[A-Z]+\$?\d+)$", re.I)
 _EFC_RE = re.compile(
     r"^=IF\(EFC=TRUE,\(ROUNDUP\(\((?P<base>\$?[A-Z]+\$?\d+)\+(?P=base)\*F\)\+(?P<finish>.+),0\)\),\((?P=base)\+(?P=base)\*F\)\)$",
@@ -98,13 +103,18 @@ _EFC_RE = re.compile(
 _CROSS_RE = re.compile(r"^='([^']+)'!(\$?[A-Z]+\$?\d+)$", re.I)
 _CELL_REF_RE = re.compile(r"^\(?(\$?[A-Z]+\$?\d+)\)?$", re.I)
 _INLINE_FINISH_RE = re.compile(r"^\(?(\$?[A-Z]+\$?\d+)\+\1\*M\)?$", re.I)
-_NAME_RE = re.compile(r"^=([A-Za-z_][A-Za-z0-9_]*)$")
+# ``=+TwoThreeNS`` is a named finish. The leading plus is not a price.
+_NAME_RE = re.compile(r"^=\+?([A-Za-z_][A-Za-z0-9_]*)$")
 _LOCAL_MULT_RE = re.compile(
     r"^=(?P<cell>\$?[A-Z]+\$?\d+)\s*\*\s*(?:Control!\$D\$2[36]|Mark_Up|options_markup)\s*$",
     re.I,
 )
 _LOCAL_ROUND_RE = re.compile(
     r"^=ROUND(?P<up>UP)?\(\s*(?P<cell>\$?[A-Z]+\$?\d+)\s*\*\s*(?:Control!\$D\$2[36]|Mark_Up|options_markup)\s*,\s*0\s*\)$",
+    re.I,
+)
+_VLOOKUP_TEXT_RE = re.compile(
+    r"^=VLOOKUP\(\s*\$?[A-Z]+\$?\d+\s*,\s*'Master in progress'!\$?A(?::\$?[A-Z]+)?\s*,\s*(\d+)\s*,\s*(?:0|FALSE)\s*\)$",
     re.I,
 )
 _VLOOKUP_MASTER_RE = re.compile(
@@ -277,6 +287,22 @@ def _code(value: object, *, priced_row: bool = False) -> str:
         and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ./_+-]{0,24}", text)
     ):
         return re.sub(r"\s+", " ", text).strip()
+    # ``VN Leg`` is an item code. A short token with a space is not a sentence.
+    if (
+        " " in text
+        and text.count(" ") <= 2
+        and len(text) <= 20
+        and ":" not in text
+        and folded not in _NOT_CODE
+        and not re.search(
+            r"\b(?:add|with|for|the|and|bed|drawer|option|options|collection|charge|base)\b",
+            text,
+            re.I,
+        )
+        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+-]{0,20}", text)
+        and any(len(tok) <= 3 or any(ch.isdigit() for ch in tok) for tok in text.split())
+    ):
+        return re.sub(r"\s+", " ", text).strip()
     return ""
 
 
@@ -331,10 +357,10 @@ def infer_for_viztech_files(files: list[Path]) -> _date_cls | None:
     """Newest printed date or filename stamp.
 
     ``-0926`` and ``_0326`` are month stamps (September 1 and March 1).
-    A printed ``PRICES EFFECTIVE MARCH 16, 2026`` is newer than the month
-    stamp and wins. A bare catalog year is not a day. A hidden letter from
-    an older list is not the current list. A month stamp whose year
-    disagrees with the catalog year in the filename is not a day.
+    A printed prices-effective day is newer than the month stamp and wins.
+    A bare catalog year is not a day. A hidden letter from an older list is
+    not the current list. A month stamp whose year disagrees with the
+    catalog year in the filename is not a day.
     """
     found: list[_date_cls] = []
     for path in files:
@@ -420,10 +446,29 @@ def customer_text(text: str, multiplier: float) -> str:
     cleaned = strip_call_for_contact_phrases(cleaned)
     cleaned = re.sub(r"wholesale", "", cleaned, flags=re.I)
     cleaned = re.sub(r"dealers?", "", cleaned, flags=re.I)
-    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
+    cleaned = re.sub(r"\bcatalog\s+page\s+\d+\b", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"\s+to\s+finished\s+price\b", "", cleaned, flags=re.I)
+    had_wood_derivation = bool(
+        re.search(r"more than\s+.+?\blist price", cleaned, re.I)
+    )
+    cleaned = re.sub(
+        r"(?:\d+\s*%\s*)?more than\s+.+?\blist price(?:\s*\([^)]*\))?",
+        "",
+        cleaned,
+        flags=re.I,
+    )
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;|/-")
     if not cleaned or is_dealer_terms_text(cleaned):
         return ""
     if re.search(r"call\s+for|wholesale|dealer|\bcontact\b|\bfax\b", cleaned, re.I):
+        return ""
+    if re.search(
+        r"on\s+1st\s+column\s+price|furniture\s+fast|\blead\s+time\b|custom\s+stain\s+match",
+        cleaned,
+        re.I,
+    ):
+        return ""
+    if had_wood_derivation and not re.search(r"[,/]", cleaned):
         return ""
 
     def _repl(match: re.Match[str]) -> str:
@@ -758,20 +803,62 @@ def _finish_of(ws, coord: str, names: dict[str, Decimal]) -> Decimal:
     return _round_up((base + base * markup) * stain)
 
 
-def _independent_base(ws, coord: str, names: dict[str, Decimal]) -> Decimal | object | None:
+def _row_number(coord: str) -> int | None:
+    match = re.search(r"(\d+)$", coord.replace("$", ""))
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def _col_letters(coord: str) -> str:
+    match = re.match(r"\$?([A-Z]+)", coord.replace("$", ""))
+    return match.group(1) if match else ""
+
+
+def _cached_amount(cache_ws, coord: str) -> Decimal | None:
+    """Vendor-stored result of a formula. Never a factor we apply ourselves."""
+    if cache_ws is None:
+        return None
+    value = _cell(cache_ws, coord)
+    if isinstance(value, str) or not _positive(value):
+        return None
+    return Decimal(str(value))
+
+
+def _independent_base(
+    ws, coord: str, names: dict[str, Decimal], cache_ws=None
+) -> Decimal | object | None:
     amount = _named_amount(ws, coord, names, set())
     if amount is not None:
         return amount
     value = _cell(ws, coord)
     if isinstance(value, str) and _FACTOR_RE.match(_compact_formula(value)):
+        cached = _cached_amount(cache_ws, coord)
+        if cached is not None:
+            return cached
         return _DERIVED
     return None
 
 
-def _finish_expr(ws, expr: str, names: dict[str, Decimal]) -> Decimal:
+def _own_finish(ws, names: dict[str, Decimal], own_row: int | None, column: str = "L") -> Decimal:
+    if not own_row or not column:
+        return Decimal("0")
+    return _finish_of(ws, f"{column}{own_row}", names)
+
+
+def _finish_expr(
+    ws, expr: str, names: dict[str, Decimal], own_row: int | None = None
+) -> Decimal:
+    if "#REF" in expr.upper():
+        # The vendor formula lost its finish term. The row's own L finish remains.
+        return _own_finish(ws, names, own_row, "L")
     cell_ref = _CELL_REF_RE.match(expr)
     if cell_ref:
-        coord = cell_ref.group(1)
+        coord = cell_ref.group(1).replace("$", "")
+        ref_row = _row_number(coord)
+        # A finish cell on a different row is a copied formula, not this item's finish.
+        if own_row and ref_row and ref_row != own_row:
+            coord = f"{_col_letters(coord)}{own_row}"
         value = _cell(ws, coord)
         if _positive(value):
             return Decimal(str(value))
@@ -792,7 +879,12 @@ def _furniture_amount(base: Decimal, names: dict[str, Decimal]) -> Decimal:
 
 
 def _schrock_finished_pair(
-    ws, formula: str, names: dict[str, Decimal], wb=None, depth: int = 0
+    ws,
+    formula: str,
+    names: dict[str, Decimal],
+    wb=None,
+    depth: int = 0,
+    cache_ws=None,
 ) -> tuple[str, Decimal] | None:
     if depth > 4 or not isinstance(formula, str) or not formula.startswith("="):
         return None
@@ -804,28 +896,44 @@ def _schrock_finished_pair(
         if _positive(target):
             return cross.group(2), Decimal(str(target))
         if isinstance(target, str):
-            return _schrock_finished_pair(other, target, names, wb, depth + 1)
+            other_cache = None
+            if cache_ws is not None and cross.group(1) in getattr(cache_ws.parent, "sheetnames", []):
+                other_cache = cache_ws.parent[cross.group(1)]
+            return _schrock_finished_pair(
+                other, target, names, wb, depth + 1, cache_ws=other_cache
+            )
         return None
     priced = _EFC_RE.match(compact)
     if priced:
-        base = _independent_base(ws, priced.group("base"), names)
+        base = _independent_base(ws, priced.group("base"), names, cache_ws)
         if base is _DERIVED or not isinstance(base, Decimal):
             return None
-        finish = _finish_expr(ws, priced.group("finish"), names)
+        finish = _finish_expr(
+            ws, priced.group("finish"), names, own_row=_row_number(priced.group("base"))
+        )
         return priced.group("base"), _furniture_amount(base, names) + finish
     summed = _SUM_RE.match(compact)
     if summed:
-        left = _schrock_part(ws, summed.group(1), names, wb, depth)
-        right = _schrock_part(ws, summed.group(2), names, wb, depth)
+        left = _schrock_part(ws, summed.group(1), names, wb, depth, cache_ws)
+        right = _schrock_part(ws, summed.group(2), names, wb, depth, cache_ws)
         if left is None or right is None:
             return None
         return summed.group(1), left + right
     base_only = _BASE_FORMULA_RE.match(compact)
     if base_only:
-        base = _independent_base(ws, base_only.group(1), names)
+        base = _independent_base(ws, base_only.group(1), names, cache_ws)
         if base is _DERIVED or not isinstance(base, Decimal):
             return None
         return base_only.group(1), _furniture_amount(base, names)
+    marked = _MARKUP_ROUND_RE.match(compact)
+    if marked:
+        base = _named_amount(ws, marked.group(1), names, set())
+        if base is None:
+            return None
+        amount = _round_up(base * (_ONE + names.get("M", Decimal("0"))))
+        if amount <= 0:
+            return None
+        return marked.group(1), amount
     if _FINISH_FORMULA_RE.match(compact):
         amount = _finish_from_formula(ws, compact, names)
         if amount <= 0:
@@ -846,7 +954,9 @@ def _finish_from_formula(ws, compact: str, names: dict[str, Decimal]) -> Decimal
     return _round_up((base + base * markup) * stain)
 
 
-def _schrock_part(ws, coord: str, names: dict[str, Decimal], wb=None, depth: int = 0) -> Decimal | None:
+def _schrock_part(
+    ws, coord: str, names: dict[str, Decimal], wb=None, depth: int = 0, cache_ws=None
+) -> Decimal | None:
     value = _cell(ws, coord)
     if _positive(value):
         return Decimal(str(value))
@@ -857,11 +967,11 @@ def _schrock_part(ws, coord: str, names: dict[str, Decimal], wb=None, depth: int
         return _finish_of(ws, coord, names)
     if _BASE_FORMULA_RE.match(compact):
         match = _BASE_FORMULA_RE.match(compact)
-        base = _independent_base(ws, match.group(1), names)
+        base = _independent_base(ws, match.group(1), names, cache_ws)
         if not isinstance(base, Decimal):
             return None
         return _furniture_amount(base, names)
-    pair = _schrock_finished_pair(ws, value, names, wb, depth + 1)
+    pair = _schrock_finished_pair(ws, value, names, wb, depth + 1, cache_ws)
     if pair is None:
         return None
     return pair[1]
@@ -889,7 +999,9 @@ def _is_finished_price_label(label: str) -> bool:
     return bool(re.search(r"finished\s*price", label, re.I))
 
 
-def _parse_schrock_grid(ws, names: dict[str, Decimal], multiplier: float, wb=None) -> list[ProcessedRow]:
+def _parse_schrock_grid(
+    ws, names: dict[str, Decimal], multiplier: float, wb=None, cache_ws=None
+) -> list[ProcessedRow]:
     out: list[ProcessedRow] = []
     labels: dict[int, str] = {}
     header: list[str] | None = None
@@ -925,7 +1037,7 @@ def _parse_schrock_grid(ws, names: dict[str, Decimal], multiplier: float, wb=Non
                 value = values[index] if index < len(values) else None
                 if not isinstance(value, str) or not value.startswith("="):
                     continue
-                resolved = _schrock_finished_pair(ws, value, names, wb)
+                resolved = _schrock_finished_pair(ws, value, names, wb, cache_ws=cache_ws)
                 if resolved is None or resolved[1] <= 0:
                     continue
                 label = labels[index]
@@ -962,11 +1074,11 @@ def _parse_schrock_grid(ws, names: dict[str, Decimal], multiplier: float, wb=Non
                 item = code or desc or "Option"
                 out.append(ProcessedRow(RowKind.WIDE, [item, desc, dims, *shown]))
                 continue
-        _schrock_loose_notes(out, ws, values, names, multiplier, wb)
+        _schrock_loose_notes(out, ws, values, names, multiplier, wb, cache_ws)
     return out
 
 
-def _schrock_loose_notes(out, ws, values, names, multiplier, wb) -> None:
+def _schrock_loose_notes(out, ws, values, names, multiplier, wb, cache_ws=None) -> None:
     """Join adjacent note cells, and keep a blank gap between side-by-side columns."""
     has_formula = any(isinstance(value, str) and str(value).startswith("=") for value in values)
     run: list[str] = []
@@ -978,7 +1090,7 @@ def _schrock_loose_notes(out, ws, values, names, multiplier, wb) -> None:
 
     for value in values:
         if isinstance(value, str) and value.startswith("="):
-            pair = _schrock_finished_pair(ws, value, names, wb)
+            pair = _schrock_finished_pair(ws, value, names, wb, cache_ws=cache_ws)
             if pair is not None and pair[1] > 0:
                 run.append(f"${pair[1]}")
             continue
@@ -1000,6 +1112,11 @@ def _schrock_loose_notes(out, ws, values, names, multiplier, wb) -> None:
 
 def _parse_schrock(path: Path, multiplier: float) -> list[ProcessedRow]:
     wb = _load(path)
+    cache_wb = None
+    try:
+        cache_wb = openpyxl.load_workbook(path, data_only=True)
+    except Exception:
+        cache_wb = None
     try:
         names = _defined_numbers(wb)
         out: list[ProcessedRow] = []
@@ -1009,10 +1126,15 @@ def _parse_schrock(path: Path, multiplier: float) -> list[ProcessedRow]:
             actual = present.get(wanted.casefold())
             if not actual:
                 continue
+            cache_ws = None
+            if cache_wb is not None and actual in cache_wb.sheetnames:
+                cache_ws = cache_wb[actual]
             if wanted.casefold() == "customization":
                 block = _schrock_customization(wb[actual], names, multiplier, wb)
+            elif wanted.casefold() == "standard options":
+                block = _parse_schrock_standard(wb[actual], names, multiplier, wb, cache_ws)
             else:
-                block = _parse_schrock_grid(wb[actual], names, multiplier, wb)
+                block = _parse_schrock_grid(wb[actual], names, multiplier, wb, cache_ws)
             if not block:
                 continue
             if wanted.casefold() != "select series":
@@ -1021,30 +1143,294 @@ def _parse_schrock(path: Path, multiplier: float) -> list[ProcessedRow]:
         return out
     finally:
         wb.close()
+        if cache_wb is not None:
+            cache_wb.close()
+
+
+def _custom_charge(ws, values, names, wb) -> Decimal | None:
+    for value in values:
+        if isinstance(value, str) and value.startswith("="):
+            pair = _schrock_finished_pair(ws, value, names, wb)
+            if pair is not None and pair[1] > 0:
+                return pair[1]
+    return None
+
+
+def _custom_band(values, size_index: int, pct_index: int) -> str:
+    size = values[size_index] if size_index < len(values) else None
+    pct = values[pct_index] if pct_index < len(values) else None
+    bits: list[str] = []
+    size_text = _as_text(size)
+    if size_text and not size_text.startswith("="):
+        bits.append(size_text)
+    percent = _percent_number(pct)
+    if percent:
+        bits.append(percent)
+    return " ".join(bits)
 
 
 def _schrock_customization(ws, names: dict[str, Decimal], multiplier: float, wb=None) -> list[ProcessedRow]:
+    """Left-hand guidelines only. The sheet repeats them in a second print pane."""
     out: list[ProcessedRow] = []
-    max_col = min(ws.max_column or 1, 20)
-    for row in ws.iter_rows(max_col=max_col):
+    table: list[ProcessedRow] | None = None
+    bands_at: list[tuple[str, int, int]] = []
+
+    def flush() -> None:
+        nonlocal table
+        if table:
+            out.extend(table)
+            table = None
+
+    for row in ws.iter_rows(max_col=16):
         values = [_unwrap(cell.value) for cell in row]
-        bits: list[str] = []
-        for value in values:
-            if isinstance(value, str) and value.startswith("="):
-                pair = _schrock_finished_pair(ws, value, names, wb)
-                if pair is not None and pair[1] > 0:
-                    bits.append(f"${pair[1]}")
-                continue
-            percent = _percent_number(value)
-            if percent:
-                bits.append(percent)
-                continue
-            if _is_number(value):
-                continue
-            text = _as_text(value)
-            if text:
-                bits.append(text)
+        texts = [_as_text(value) for value in values]
+        if not any(texts):
+            continue
+        found = [
+            (text, index, index + 1)
+            for index, text in enumerate(texts)
+            if text.casefold() in {"wider", "higher", "deeper"}
+        ]
+        if found and not any(isinstance(value, str) and value.startswith("=") for value in values):
+            flush()
+            bands_at = found
+            table = [ProcessedRow(RowKind.WIDE, ["Item", "Charge", *[name for name, _size, _pct in found]])]
+            continue
+        charge = _custom_charge(ws, values, names, wb)
+        if charge is None and len(values) > 4 and _positive(values[4]) and not isinstance(values[4], str):
+            charge = Decimal(str(values[4]))
+        bands = [_custom_band(values, size, pct) for _name, size, pct in bands_at]
+        label = texts[0]
+        addon = texts[3] if len(texts) > 3 else ""
+        if addon.startswith("=") or _is_number(values[3] if len(values) > 3 else None):
+            addon = ""
+        if table is not None and (charge is not None or any(bands)):
+            item = label
+            if addon and addon.casefold() not in item.casefold():
+                item = f"{item} {addon}".strip()
+            shown = _money(charge, multiplier) if charge is not None else ""
+            table.append(ProcessedRow(RowKind.WIDE, [item, shown, *bands]))
+            continue
+        flush()
+        bands_at = []
+        bits = [
+            text
+            for index, text in enumerate(texts)
+            if text
+            and not text.startswith("=")
+            and not _percent_number(values[index])
+            and not _is_number(values[index])
+        ]
+        if charge is not None:
+            bits.append(f"${charge}")
         _emit_note(out, " ".join(bits), multiplier)
+    flush()
+    return out
+
+
+def _pane_line(ws, values, indexes, names, wb, multiplier: float) -> str:
+    bits: list[str] = []
+    for index in indexes:
+        if index >= len(values):
+            continue
+        value = values[index]
+        if isinstance(value, str) and value.startswith("="):
+            pair = _schrock_finished_pair(ws, value, names, wb)
+            if pair is not None and pair[1] > 0:
+                bits.append(f"${pair[1]}")
+            continue
+        percent = _percent_number(value)
+        if percent:
+            bits.append(percent)
+            continue
+        if _is_number(value):
+            continue
+        text = _as_text(value)
+        if text:
+            bits.append(text)
+    line = customer_text(" ".join(bits), multiplier)
+    if line and re.search(r"\bmultiplier\b|^\s*x\s*\d", line, re.I):
+        return ""
+    return line
+
+
+def _option_prices(ws, values, indexes, names, wb, multiplier: float) -> list[str]:
+    shown: list[str] = []
+    for index in indexes:
+        value = values[index] if index < len(values) else None
+        if not isinstance(value, str) or not value.startswith("="):
+            shown.append("")
+            continue
+        pair = _schrock_finished_pair(ws, value, names, wb)
+        shown.append(_money(pair[1], multiplier) if pair is not None and pair[1] > 0 else "")
+    while shown and not shown[0]:
+        shown.pop(0)
+    while shown and not shown[-1]:
+        shown.pop()
+    return shown
+
+
+def _wood_bits(values, indexes) -> list[str]:
+    labels: list[str] = []
+    for index in indexes:
+        if index >= len(values):
+            continue
+        text = _as_text(values[index])
+        if not text or text.startswith("=") or not _SPECIES_RE.search(text):
+            continue
+        labels.append(re.sub(r"\s+", " ", text).strip(" ,"))
+    return labels
+
+
+def _parse_schrock_standard(ws, names, multiplier: float, wb, cache_ws) -> list[ProcessedRow]:
+    """Keep the two print panes apart, and keep option headers on their price columns."""
+    out: list[ProcessedRow] = []
+    data = [[_unwrap(cell.value) for cell in row] for row in ws.iter_rows(max_col=16)]
+    wood_labels: dict[int, str] = {}
+    left_woods: list[str] = []
+    right_woods: list[str] = []
+    header: list[str] | None = None
+    index = 0
+    while index < len(data):
+        values = data[index]
+        texts = [_as_text(value) for value in values]
+        if not any(texts):
+            index += 1
+            continue
+        species_cols = [i for i, text in enumerate(texts) if text and _SPECIES_RE.search(text)]
+        if species_cols and min(species_cols) >= 6 and not any(
+            isinstance(value, str) and value.startswith("=") for value in values
+        ):
+            wood_labels = _header_labels(values)
+            header = None
+            index += 1
+            continue
+        if any(re.search(r"\b(?:plywood|slats)\b", text, re.I) for text in texts):
+            plywood = next((text for text in texts if re.search(r"plywood", text, re.I)), "Plywood")
+            slats = next((text for text in texts if re.search(r"slats", text, re.I)), "Slats")
+            title = next((text for text in texts if text and "plywood" not in text.casefold() and "slat" not in text.casefold()), "")
+            if title:
+                out.append(ProcessedRow(RowKind.SUBHEAD, [customer_text(title, multiplier) or title]))
+            out.append(ProcessedRow(RowKind.WIDE, ["Size", "Dimensions", "Pieces", plywood, slats]))
+            index += 1
+            held_notes: list[str] = []
+            while index < len(data):
+                row_values = data[index]
+                prices = _option_prices(ws, row_values, (4, 5), names, wb, multiplier)
+                size = _as_text(row_values[1]) if len(row_values) > 1 else ""
+                if not any(prices):
+                    break
+                dims = _as_text(row_values[2]) if len(row_values) > 2 else ""
+                pieces = _as_text(row_values[3]) if len(row_values) > 3 else ""
+                out.append(ProcessedRow(RowKind.WIDE, [size, dims, pieces, *prices]))
+                right = _pane_line(ws, row_values, range(7, 12), names, wb, multiplier)
+                if right:
+                    held_notes.append(right)
+                index += 1
+            for note in held_notes:
+                out.append(_subhead_or_prose(note))
+            header = None
+            continue
+        if any(isinstance(value, str) and "EFC=TRUE" in value.upper() for value in values):
+            pairs: list[tuple[str, Decimal]] = []
+            for col, label in wood_labels.items():
+                if col >= len(values) or _is_finish_label(label):
+                    continue
+                value = values[col]
+                if not isinstance(value, str) or not value.startswith("="):
+                    continue
+                resolved = _schrock_finished_pair(ws, value, names, wb, cache_ws=cache_ws)
+                if resolved is None or resolved[1] <= 0:
+                    continue
+                pairs.append((label, resolved[1]))
+            if pairs:
+                shown_labels = [label for label, _amount in pairs]
+                if header != shown_labels:
+                    header = shown_labels
+                    out.append(ProcessedRow(RowKind.WIDE, ["Item", "Description", "Dimensions", *shown_labels]))
+                code = _code(values[0] if values else None)
+                desc = customer_text(texts[1] if len(texts) > 1 else "", multiplier)
+                item = code or desc or "Option"
+                shown = [_money(amount, multiplier) for _label, amount in pairs]
+                out.append(ProcessedRow(RowKind.WIDE, [item, desc if code else "", "", *shown]))
+                index += 1
+                continue
+        fresh_left = _wood_bits(values, (3, 4))
+        fresh_right = _wood_bits(values, (10, 11))
+        if fresh_left or fresh_right:
+            if fresh_left:
+                left_woods = fresh_left
+            if fresh_right:
+                right_woods = fresh_right
+            index += 1
+            continue
+        left_prices = _option_prices(ws, values, (3, 4), names, wb, multiplier)
+        right_prices = _option_prices(ws, values, (10, 11), names, wb, multiplier)
+        if any(left_prices) or any(right_prices):
+            left_rows: list[list[str]] = []
+            right_rows: list[list[str]] = []
+            side_notes: list[str] = []
+            while index < len(data):
+                row_values = data[index]
+                row_texts = [_as_text(value) for value in row_values]
+                row_left = _option_prices(ws, row_values, (3, 4), names, wb, multiplier)
+                row_right = _option_prices(ws, row_values, (10, 11), names, wb, multiplier)
+                if not any(row_left) and not any(row_right):
+                    break
+                if any(row_left):
+                    code = _code(row_values[0] if row_values else None)
+                    desc = customer_text(row_texts[1] if len(row_texts) > 1 else "", multiplier)
+                    item = code or desc or "Option"
+                    left_rows.append([item, desc if code else "", *row_left])
+                elif row_texts and row_texts[0]:
+                    note = _pane_line(ws, row_values, range(0, 6), names, wb, multiplier)
+                    if note:
+                        side_notes.append(note)
+                if any(row_right):
+                    code = _code(row_values[6] if len(row_values) > 6 else None)
+                    desc = customer_text(row_texts[7] if len(row_texts) > 7 else "", multiplier)
+                    extra = " ".join(
+                        row_texts[col]
+                        for col in (10, 11)
+                        if col < len(row_texts)
+                        and row_texts[col]
+                        and not row_texts[col].startswith("=")
+                    )
+                    if extra:
+                        desc = f"{desc} {extra}".strip()
+                    item = code or desc or "Option"
+                    right_rows.append([item, desc if code else "", *row_right])
+                elif len(row_texts) > 7 and row_texts[7]:
+                    note = _pane_line(ws, row_values, range(7, 12), names, wb, multiplier)
+                    if note:
+                        side_notes.append(note)
+                index += 1
+            for note in side_notes:
+                out.append(_subhead_or_prose(note))
+            if left_rows:
+                labels = (left_woods or ["Price"])[: max(len(row) - 2 for row in left_rows)]
+                out.append(ProcessedRow(RowKind.WIDE, ["Item", "Description", *labels]))
+                for row_cells in left_rows:
+                    out.append(ProcessedRow(RowKind.WIDE, row_cells[: 2 + len(labels)]))
+            if right_rows:
+                labels = (right_woods or ["Price"])[: max(len(row) - 2 for row in right_rows)]
+                out.append(ProcessedRow(RowKind.WIDE, ["Item", "Description", *labels]))
+                for row_cells in right_rows:
+                    out.append(ProcessedRow(RowKind.WIDE, row_cells[: 2 + len(labels)]))
+            header = None
+            continue
+        left = _pane_line(ws, values, range(0, 6), names, wb, multiplier)
+        right = _pane_line(ws, values, range(7, 12), names, wb, multiplier)
+        if left.casefold() in {"standard options", "item #", "item"}:
+            left = ""
+        if right.casefold() in {"standard options", "item #", "item"}:
+            right = ""
+        if left:
+            out.append(_subhead_or_prose(left))
+        if right and right != left:
+            out.append(_subhead_or_prose(right))
+        header = None
+        index += 1
     return out
 
 
@@ -1090,6 +1476,22 @@ def _master_by_code(ws) -> dict[str, list]:
             continue
         found[key] = [_unwrap(cell.value) for cell in row]
     return found
+
+
+def _sharp_master_text(master: dict[str, list], sku: str, formula: str) -> str:
+    match = _VLOOKUP_TEXT_RE.match(_compact_formula(formula))
+    if not match:
+        return ""
+    record = master.get(sku.casefold())
+    if record is None:
+        return ""
+    index = int(match.group(1)) - 1
+    if index < 0 or index >= len(record):
+        return ""
+    stored = record[index]
+    if isinstance(stored, str) and stored.startswith("="):
+        return ""
+    return _as_text(stored)
 
 
 def _sharp_stored(ws, coord: str, factor: Decimal) -> Decimal | None:
@@ -1286,14 +1688,20 @@ def _parse_sharp_sheet(ws, master: dict[str, list], factor: Decimal, options_fac
         if header != shown_labels:
             header = shown_labels
             out.append(ProcessedRow(RowKind.WIDE, ["Item", "Description", "Dimensions", *shown_labels]))
-        desc = customer_text(texts[1] if len(texts) > 1 else "", multiplier)
+        raw_desc = values[1] if len(values) > 1 else ""
+        if isinstance(raw_desc, str) and raw_desc.startswith("="):
+            raw_desc = _sharp_master_text(master, code, raw_desc)
+        desc = customer_text(_as_text(raw_desc), multiplier)
         if wood_cell and wood_cell.casefold() not in desc.casefold():
             desc = f"{desc} — {wood_cell}" if desc else wood_cell
         dim_parts: list[str] = []
         for index in dim_indexes:
             if index >= len(values):
                 continue
-            bit = _dim_text(values[index])
+            raw_dim = values[index]
+            if isinstance(raw_dim, str) and raw_dim.startswith("="):
+                raw_dim = _sharp_master_text(master, code, raw_dim)
+            bit = _dim_text(raw_dim)
             if bit:
                 dim_parts.append(bit)
         dims = customer_text(" x ".join(dim_parts), multiplier)
@@ -1368,6 +1776,77 @@ def _parse_sharp(path: Path, multiplier: float) -> list[ProcessedRow]:
         wb.close()
 
 
+def _is_group_heading(text: str) -> bool:
+    if not text or "$" in text or "%" in text:
+        return False
+    if len(text) > 120 or ":" in text:
+        return False
+    # A comma in a long or punctuated line is a sentence, not a table title.
+    if "," in text and ("." in text or len(text) > 80):
+        return False
+    folded = text.casefold()
+    if folded.startswith("when ") or "percentage" in folded:
+        return False
+    if folded in {"item", "item #", "sku", "sku #", "description"}:
+        return False
+    if re.search(r"\b(?:is|are|standard|same price)\b", text, re.I):
+        return False
+    if re.search(r"\b(?:special features|notes?|includes|deduct)\b", text, re.I):
+        return False
+    return True
+
+
+def _lead_note(text: str) -> bool:
+    """A one-line label that introduces the next table, not a closing remark."""
+    if not text or len(text) > 160:
+        return False
+    folded = text.casefold()
+    if folded.startswith("when ") or "special features" in folded:
+        return False
+    return True
+
+
+def _keep_headings_with_tables(rows: list[ProcessedRow]) -> list[ProcessedRow]:
+    """Put a group title on the following table so it is not left on the previous page.
+
+    Short notes between that title and the table stay with it. A closing note
+    that follows the previous table, with no title after it, stays put.
+    """
+    leads_table: set[int] = set()
+    index = 0
+    while index < len(rows):
+        if rows[index].kind != RowKind.WIDE:
+            index += 1
+            continue
+        cursor = index - 1
+        passed_heading = False
+        while cursor >= 0:
+            row = rows[cursor]
+            if row.kind == RowKind.BLANK:
+                cursor -= 1
+                continue
+            if row.kind not in (RowKind.SUBHEAD, RowKind.PROSE):
+                break
+            text = row.cells[0] if row.cells else ""
+            if _is_group_heading(text):
+                leads_table.add(cursor)
+                passed_heading = True
+                cursor -= 1
+                continue
+            if passed_heading or not _lead_note(text):
+                break
+            cursor -= 1
+        while index < len(rows) and rows[index].kind == RowKind.WIDE:
+            index += 1
+    converted: list[ProcessedRow] = []
+    for cursor, row in enumerate(rows):
+        if cursor in leads_table:
+            converted.append(ProcessedRow(RowKind.SECTION, list(row.cells)))
+        else:
+            converted.append(row)
+    return converted
+
+
 def _merge_paths(paths: list[Path], *, builder_name: str, multiplier: float, parse_file) -> ViztechBuildResult:
     title = f"{builder_name} Retail Price List"
     all_rows: list[ProcessedRow] = [ProcessedRow(RowKind.TITLE, [title])]
@@ -1390,7 +1869,7 @@ def _merge_paths(paths: list[Path], *, builder_name: str, multiplier: float, par
     data = [row for row in all_rows if row.kind not in (RowKind.TITLE, RowKind.SECTION)]
     if not data:
         return ViztechBuildResult([], [], [], warnings + ["No content after merge"])
-    return ViztechBuildResult(collapse_blank_rows(all_rows), [], [], warnings)
+    return ViztechBuildResult(collapse_blank_rows(_keep_headings_with_tables(all_rows)), [], [], warnings)
 
 
 def merge_builder_files(

@@ -438,10 +438,12 @@ def wide_table_flowables(
             flow.append(NextPageTemplate("landscape"))
             flow.append(PageBreak())
         append_table(rows, scaled)
-        flow.append(Spacer(1, 6))
         if need_landscape:
-            # Next page becomes portrait; no PageBreak here (avoids blank interstitial pages)
+            # A spacer that does not fit opens a blank page before the next
+            # table's own page break. The template switch is enough.
             flow.append(NextPageTemplate("portrait"))
+        else:
+            flow.append(Spacer(1, 6))
         return flow
 
     # Split measurement must use the same header layout
@@ -466,9 +468,10 @@ def wide_table_flowables(
         )
         append_table(sub_rows, sub_widths)
 
-    flow.append(Spacer(1, 6))
     if not lock_landscape:
         flow.append(NextPageTemplate("portrait"))
+    else:
+        flow.append(Spacer(1, 6))
     return flow
 
 

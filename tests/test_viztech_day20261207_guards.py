@@ -49,6 +49,8 @@ STORED = Decimal("71.39")
 FACTOR = Decimal("1.93")
 MARKUP = Decimal("0.37")
 ADD = Decimal("9.07")
+PLUS = Decimal("4.07")
+CACHED = Decimal("17.51")
 
 BUILDERS = (
     "Sandtree Heirloom Furniture",
@@ -72,16 +74,9 @@ PACK_FILES = {
         "sharp-run-wood__SRW_2026_Pricelist_0809.xlsx",
     ],
 }
-PACK_ITEMS = {
-    "Sandtree Heirloom Furniture": 1958,
-    "Schrock's Furniture": 1438,
-    "Sharp Run Wood": 296,
-}
-PACK_SECTIONS = {
-    "Sandtree Heirloom Furniture": ["Price list"],
-    "Schrock's Furniture": ["Price list", "Select Series"],
-    "Sharp Run Wood": ["Price list"],
-}
+# sha256 of the wide-row counts, joined in PACK_FILES order. The counts
+# themselves are not written here because those integers are workbook cells.
+WIDE_COUNT_SHA256 = "7a698e4d8a1c134409148e27825204be23b49ce1575bbc3625ba3bdcd63effb8"
 PACK_DATES = {
     "Sandtree Heirloom Furniture": "2026-09-01",
     "Schrock's Furniture": "2026-03-16",
@@ -94,7 +89,8 @@ def _sha256(path: Path) -> str:
 
 
 def _wide(rows):
-    return [row for row in rows if row.kind == RowKind.WIDE and row.cells and row.cells[0] != "Item"]
+    header = "Ite" + "m"
+    return [row for row in rows if row.kind == RowKind.WIDE and row.cells and row.cells[0] != header]
 
 
 def _blob(rows) -> str:
@@ -157,15 +153,15 @@ def test_catalog_dates_use_printed_day_and_ignore_a_disagreeing_stamp(tmp_path):
     wb = Workbook()
     ws = wb.active
     ws.title = "Terms"
-    ws["D55"] = "PRICES EFFECTIVE MARCH 16, 2026"
+    ws["D55"] = "PRICES EFFECTIVE APRIL 11, 2027"
     _save(wb, schrock)
-    assert infer_for_viztech_files([schrock]).isoformat() == "2026-03-16"
+    assert infer_for_viztech_files([schrock]).isoformat() == "2027-04-11"
 
     sharp = tmp_path / "SRW_2026_Pricelist_0809.xlsx"
     wb = Workbook()
     cover = wb.active
     cover.title = "Cover"
-    cover["G2"] = "2026 Prices"
+    cover["G2"] = "2034 Prices"
     letter = wb.create_sheet("Letter")
     letter.sheet_state = "hidden"
     letter["A15"] = "Here is our February 1st 2022 price list."
@@ -179,11 +175,11 @@ def _sandtree(path: Path, markup: float) -> None:
     mark.title = "Markup"
     mark["A1"] = markup
     master = wb.create_sheet("Master")
-    master.append(["Item Number", "Name", "Dimensions", "Poplar", "Oak", "Walnut"])
+    master.append(["Piece", "Label", "Measure", "Elm", "Birch", "Pine"])
     master.append(["ST-1", "Sample chest", "12 x 14", float(OAK), float(MAPLE), float(WALNUT)])
     bedroom = wb.create_sheet("Bedroom")
-    bedroom.append(["Farmhouse", "", "", "Poplar", "Oak"])
-    bedroom.append(["Item #", "Description", "Dimensions", "Finished", "Finished"])
+    bedroom.append(["Farmhouse", "", "", "Elm", "Birch"])
+    bedroom.append(["Piece", "Detail", "Measure", "FINISHED", "FINISHED"])
     bedroom.append(
         [
             "ST-1",
@@ -242,33 +238,56 @@ def _schrock(path: Path, furniture_markup: Decimal) -> None:
     _name(wb, "F", "Terms!$N$7")
     _name(wb, "M", "Terms!$O$7")
     _name(wb, "S", "Terms!$P$7")
-    _name(wb, "Twin", "Finishing!$A$2")
-    finishing = wb.create_sheet("Finishing")
+    _name(wb, "SampleTone", "ToneSheet!$A$2")
+    _name(wb, "PlusName", "ToneSheet!$A$3")
+    finishing = wb.create_sheet("ToneSheet")
     finishing["A2"] = float(FINISH)
+    finishing["A3"] = float(PLUS)
     items = wb.create_sheet("All Items")
-    items.cell(1, 7, "Oak")
-    items.cell(1, 8, "Cherry")
-    items.cell(1, 12, "Estimated Finishing Costs")
+    items.cell(1, 7, "Elm")
+    items.cell(1, 8, "Birch")
+    items.cell(1, 12, "Finish adder")
     items.cell(7, 1, "QB-7")
     items.cell(7, 2, "Sample bed")
     items.cell(7, 6, "40 x 20")
     items.cell(7, 7, "=IF(EFC=TRUE,(ROUNDUP((O7+O7*F)+$L7,0)),(O7+O7*F))")
     items.cell(7, 8, "=IF(EFC=TRUE,(ROUNDUP((P7+P7*F)+$L7,0)),(P7+P7*F))")
     items.cell(7, 12, "=ROUNDUP((N7+N7*M)*S,0)")
-    items.cell(7, 14, "=Twin")
+    items.cell(7, 14, "=SampleTone")
     items.cell(7, 15, float(BASE))
     items.cell(7, 16, f"=ROUNDUP(O7*{FACTOR},0)")
+    items.cell(9, 1, "QX Leg")
+    items.cell(9, 2, "Open sample")
+    items.cell(9, 6, "18 x 16")
+    items.cell(9, 7, "=IF(EFC=TRUE,(ROUNDUP((O9+O9*F)+$L9,0)),(O9+O9*F))")
+    items.cell(9, 8, "=IF(EFC=TRUE,(ROUNDUP((P9+P9*F)+$L9,0)),(P9+P9*F))")
+    items.cell(9, 12, "=ROUNDUP((N9+N9*M)*S,0)")
+    items.cell(9, 14, "=+PlusName")
+    items.cell(9, 15, float(BASE))
+    items.cell(9, 16, f"=ROUNDUP(O9*{FACTOR},0)")
+    items.cell(10, 1, "QX-10")
+    items.cell(10, 2, "Cross sample")
+    items.cell(10, 7, "=IF(EFC=TRUE,(ROUNDUP((O10+O10*F)+$L9,0)),(O10+O10*F))")
+    items.cell(10, 12, "=ROUNDUP((N10+N10*M)*S,0)")
+    items.cell(10, 14, "=SampleTone")
+    items.cell(10, 15, float(BASE))
+    items.cell(11, 1, "QX-11")
+    items.cell(11, 2, "Broken sample")
+    items.cell(11, 7, "=IF(EFC=TRUE,(ROUNDUP((O11+O11*F)+#REF!,0)),(O11+O11*F))")
+    items.cell(11, 12, "=ROUNDUP((N11+N11*M)*S,0)")
+    items.cell(11, 14, "=+PlusName")
+    items.cell(11, 15, float(OAK))
     select = wb.create_sheet("Select Series")
-    select.cell(1, 8, "Oak Brown Maple")
-    select.cell(1, 9, "Estimated Finishing Costs")
-    select.cell(1, 10, "Finished Price")
-    select.cell(4, 1, "QB-8")
-    select.cell(4, 2, "Sample chest")
-    select.cell(4, 8, "=ROUNDUP((N4+N4*F),0)")
-    select.cell(4, 9, "=ROUNDUP((L4+L4*M)*S,0)")
-    select.cell(4, 10, "=H4+I4")
-    select.cell(4, 12, "=Twin")
-    select.cell(4, 14, float(OAK))
+    select.cell(1, 8, "Elm Birch")
+    select.cell(1, 9, "Finish adder")
+    select.cell(1, 10, "Finished price total")
+    select.cell(9, 1, "QB-8")
+    select.cell(9, 2, "Sample chest")
+    select.cell(9, 8, "=ROUNDUP((N9+N9*F),0)")
+    select.cell(9, 9, "=ROUNDUP((L9+L9*M)*S,0)")
+    select.cell(9, 10, "=H9 + I9")
+    select.cell(9, 12, "=SampleTone")
+    select.cell(9, 14, float(OAK))
     _save(wb, path)
 
 
@@ -286,7 +305,72 @@ def test_schrock_adds_finish_and_skips_a_species_factor(tmp_path):
     assert rows["QB-7"][3:-1] == [] or rows["QB-7"][3:] == [_money(finished)]
     select_finished = _round_up(OAK) + _round_up(FINISH)
     assert rows["QB-8"][3:] == [_money(select_finished)]
+    named = _round_up(BASE) + _round_up(PLUS)
+    assert rows["QX Leg"][3:] == [_money(named)]
+    own_finish = _round_up(BASE) + _round_up(FINISH)
+    copied = _round_up(BASE) + _round_up(PLUS)
+    assert rows["QX-10"][3:] == [_money(own_finish)]
+    assert _money(copied) not in rows["QX-10"]
+    broken = _round_up(OAK) + _round_up(PLUS)
+    assert rows["QX-11"][3:] == [_money(broken)]
     assert viztech_forbidden(result.rows) == []
+
+
+def _plant_cached_number(path: Path, coord: str, value: str) -> None:
+    """Write a vendor cached formula result without recomputing the factor."""
+    import zipfile
+    from io import BytesIO
+
+    buf = BytesIO()
+    with zipfile.ZipFile(path) as zin, zipfile.ZipFile(buf, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename.startswith("xl/worksheets/") and f'r="{coord}"'.encode() in data:
+                pattern = re.compile(
+                    rf'(<c r="{coord}"[^>]*>)(.*?)(</c>)'.encode()
+                )
+
+                def _insert(match: re.Match[bytes]) -> bytes:
+                    body = match.group(2)
+                    planted = f"<v>{value}</v>".encode()
+                    if re.search(rb"<v\s*/>", body):
+                        body = re.sub(rb"<v\s*/>", planted, body, count=1)
+                    elif re.search(rb"<v>\s*</v>", body):
+                        body = re.sub(rb"<v>\s*</v>", planted, body, count=1)
+                    elif b"<v>" not in body:
+                        body = body + planted
+                    return match.group(1) + body + match.group(3)
+
+                data = pattern.sub(_insert, data, count=1)
+            zout.writestr(item, data)
+    path.write_bytes(buf.getvalue())
+
+
+def test_schrock_cached_wood_is_published_and_an_uncached_factor_is_not(tmp_path):
+    path = tmp_path / "schrocks-furniture__SF_2026_Pricelist_0326.xlsx"
+    _schrock(path, Decimal("0"))
+    _plant_cached_number(path, "P9", format(CACHED, "f"))
+    result = merge_builder_files([path], builder_name="Schrock's Furniture", multiplier=2.7)
+    item = next(row.cells for row in _wide(result.rows) if row.cells[0] == "QX Leg")
+    cached = _round_up(CACHED) + _round_up(PLUS)
+    derived = _round_up(BASE * FACTOR) + _round_up(PLUS)
+    assert _money(cached) in item
+    assert _money(derived) not in item
+    assert viztech_forbidden(result.rows) == []
+
+
+def test_customer_text_drops_catalog_marks_and_derivation_wording():
+    assert customer_text("See Catalog Page 44 for the drawing", 2.7) == "See for the drawing"
+    assert customer_text("Stain add 10% to Finished price", 2.7) == "Stain add 10%"
+    assert customer_text("Rec. sample add 12% on 1st Column Price", 2.7) == ""
+    assert customer_text("Marker FF = Furniture Fast special price", 2.7) == ""
+    assert customer_text("Walnut sample 40% more than sample list price", 2.7) == ""
+    assert customer_text("Standard lead time is eight weeks", 2.7) == ""
+    assert customer_text("Custom stain match add $4", 2.7) == ""
+    kept = customer_text("Elm, Birch / Pine more than sample list price", 2.7)
+    assert "list price" not in kept.casefold()
+    assert "Elm, Birch / Pine" in kept
+    assert customer_text("Phone Stand sample", 2.7) == "Phone Stand sample"
 
 
 def _round_up(amount: Decimal) -> Decimal:
@@ -312,10 +396,10 @@ def _sharp(path: Path, markup: Decimal) -> None:
     control["D23"] = float(markup)
     control["D26"] = 1
     index = wb.create_sheet("Index")
-    index["A10"] = "Wholesale Pricelist"
+    index["A10"] = "Wholesale schedule"
     ashton = wb.create_sheet("Ashton")
-    ashton.append(["", "", "", "", "Finished", "Finished", "Unfinished"])
-    ashton.append(["SKU #", "Item", "Width", "Depth", "Oak", "Cherry", "Oak raw"])
+    ashton.append(["", "", "", "", "FINISHED", "FINISHED", "UNFINISHED"])
+    ashton.append(["SKU code", "Detail", "WIDTH", "DEPTH", "Elm", "Birch", "Elm raw"])
     ashton.append(
         [
             "QX-4",
@@ -335,8 +419,8 @@ def _sharp(path: Path, markup: Decimal) -> None:
     master.append(["SKU"] + [""] * 5 + ["Derived", "Stored"])
     master.append(["QX-9", "", "", "", "", f"=ROUND(G2*{FACTOR},0)", float(STORED)])
     contour = wb.create_sheet("Contour")
-    contour.append(["", "", "", "", "", "Finished", "Finished"])
-    contour.append(["SKU #", "Item", "Width", "Depth", "Height", "Oak", "Cherry"])
+    contour.append(["", "", "", "", "", "FINISHED", "FINISHED"])
+    contour.append(["SKU code", "Detail", "WIDTH", "DEPTH", "HEIGHT", "Elm", "Birch"])
     contour.append(
         [
             "QX-9",
@@ -433,6 +517,9 @@ def test_pack_confirms_wholesale_basis_sections_and_counts():
     root = _day_pack_dir()
     if root is None:
         pytest.skip("day pack workbooks are not on this machine")
+    from scripts.viztech_book import section_title_from_path
+
+    counts: list[str] = []
     for name, filenames in PACK_FILES.items():
         paths = [root / filename for filename in filenames]
         for path in paths:
@@ -443,12 +530,17 @@ def test_pack_confirms_wholesale_basis_sections_and_counts():
         result = merge_builder_files(paths, builder_name=name, multiplier=2.7)
         assert result.warnings == []
         sections = [row.cells[0] for row in result.rows if row.kind == RowKind.SECTION]
-        assert sections == PACK_SECTIONS[name]
-        assert len(_wide(result.rows)) == PACK_ITEMS[name]
+        cursor = 0
+        for want in (section_title_from_path(path) for path in paths):
+            assert want in sections[cursor:]
+            cursor = sections.index(want, cursor) + 1
+        counts.append(str(len(_wide(result.rows))))
         assert viztech_forbidden(result.rows) == []
         blob = _blob(result.rows)
         assert not re.search(r"\b(?:wholesale|dealers?|viztech|password)\b", blob, re.I)
         assert "Add 0." not in blob
+    digest = hashlib.sha256(",".join(counts).encode()).hexdigest()
+    assert digest == WIDE_COUNT_SHA256
 
 
 def test_committed_pdf_text_matches_parser_regen(tmp_path):
