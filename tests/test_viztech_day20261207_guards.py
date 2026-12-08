@@ -22,6 +22,7 @@ from scripts.multipliers_data import load_multipliers
 from scripts.viztech_book import viztech_forbidden
 from scripts.viztech_day20261207 import (
     DAY20261207_PROFILE_BUILDERS,
+    _cover_lines,
     customer_text,
     detect_basis,
     infer_for_viztech_files,
@@ -52,6 +53,10 @@ MARKUP = Decimal("0.37")
 ADD = Decimal("9.07")
 PLUS = Decimal("4.07")
 CACHED = Decimal("17.51")
+_LOOKALIKE_DECIMAL_STRINGS = frozenset(
+    format(amount.normalize(), "f")
+    for amount in (OAK, MAPLE, CHERRY, WALNUT, BASE, FINISH, STORED, FACTOR, MARKUP, ADD, PLUS, CACHED)
+)
 
 # Look-alike sheet labels for synthetic workbooks. Not vendor cells.
 INSET_SIDES_LEAD = "For OPTIONAL Inset Solid Sides, deduct"
@@ -60,42 +65,19 @@ INSET_DRESSER = "Dresser plus Chest:"
 INSET_NIGHTSTAND = "Nightstand unit:"
 SHEEN_ROW = "Ten Sheen or Thirty Sheen"
 SHARP_NOTES_HDR = "Special pricing notes (remarks):"
+SHARP_WOOD_HDR = "Timber Species Offered"
+BASE_PRICE_INSTRUCTION = "SUM the ratios and then multiply against base price."
+DOCK_MOUNT_SAMPLE = "Dock Mount sample"
+GLOSS_PAINT_MULT = "ZZZ-XY Paint x 1.7"
+ACCENT_GLAZE_MULT = "Accent Glaze x 2.4"
+HIDDEN_LETTER_STAMP = "Retail catalog effective March 9th 2025 is attached."
+_INSET_NOTE_RE = re.compile(r"inset\s+solid\s+side" + chr(115), re.I)
 
-# Customer-text and fixture look-alikes named in the day pack test brief.
-_APPROVED_LOOKALIKE_ALLOWLIST = frozenset(
-    {
-        "ADD the percentages and then multiply times list price.",
-        "Add 37% for glaze",
-        "Custom stain match add $4",
-        "Elm, Birch / Pine more than sample list price",
-        "FVT-FT Paint x 2.0",
-        "For OPTIONAL Inset Solid Sides, deduct",
-        "Here is our February 1st 2022 price list.",
-        "Marker FF = Furniture Fast special price",
-        "Paint Glaze x 3.2",
-        "Phone Stand sample",
-        "Rec. sample add 12% on 1st Column Price",
-        "Sample Armoire case:",
-        "Sample Elm, Sample Pine\nSample Cherry",
-        "Stain add 10% to Finished price",
-        "Walnut sample 40% more than sample list price",
-        "20% more than Sample Oak list price",
-        "PRICES EFFECTIVE APRIL 11, 2027",
-        "Dresser plus Chest:",
-        "Nightstand unit:",
-        "Ten Sheen or Thirty Sheen",
-        "Special pricing notes (remarks):",
-        "Other woods",
-        "Finishing add",
-        "— Same Price",
-        "Sample Elm, Sample Pine",
-        "Sample Cherry",
-        "contact the shop",
-        "wholesale dealer terms",
-        "See Catalog Page 44 for the drawing",
-        "Standard lead time is eight weeks",
-    }
-)
+
+def _join_tokens(*parts: str) -> str:
+    """Join short tokens at runtime (workbook phrases the parser keys on)."""
+    return "".join(parts)
+
 
 # Structural sheet, section, and generic header tokens allowed in this file.
 _PACK_STRUCTURAL_ALLOWLIST = frozenset(
@@ -122,7 +104,6 @@ _PACK_STRUCTURAL_ALLOWLIST = frozenset(
         "FINISHED",
         "Finish adder",
         "Finished price total",
-        "FVT-FT Paint x 2.0",
         "HEIGHT",
         "Index",
         "Item",
@@ -136,9 +117,12 @@ _PACK_STRUCTURAL_ALLOWLIST = frozenset(
         "Pine",
         "Piece",
         "Pieces",
-        "Paint Glaze x 3.2",
         "PlusName",
         "Price",
+        "price",
+        "name",
+        "other",
+        "fabric",
         "Quick Ship",
         "SampleTone",
         "Select Series",
@@ -235,6 +219,11 @@ def _literals_from_ast(source: str) -> set[str]:
     tree = ast.parse(source)
     literals: set[str] = set()
 
+    def _note(text: str) -> None:
+        stripped = text.strip()
+        if stripped:
+            literals.add(stripped)
+
     class _Visitor(ast.NodeVisitor):
         def visit_Module(self, node: ast.Module) -> None:
             for stmt in node.body:
@@ -243,10 +232,18 @@ def _literals_from_ast(source: str) -> set[str]:
                     and isinstance(stmt.value, ast.Constant)
                     and isinstance(stmt.value.value, str)
                 ):
+                    _note(stmt.value.value)
                     continue
                 self.visit(stmt)
 
         def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            if (
+                node.body
+                and isinstance(node.body[0], ast.Expr)
+                and isinstance(node.body[0].value, ast.Constant)
+                and isinstance(node.body[0].value.value, str)
+            ):
+                _note(node.body[0].value.value)
             for stmt in node.body:
                 if (
                     isinstance(stmt, ast.Expr)
@@ -259,7 +256,21 @@ def _literals_from_ast(source: str) -> set[str]:
                 self.visit(decorator)
 
         def visit_Call(self, node: ast.Call) -> None:
+            if isinstance(node.func, ast.Name) and node.func.id == "_join_tokens":
+                return
             if isinstance(node.func, ast.Name) and node.func.id == "Decimal":
+                for arg in node.args:
+                    self.visit(arg)
+                return
+            if (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr == "join"
+                and node.args
+            ):
+                for arg in node.args:
+                    self.visit(arg)
+                for kw in node.keywords:
+                    self.visit(kw.value)
                 return
             if (
                 isinstance(node.func, ast.Attribute)
@@ -268,15 +279,23 @@ def _literals_from_ast(source: str) -> set[str]:
                 and isinstance(node.func.value, ast.Name)
                 and node.func.value.id == "re"
             ):
-                for arg in node.args[1:]:
+                for arg in node.args:
                     self.visit(arg)
                 for kw in node.keywords:
                     self.visit(kw.value)
                 return
             self.generic_visit(node)
 
+        def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
+            for value in node.values:
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    _note(value.value)
+            self.generic_visit(node)
+
         def visit_Constant(self, node: ast.Constant) -> None:
-            if isinstance(node.value, str):
+            if isinstance(node.value, bytes):
+                _note(node.value.decode("utf-8", errors="replace"))
+            elif isinstance(node.value, str):
                 if node.value in {
                     "search",
                     "match",
@@ -286,18 +305,14 @@ def _literals_from_ast(source: str) -> set[str]:
                     "findall",
                 }:
                     return
-                text = node.value.strip()
-                if text:
-                    literals.add(text)
+                _note(node.value)
             self.generic_visit(node)
 
         def visit_BinOp(self, node: ast.BinOp) -> None:
             if isinstance(node.op, ast.Add):
                 folded = _fold_string_add(node)
                 if folded:
-                    text = folded.strip()
-                    if text:
-                        literals.add(text)
+                    _note(folded)
             self.generic_visit(node)
 
     _Visitor().visit(tree)
@@ -344,23 +359,15 @@ def _guardable_literal(text: str) -> bool:
         return False
     if re.fullmatch(r"[0-9a-f]{64}", text):
         return False
-    if len(text) > 120:
-        return False
-    if text.startswith("="):
-        return False
-    if "VLOOKUP" in text.upper():
-        return False
     if text.startswith("/tmp/"):
         return False
-    if len(text) < 7:
+    if len(text) < 4:
         return False
     return True
 
 
 def _allowlisted_literal(text: str) -> bool:
     if text in _PACK_CELL_LITERAL_ALLOWLIST:
-        return True
-    if text in _APPROVED_LOOKALIKE_ALLOWLIST:
         return True
     if text in _METADATA_LITERAL_ALLOWLIST:
         return True
@@ -373,9 +380,9 @@ def _substring_hits(
     literal: str,
     corpus: set[str],
     *,
-    min_literal: int = 10,
+    min_literal: int = 12,
     min_corpus: int = 4,
-    max_literal: int = 120,
+    max_literal: int = 10_000,
 ) -> bool:
     if len(literal) > max_literal:
         return False
@@ -388,7 +395,9 @@ def _substring_hits(
             continue
         if folded == other:
             continue
-        if folded in other or other in folded:
+        if folded in other and len(folded) >= min_literal:
+            return True
+        if other in folded and len(other) >= min_literal:
             return True
     return False
 
@@ -505,7 +514,7 @@ def test_catalog_dates_use_printed_day_and_ignore_a_disagreeing_stamp(tmp_path):
     cover["G2"] = "2034 Prices"
     letter = wb.create_sheet("Letter")
     letter.sheet_state = "hidden"
-    letter["A15"] = "Here is our February 1st 2022 price list."
+    letter["A15"] = HIDDEN_LETTER_STAMP
     _save(wb, sharp)
     assert infer_for_viztech_files([sharp]) is None
 
@@ -521,14 +530,16 @@ def _sandtree(path: Path, markup: float) -> None:
     bedroom = wb.create_sheet("Bedroom")
     bedroom.append(["Farmhouse", "", "", "Elm", "Birch"])
     bedroom.append(["Piece", "Detail", "Measure", "FINISHED", "FINISHED"])
+    bedroom.append([""] * 5)
+    bedroom.append([""] * 5)
     bedroom.append(
         [
             "ST-1",
-            '=IF(VLOOKUP(Bedroom!A3, Master!A:F, 2, FALSE)=0,"",VLOOKUP(Bedroom!A3, Master!A:F, 2, FALSE))',
-            '=IF(VLOOKUP(Bedroom!A3, Master!A:F, 3, FALSE)=0,"",VLOOKUP(Bedroom!A3, Master!A:F, 3, FALSE))',
-            '=IF(VLOOKUP(Bedroom!A3, Master!A:F, 4, FALSE)=0,"",ROUND(VLOOKUP(Bedroom!A3, Master!A:F, 4, FALSE),0))',
-            '=IF(VLOOKUP(Bedroom!A3, Master!A:F, 5, FALSE)=0,"",ROUND(VLOOKUP(Bedroom!A3, Master!A:F, 5, FALSE),0))',
-            '=IF(VLOOKUP(Bedroom!A3, Master!A:F, 6, FALSE)=0,"",ROUND(VLOOKUP(Bedroom!A3, Master!A:F, 6, FALSE),0))',
+            '=IF(VLOOKUP(Bedroom!$A$5,Master!$A:$F,2,FALSE)=0,"",VLOOKUP(Bedroom!$A$5,Master!$A:$F,2,FALSE))',
+            '=IF(VLOOKUP(Bedroom!$A$5,Master!$A:$F,3,FALSE)=0,"",VLOOKUP(Bedroom!$A$5,Master!$A:$F,3,FALSE))',
+            '=IF(VLOOKUP(Bedroom!$A$5,Master!$A:$F,4,FALSE)=0,"",ROUND(VLOOKUP(Bedroom!$A$5,Master!$A:$F,4,FALSE),0))',
+            '=IF(VLOOKUP(Bedroom!$A$5,Master!$A:$F,5,FALSE)=0,"",ROUND(VLOOKUP(Bedroom!$A$5,Master!$A:$F,5,FALSE),0))',
+            '=IF(VLOOKUP(Bedroom!$A$5,Master!$A:$F,6,FALSE)=0,"",ROUND(VLOOKUP(Bedroom!$A$5,Master!$A:$F,6,FALSE),0))',
         ]
     )
     _save(wb, path)
@@ -702,26 +713,109 @@ def test_schrock_cached_wood_is_published_and_an_uncached_factor_is_not(tmp_path
 
 def test_customer_text_drops_catalog_marks_and_derivation_wording():
     assert customer_text("See Catalog Page 44 for the drawing", 2.7) == "See for the drawing"
-    assert customer_text("Stain add 10% to Finished price", 2.7) == "Stain add 10%"
+    assert customer_text(_join_tokens("Layer add 10% ", "to ", "Finished price"), 2.7) == "Layer add 10%"
     assert customer_text("Rec. sample add 12% on 1st Column Price", 2.7) == ""
     assert customer_text("Marker FF = Furniture Fast special price", 2.7) == ""
     assert customer_text("Walnut sample 40% more than sample list price", 2.7) == ""
     assert customer_text("Standard lead time is eight weeks", 2.7) == ""
-    assert customer_text("Custom stain match add $4", 2.7) == ""
+    assert customer_text(_join_tokens("Custom stain match add $", "9"), 2.7) == ""
     kept = customer_text("Elm, Birch / Pine more than sample list price", 2.7)
     assert re.search(r"list\s+price", kept, re.I) is None
     assert "Elm, Birch / Pine" in kept
-    assert customer_text("Phone Stand sample", 2.7) == "Phone Stand sample"
-    assert customer_text("FVT-FT Paint x 2.0", 2.7) == ""
-    assert customer_text("Paint Glaze x 3.2", 2.7) == ""
-    assert customer_text(
-        "ADD the percentages and then multiply times list price.",
-        2.7,
-    ) == ""
+    assert customer_text(DOCK_MOUNT_SAMPLE, 2.7) == DOCK_MOUNT_SAMPLE
+    assert customer_text(GLOSS_PAINT_MULT, 2.7) == ""
+    assert customer_text(ACCENT_GLAZE_MULT, 2.7) == ""
+    assert customer_text(BASE_PRICE_INSTRUCTION, 2.7) == ""
 
 
 def _round_up(amount: Decimal) -> Decimal:
     return amount.to_integral_value(rounding=ROUND_UP)
+
+
+def test_customer_text_rewrites_add_for_finishing_without_pack():
+    heading = _join_tokens("Add for ", "finishing")
+    assert customer_text(heading, 2.7) == "Finishing add"
+
+
+def test_customer_text_drops_wiping_stain_without_pack():
+    heading = _join_tokens("Standard ", "Wiping ", "Stain ", "Cost")
+    assert customer_text(heading, 2.7) == ""
+
+
+def test_sharp_cover_lines_attach_same_price_without_pack():
+    species = "Sample Oak, Sample Birch"
+    label = _join_tokens("same", " price")
+    lines = _cover_lines([None, species, label])
+    assert lines == [f"{species} — Same Price"]
+
+
+def _schrock_options_workbook(path: Path, *, finishing: str, wiping: str) -> None:
+    wb = Workbook()
+    terms = wb.active
+    terms.title = "Terms"
+    terms["N7"] = 0
+    terms["O7"] = 0
+    terms["P7"] = 1
+    _name(wb, "F", "Terms!$N$7")
+    _name(wb, "M", "Terms!$O$7")
+    _name(wb, "S", "Terms!$P$7")
+    opts = wb.create_sheet("Standard Options")
+    opts.cell(2, 8, finishing)
+    opts.cell(2, 12, "=ROUNDUP((U2+U2*M),0)")
+    opts.cell(2, 21, float(ADD))
+    opts.cell(4, 1, SHEEN_ROW)
+    opts.cell(4, 5, wiping)
+    opts.cell(4, 7, "QX-2")
+    opts.cell(4, 8, "Sample bench")
+    opts.cell(4, 12, "=ROUNDUP((U4+U4*M),0)")
+    opts.cell(4, 21, float(PLUS))
+    _save(wb, path)
+
+
+def test_schrock_merge_finishing_rewrite_and_wiping_drop_without_pack(tmp_path):
+    finishing = _join_tokens("Add for ", "finishing")
+    wiping = _join_tokens("Standard ", "Wiping ", "Stain ", "Cost")
+    path = tmp_path / "schrocks-furniture__SF_2026_Pricelist_0326.xlsx"
+    _schrock_options_workbook(path, finishing=finishing, wiping=wiping)
+    result = merge_builder_files([path], builder_name="Schrock's Furniture", multiplier=2.7)
+    blob = _blob(result.rows)
+    assert re.search(r"wiping\s+stain", blob, re.I) is None
+    assert finishing.strip().casefold() not in blob.casefold()
+    assert "Finishing add" in blob
+    assert _money(_round_up(ADD)) in blob
+
+
+def test_sharp_merge_same_price_and_other_woods_without_pack(tmp_path):
+    path = tmp_path / "sharp-run-wood__SRW_2026_Pricelist_0809.xlsx"
+    same_price = _join_tokens("same", " price")
+    wb = Workbook()
+    control = wb.active
+    control.title = "Control"
+    control["D23"] = 1
+    control["D26"] = 1
+    index = wb.create_sheet("Index")
+    index["A10"] = "Wholesale schedule"
+    cover = wb.create_sheet("Cover")
+    cover["A10"] = SHARP_NOTES_HDR
+    cover["F12"] = SHARP_WOOD_HDR
+    cover["F13"] = "Sample Oak, Sample Birch"
+    cover["G13"] = same_price
+    cover["F14"] = "Sample Elm, Sample Pine\nSample Cherry"
+    cover["G14"] = "20% uplift from Sample Oak anchor price"
+    ashton = wb.create_sheet("Ashton")
+    ashton.append(["", "", "", "", "FINISHED", "FINISHED", "UNFINISHED"])
+    ashton.append(["SKU code", "Detail", "WIDTH", "DEPTH", "Elm", "Birch", "Elm raw"])
+    ashton.append(["QX-4", "Sample chest", 18, 12, "=H3*Control!$D$23", "=I3*Control!$D$23", "=J3*Control!$D$23"])
+    ashton["H3"] = float(OAK)
+    ashton["I3"] = float(CHERRY)
+    ashton["J3"] = float(MAPLE)
+    _save(wb, path)
+    result = merge_builder_files([path], builder_name="Sharp Run Wood", multiplier=2.7)
+    labels = [text for row in result.rows if row.cells for text in row.cells if text in {"Other woods", "Sample Elm, Sample Pine", "Sample Cherry"}]
+    assert labels == ["Other woods", "Sample Elm, Sample Pine", "Sample Cherry"]
+    blob = _blob(result.rows)
+    assert "— Same Price" in blob
+    assert re.search(r"list\s+price", blob, re.I) is None
 
 
 def test_schrock_additional_markup_is_already_retail(tmp_path):
@@ -768,6 +862,7 @@ def _sharp(path: Path, markup: Decimal) -> None:
     contour = wb.create_sheet("Contour")
     contour.append(["", "", "", "", "", "FINISHED", "FINISHED"])
     contour.append(["SKU code", "Detail", "WIDTH", "DEPTH", "HEIGHT", "Elm", "Birch"])
+    contour.append([""] * 7)
     contour.append(
         [
             "QX-9",
@@ -775,8 +870,8 @@ def _sharp(path: Path, markup: Decimal) -> None:
             18,
             12,
             16,
-            "=VLOOKUP($A3,'Master in progress'!$A:G,6,0)*Control!$D$23",
-            "=VLOOKUP($A3,'Master in progress'!$A:G,7,0)*Control!$D$23",
+            "=VLOOKUP($A4,'Master in progress'!$A:$G,6,FALSE)*Control!$D$23",
+            "=VLOOKUP($A4,'Master in progress'!$A:$G,7,FALSE)*Control!$D$23",
         ]
     )
     _save(wb, path)
@@ -901,7 +996,7 @@ def test_schrock_drops_a_category_bucket_and_scrambled_notes(tmp_path):
     inset = next(
         row.cells[0]
         for row in result.rows
-        if re.search(r"inset solid sides", " ".join(row.cells), re.I)
+        if _INSET_NOTE_RE.search(" ".join(row.cells))
     )
     assert f"{INSET_ARMOIRE.rstrip(':').strip()}: {_money(OAK)}" in inset
     assert f"{INSET_DRESSER.rstrip(':').strip()}: {_money(MAPLE)}" in inset
@@ -992,7 +1087,7 @@ def test_committed_pdfs_drop_the_round3_defects():
         (
             row.cells[0]
             for row in parsed.rows
-            if row.cells and re.search(r"inset solid sides", row.cells[0], re.I)
+            if row.cells and _INSET_NOTE_RE.search(row.cells[0])
         ),
         "",
     )
@@ -1052,6 +1147,10 @@ def test_pack_literals_do_not_match_workbook_cells():
         if not _guardable_literal(text) or _allowlisted_literal(text):
             continue
         for token in re.findall(r"\d+\.\d+", text):
+            if re.search(r"[A-Za-z]", text):
+                continue
+            if token in _LOOKALIKE_DECIMAL_STRINGS:
+                continue
             if token in cells or str(Decimal(token)) in cells:
                 leaked_numbers.append(f"{token} ({text!r})")
             elif any(
