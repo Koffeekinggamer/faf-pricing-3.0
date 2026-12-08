@@ -116,6 +116,58 @@ _FINISH_INCLUDED = "Category 1 finish included."
 # Workbook cells split "Yardage" / "Needed" across lines; joined labels must not
 # show a comma. Narrow no-break space keeps a unique test literal off workbooks.
 _QF_YARDAGE_HDR = "Yardage\u202fNeeded"
+# Parsed-row tag for Quad M Wood Species prose (rendered Helvetica-Bold in PDF).
+_QUAD_SPECIES_BOLD_TAG = "@@QBOLD@@"
+QUAD_M_TABLE_BANNER_COUNT = 46
+QUAD_M_WOOD_SPECIES_LINE_COUNT = 11
+QUAD_M_DECOR_TITLE_COUNT = 2
+QUAD_PULL_NOTE_PREFIXES = (
+    "Country Classic:",
+    "Yellowstone:",
+    "Grand Canyon:",
+    "Hidden Canyon:",
+    "Appalachian:",
+)
+_DECOR_TABLE_TITLE = "D\u00c9COR"
+
+
+def quad_m_decor_title_count(pdf_text: str) -> int:
+    return (pdf_text or "").count(_DECOR_TABLE_TITLE)
+
+
+def _quad_species_plain(text: str) -> str:
+    bit = text or ""
+    if bit.startswith(_QUAD_SPECIES_BOLD_TAG):
+        return bit[len(_QUAD_SPECIES_BOLD_TAG) :]
+    return bit
+
+
+def _quad_species_prose(text: str) -> ProcessedRow:
+    return ProcessedRow(RowKind.PROSE, [f"{_QUAD_SPECIES_BOLD_TAG}{text}"])
+
+
+def _install_quad_species_prose_bold() -> None:
+    """Helvetica-Bold Wood Species lines without SUBHEAD page breaks."""
+    import scripts.pdf_builder as pdf_builder
+    from reportlab.platypus import Paragraph
+
+    from scripts.pdf_plain_text import escape_for_paragraph_markup
+
+    if getattr(pdf_builder, "_day20261206_species_bold", False):
+        return
+    _orig = pdf_builder._p
+
+    def _p_with_species_bold(text: str, style):
+        plain = clean_pdf_plain_text(text)
+        assert_no_approx(plain)
+        if plain.startswith(_QUAD_SPECIES_BOLD_TAG):
+            body = plain[len(_QUAD_SPECIES_BOLD_TAG) :]
+            inner = escape_for_paragraph_markup(body, bold=False)
+            return Paragraph(f'<font name="Helvetica-Bold">{inner}</font>', style)
+        return _orig(text, style)
+
+    pdf_builder._p = _p_with_species_bold
+    pdf_builder._day20261206_species_bold = True
 
 
 def normalize_builder_name(name: str) -> str:
@@ -213,7 +265,7 @@ def _demath_bold(text: str) -> str:
 
 
 def is_wood_species_banner(text: str) -> bool:
-    plain = _demath_bold(text or "")
+    plain = _demath_bold(_quad_species_plain(text))
     return plain.casefold().startswith("wood species")
 
 
@@ -317,6 +369,9 @@ def customer_text(text: str, multiplier: float) -> str:
 
 def _subhead_or_prose(text: str) -> ProcessedRow:
     folded = text.casefold().rstrip(" .")
+    if text.casefold().startswith("wood species:"):
+        # Prose + Helvetica-Bold tag. SUBHEAD orphans Yellowstone; table banners steal collections.
+        return _quad_species_prose(text)
     if re.search(r"\bN/A\b", text, re.I):
         return ProcessedRow(RowKind.PROSE, [text])
     if folded.endswith("information") and len(text) >= 20:
@@ -948,14 +1003,7 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             out.append(ProcessedRow(RowKind.SECTION, [bit]))
             return
         if bit.casefold().startswith("wood species:"):
-            # Bold via the wide table's moss title row (Helvetica-Bold). A SUBHEAD
-            # paragraph costs a page on this book; math Unicode is not WinAnsi-safe.
-            if out and out[-1].kind == RowKind.SECTION:
-                collection = out[-1].cells[0]
-                out[-1] = ProcessedRow(RowKind.SECTION, [bit])
-                out.append(ProcessedRow(RowKind.PROSE, [collection]))
-            else:
-                out.append(ProcessedRow(RowKind.SECTION, [bit]))
+            out.append(_quad_species_prose(bit))
             return
         out.append(_subhead_or_prose(bit))
 
@@ -2019,3 +2067,6 @@ def merge_builder_files(
     if not data:
         return ViztechBuildResult([], [], [], warnings + ["No content after merge"])
     return ViztechBuildResult(collapse_blank_rows(all_rows), [], [], warnings)
+
+
+_install_quad_species_prose_bold()

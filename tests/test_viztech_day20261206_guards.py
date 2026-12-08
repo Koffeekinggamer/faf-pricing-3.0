@@ -19,9 +19,15 @@ from scripts.builders_data import find_builder_by_name
 from scripts.dealer_book import RowKind
 from scripts.price_list_date import evaluate_price_list_update
 from scripts.viztech_day20261206 import (
+    QUAD_M_DECOR_TITLE_COUNT,
+    QUAD_M_TABLE_BANNER_COUNT,
+    QUAD_M_WOOD_SPECIES_LINE_COUNT,
+    QUAD_PULL_NOTE_PREFIXES,
+    quad_m_decor_title_count,
     _QF_YARDAGE_HDR,
     _demath_bold,
     _finish_map,
+    _quad_species_plain,
     is_wood_species_banner,
     _parse_rock_matrix,
     _rock_base_rows,
@@ -1002,6 +1008,17 @@ def _assert_pack_layout(cells: set[str], prestige, expected: dict) -> None:
         assert len(last_body) > 120
 
 
+def _quad_table_banner_titles(rows) -> list[str | None]:
+    banners: list[str | None] = []
+    current: str | None = None
+    for row in rows:
+        if row.kind == RowKind.SECTION and row.cells:
+            current = row.cells[0]
+        elif row.kind == RowKind.WIDE and row.cells[:1] == ["Item"]:
+            banners.append(current)
+    return banners
+
+
 def test_quad_m_pdf_wood_species_text_layer_is_winansi_safe():
     quad_pdf = REPO_ROOT / "sheets" / "Quad_M_Rustics.pdf"
     root = _pack_dir()
@@ -1009,22 +1026,29 @@ def test_quad_m_pdf_wood_species_text_layer_is_winansi_safe():
         pytest.skip("day pack workbooks or Quad M PDF are not on this machine")
     quad_path = next(root.glob("quad*"))
     quad = merge_builder_files([quad_path], builder_name="Quad M Rustics", multiplier=2.7)
-    banners = [
-        row.cells[0]
+    species_lines = [
+        _quad_species_plain(row.cells[0])
         for row in quad.rows
         if row.cells and is_wood_species_banner(row.cells[0])
     ]
-    assert len(banners) == 11
+    assert len(species_lines) == QUAD_M_WOOD_SPECIES_LINE_COUNT
+    table_banners = _quad_table_banner_titles(quad.rows)
+    assert len(table_banners) == QUAD_M_TABLE_BANNER_COUNT
+    assert not any(is_wood_species_banner(title or "") for title in table_banners)
     from pypdf import PdfReader
 
     reader = PdfReader(quad_pdf)
     assert len(reader.pages) == 10
     blob = "\n".join((page.extract_text() or "") for page in reader.pages)
-    for line in banners:
+    assert "@@QBOLD@@" not in blob
+    for line in species_lines:
         assert line.casefold().startswith("wood species:")
         species_tail = line.split(":", 1)[1].strip()
         assert species_tail
         assert species_tail in blob
+    assert quad_m_decor_title_count(blob) == QUAD_M_DECOR_TITLE_COUNT
+    for prefix in QUAD_PULL_NOTE_PREFIXES:
+        assert prefix in blob
 
 
 def test_pack_literals_do_not_match_workbook_cells():
