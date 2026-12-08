@@ -25,6 +25,7 @@ from scripts.viztech_day20261206 import (
     QUAD_PULL_NOTE_PREFIXES,
     build_quad_m_retail_pdf_processed,
     quad_m_decor_title_count,
+    retail_pdf_builder,
     _QF_YARDAGE_HDR,
     _demath_bold,
     _finish_map,
@@ -49,7 +50,7 @@ PACK_ROOT = Path("/tmp/viztech-day20261206/day20261206")
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 # Re-pinned for the day20261206 dispatch hook only.
 VIZTECH_BOOK_SHA256 = "0c02b75edf87c35911c927c4759f47addf60f8a2c4b1e5ae1fc59f8ab3cc0914"
-IMPORT_VIZTECH_BATCH_SHA256 = "968bd7c20b7e18a62d3a2f385c7633557100f47ddd43a5708bb2e053a89beea9"
+IMPORT_VIZTECH_BATCH_SHA256 = "10a1fcf3118f323306c124e34f1c2a989f1fe94c212b4a17f3b9d4cad9d14025"
 
 OAK = Decimal("17.17")
 WALNUT = Decimal("23.41")
@@ -1038,13 +1039,10 @@ def _wood_species_char_runs(pdf_path: Path) -> list[list[dict]]:
 
 
 def test_quad_m_pdf_wood_species_text_layer_is_winansi_safe():
-    import scripts.pdf_builder as pdf_builder
-
     quad_pdf = REPO_ROOT / "sheets" / "Quad_M_Rustics.pdf"
     root = _pack_dir()
     if root is None or not quad_pdf.is_file():
         pytest.skip("day pack workbooks or Quad M PDF are not on this machine")
-    assert not getattr(pdf_builder, "_day20261206_species_bold", False)
     quad_path = next(root.glob("quad*"))
     quad = merge_builder_files([quad_path], builder_name="Quad M Rustics", multiplier=2.7)
     species_lines = [
@@ -1080,7 +1078,9 @@ def test_quad_m_pdf_wood_species_text_layer_is_winansi_safe():
     import pdfplumber
 
     regen = Path("/tmp/quad-m-committed-regen.pdf")
-    build_quad_m_retail_pdf_processed(
+    build_fn = retail_pdf_builder("Quad M Rustics")
+    assert build_fn is not None
+    build_fn(
         quad.rows,
         builder_name="Quad M Rustics",
         updated="2026-12-06",
@@ -1093,6 +1093,61 @@ def test_quad_m_pdf_wood_species_text_layer_is_winansi_safe():
             return "\n".join((page.extract_text() or "") for page in pdf.pages)
 
     assert _pdf_text(regen) == _pdf_text(quad_pdf)
+
+
+def test_quad_m_import_batch_matches_committed_pdf_text_and_styling(
+    tmp_path, monkeypatch
+):
+    quad_pdf = REPO_ROOT / "sheets" / "Quad_M_Rustics.pdf"
+    root = _pack_dir()
+    if root is None or not quad_pdf.is_file():
+        pytest.skip("day pack workbooks or Quad M PDF are not on this machine")
+    quad_file = next(root.glob("quad*"))
+    manifest = tmp_path / "manifest.tsv"
+    manifest.write_text(
+        f"builder_name\tfile\tmultiplier\n"
+        f"Quad M Rustics\t{quad_file.name}\t2.7\n",
+        encoding="utf-8",
+    )
+    sheets_out = tmp_path / "sheets"
+    sheets_out.mkdir()
+    monkeypatch.setattr("scripts.import_viztech_batch.SHEETS_DIR", sheets_out)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "import_viztech_batch",
+            "--manifest",
+            str(manifest),
+            "--sources",
+            str(root),
+            "--date",
+            "2026-12-06",
+            "--force-replace",
+        ],
+    )
+    from scripts.import_viztech_batch import main as import_main
+
+    assert import_main() == 0
+    built = sheets_out / "Quad_M_Rustics.pdf"
+    assert built.is_file()
+    import pdfplumber
+    from pypdf import PdfReader
+
+    assert len(PdfReader(built).pages) == 10
+
+    def _pdf_text(path: Path) -> str:
+        with pdfplumber.open(path) as pdf:
+            return "\n".join((page.extract_text() or "") for page in pdf.pages)
+
+    assert _pdf_text(built) == _pdf_text(quad_pdf)
+    species_pt = 8 + 1.2
+    regen_runs = _wood_species_char_runs(built)
+    committed_runs = _wood_species_char_runs(quad_pdf)
+    assert len(regen_runs) == len(committed_runs) == QUAD_M_WOOD_SPECIES_LINE_COUNT
+    for run in regen_runs:
+        for ch in run:
+            assert "Bold" in (ch.get("fontname") or "")
+            assert abs(float(ch.get("size") or 0) - species_pt) < 0.25
 
 
 def test_pack_literals_do_not_match_workbook_cells():

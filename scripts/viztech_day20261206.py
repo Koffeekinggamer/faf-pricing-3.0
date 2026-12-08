@@ -138,6 +138,30 @@ def _quad_species_prose(text: str) -> ProcessedRow:
     return ProcessedRow(RowKind.PROSE, [text])
 
 
+def _quad_m_species_paragraph_style(text: str, parent) -> "ParagraphStyle | None":
+    from reportlab.lib.styles import ParagraphStyle
+
+    plain = clean_pdf_plain_text(text)
+    if not is_wood_species_banner(plain):
+        return None
+    species_pt = 8 + 1.2
+    return ParagraphStyle(
+        "quadMWoodSpecies",
+        parent=parent,
+        fontName="Helvetica-Bold",
+        fontSize=species_pt,
+        leading=species_pt + 1.8,
+        spaceBefore=1,
+        spaceAfter=1,
+    )
+
+
+def _quad_m_prose_spacer_after(text: str) -> int | None:
+    if is_wood_species_banner(clean_pdf_plain_text(text)):
+        return 1
+    return None
+
+
 def build_quad_m_retail_pdf_processed(
     processed: list[ProcessedRow],
     *,
@@ -146,71 +170,25 @@ def build_quad_m_retail_pdf_processed(
     output_path: Path,
     **kwargs: object,
 ) -> int:
-    """Build Quad M PDF with local 9.2pt Helvetica-Bold Wood Species paragraphs."""
-    from contextlib import contextmanager
+    """Build Quad M PDF with 9.2pt Helvetica-Bold Wood Species prose lines."""
+    from scripts.pdf_builder import build_retail_pdf_processed
 
-    import scripts.pdf_builder as pdf_builder
-    from reportlab.lib.styles import ParagraphStyle
-    from reportlab.platypus import Paragraph, Spacer
+    return build_retail_pdf_processed(
+        processed,
+        builder_name=builder_name,
+        updated=updated,
+        output_path=output_path,
+        prose_part_style=_quad_m_species_paragraph_style,
+        prose_part_spacer_after=_quad_m_prose_spacer_after,
+        **kwargs,
+    )
 
-    from scripts.dealer_terms import filter_prose_cells, is_dealer_terms_text
-    from scripts.pdf_plain_text import escape_for_paragraph_markup
 
-    species_pt = 8 + 1.2
-
-    @contextmanager
-    def _quad_species_pdf_layout():
-        orig_p = pdf_builder._p
-        orig_prose = pdf_builder._prose_flowables
-
-        def _species_style(parent):
-            return ParagraphStyle(
-                "quadMWoodSpecies",
-                parent=parent,
-                fontName="Helvetica-Bold",
-                fontSize=species_pt,
-                leading=species_pt + 1.8,
-                spaceBefore=1,
-                spaceAfter=1,
-            )
-
-        def _p_quad_species(text: str, style):
-            plain = clean_pdf_plain_text(text)
-            assert_no_approx(plain)
-            if is_wood_species_banner(plain):
-                inner = escape_for_paragraph_markup(plain, bold=False)
-                return Paragraph(inner, _species_style(style))
-            return orig_p(text, style)
-
-        def _prose_quad_species(cells: list, body):
-            parts = filter_prose_cells(cells)
-            if not parts:
-                return []
-            flow: list = []
-            for part in parts:
-                if is_dealer_terms_text(part):
-                    continue
-                flow.append(_p_quad_species(part, body))
-                gap = 1 if is_wood_species_banner(clean_pdf_plain_text(part)) else 3
-                flow.append(Spacer(1, gap))
-            return flow
-
-        pdf_builder._p = _p_quad_species
-        pdf_builder._prose_flowables = _prose_quad_species
-        try:
-            yield
-        finally:
-            pdf_builder._p = orig_p
-            pdf_builder._prose_flowables = orig_prose
-
-    with _quad_species_pdf_layout():
-        return pdf_builder.build_retail_pdf_processed(
-            processed,
-            builder_name=builder_name,
-            updated=updated,
-            output_path=output_path,
-            **kwargs,
-        )
+def retail_pdf_builder(builder_name: str):
+    """Optional retail PDF builder for day-pack builders (used by import batch)."""
+    if normalize_builder_name(builder_name).casefold() == "quad m rustics":
+        return build_quad_m_retail_pdf_processed
+    return None
 
 
 def normalize_builder_name(name: str) -> str:
