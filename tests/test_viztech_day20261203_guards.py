@@ -45,9 +45,9 @@ from scripts.viztech_day20261203 import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
-# Re-pinned again for the day20261205 dispatch hook only.
-VIZTECH_BOOK_SHA256 = "004aa0dd71fa6f845791f09aa0d793caa7c429e423508dcd985245f2bb686862"
-IMPORT_VIZTECH_BATCH_SHA256 = "8578ceb85e6ea1e67b16f238e962589ea99e57d46a7a564cdeb391874cfba80d"
+# Re-pinned again for the day20261206 dispatch hook only.
+VIZTECH_BOOK_SHA256 = "78b51aab5d1c7d30552af4036f2c3e65d0b1a3ebc11169c3eb6ce5f08932241a"
+IMPORT_VIZTECH_BATCH_SHA256 = "7aeaaeceb240d058cdb79a469094d6231ee8c7a9151ba35108631a72f1f31b8b"
 
 # Look-alike wholesale amounts. None of these are vendor cells.
 # Grids store floats, which is what openpyxl yields for numeric cells.

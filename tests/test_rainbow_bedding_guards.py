@@ -35,10 +35,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SHARED_SCRIPT_SHA256 = {
     # Re-pinned: body paragraphs pass bold into the shared glyph fallback so a
     # fraction in a bold style is drawn from DejaVu Sans Bold.
-    # Re-pinned for day20261207: trailing_spacer and fresh_narrow_page default
-    # to the previous page breaks. Only that day pack turns them off.
-    # Re-pinned again: that day pack also drops a final spacer so a full
-    # portrait page does not grow a blank page. The default is unchanged.
     "pdf_builder.py": "a49a6234bf177e4da03da425584f07b993df369a4c9b56f42ce4e11ff3807006",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
@@ -51,8 +47,6 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-    # Re-pinned for day20261207: the landscape trailing spacer stays on unless
-    # a caller opts out. The default matches the previous pagination.
     "pdf_table_layout.py": "ce590630afd4aa5271171e9802d511ac4f3eb068d3386fa9bf8d824f7741693e",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
@@ -61,8 +55,8 @@ SHARED_SCRIPT_SHA256 = {
     # hook (same pattern as the day20261201 update noted above).
     # Re-pinned again for the day20261203 dispatch hook only.
     # Re-pinned again for the day20261204 dispatch hook only.
-    # Re-pinned again for the day20261207 dispatch hook only.
-    "viztech_book.py": "004aa0dd71fa6f845791f09aa0d793caa7c429e423508dcd985245f2bb686862",
+    # Re-pinned again for the day20261206 dispatch hook only.
+    "viztech_book.py": "78b51aab5d1c7d30552af4036f2c3e65d0b1a3ebc11169c3eb6ce5f08932241a",
 }
 
 # Builders added after Rainbow Bedding. Stripped alongside Rainbow so the
@@ -108,6 +102,18 @@ DAY20261205_PDFS = (
     "PonVue_Creations.pdf",
     "Preferred_Furnishings.pdf",
     "Premier_Woodcraft.pdf",
+)
+DAY20261206_BUILDERS = (
+    "Prestige Furniture",
+    "Quad M Rustics",
+    "Quality Fabrications",
+    "Rock Country Furniture",
+)
+DAY20261206_PDFS = (
+    "Prestige_Furniture.pdf",
+    "Quad_M_Rustics.pdf",
+    "Quality_Fabrications.pdf",
+    "Rock_Country_Furniture.pdf",
 )
 DAY20261207_BUILDERS = (
     "Sandtree Heirloom Furniture",
@@ -159,6 +165,8 @@ def test_builders_json_adds_only_rainbow_bedding():
         assert names.count(name) == 1
     for name in DAY20261205_BUILDERS:
         assert names.count(name) == 1
+    for name in DAY20261206_BUILDERS:
+        assert names.count(name) == 1
     for name in DAY20261207_BUILDERS:
         assert names.count(name) == 1
     added = {
@@ -166,6 +174,7 @@ def test_builders_json_adds_only_rainbow_bedding():
         *DAY20261203_BUILDERS,
         *DAY20261204_BUILDERS,
         *DAY20261205_BUILDERS,
+        *DAY20261206_BUILDERS,
         *DAY20261207_BUILDERS,
     }
     without = [b for b in builders if b["name"] not in added]
@@ -190,6 +199,8 @@ def test_multipliers_json_adds_only_rainbow_bedding():
         assert multipliers.get(name) == 2.7
     for name in DAY20261205_BUILDERS:
         assert multipliers.get(name) == 2.7
+    for name in DAY20261206_BUILDERS:
+        assert multipliers.get(name) == 2.7
     for name in DAY20261207_BUILDERS:
         assert multipliers.get(name) == 2.7
     added = {
@@ -197,6 +208,7 @@ def test_multipliers_json_adds_only_rainbow_bedding():
         *DAY20261203_BUILDERS,
         *DAY20261204_BUILDERS,
         *DAY20261205_BUILDERS,
+        *DAY20261206_BUILDERS,
         *DAY20261207_BUILDERS,
     }
     without = {k: v for k, v in multipliers.items() if k not in added}
@@ -224,6 +236,8 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
         assert (sheets_dir / name).is_file(), name
     for name in DAY20261205_PDFS:
         assert (sheets_dir / name).is_file(), name
+    for name in DAY20261206_PDFS:
+        assert (sheets_dir / name).is_file(), name
     for name in DAY20261207_PDFS:
         assert (sheets_dir / name).is_file(), name
     excluded = {
@@ -231,6 +245,7 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
         *DAY20261203_PDFS,
         *DAY20261204_PDFS,
         *DAY20261205_PDFS,
+        *DAY20261206_PDFS,
         *DAY20261207_PDFS,
     }
     others = sorted(p for p in sheets_dir.glob("*.pdf") if p.name not in excluded)

@@ -49,8 +49,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # -other-builders dispatch hook ahead of day20261201's own hook (same
 # pattern as this file's own hook over day20261130's). Re-pinned again
 # for the day20261203 dispatch hook (five builders, still a hook only).
-# Re-pinned again for the day20261205 dispatch hook only.
-VIZTECH_BOOK_SHA256 = "004aa0dd71fa6f845791f09aa0d793caa7c429e423508dcd985245f2bb686862"
+# Re-pinned again for the day20261206 dispatch hook only.
+VIZTECH_BOOK_SHA256 = "78b51aab5d1c7d30552af4036f2c3e65d0b1a3ebc11169c3eb6ce5f08932241a"
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 
 
