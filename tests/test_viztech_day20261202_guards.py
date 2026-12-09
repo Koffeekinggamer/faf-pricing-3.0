@@ -36,9 +36,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # new day-pack logic creeping back in) should be deliberate and re-pin this.
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 # Re-pinned for the day20261203 dispatch hook. price_list_date.py is unchanged.
-# Re-pinned again for the day20261205 dispatch hook only.
-VIZTECH_BOOK_SHA256 = "ed8e2299867e03c57238579a64742bdbd48832927e8e24b9e0ba836b5d69fd19"
-IMPORT_VIZTECH_BATCH_SHA256 = "5b0a4795c774ec14396fb527c411aad53fabdeee4e7d6fccb1ee65f68f3d5158"
+# Re-pinned again for the day20261206 dispatch hook only.
+VIZTECH_BOOK_SHA256 = "0c02b75edf87c35911c927c4759f47addf60f8a2c4b1e5ae1fc59f8ab3cc0914"
+IMPORT_VIZTECH_BATCH_SHA256 = "968bd7c20b7e18a62d3a2f385c7633557100f47ddd43a5708bb2e053a89beea9"
 
 
 def _sha256(path: Path) -> str:
