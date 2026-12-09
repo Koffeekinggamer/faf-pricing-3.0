@@ -22,6 +22,8 @@ from scripts.pdf_builder import build_retail_pdf_processed
 from scripts.viztech_day20261206 import (
     QUAD_M_DECOR_TITLE_COUNT,
     QUAD_M_TABLE_BANNER_COUNT,
+    QUAD_M_UPGRADES_FONT_PT,
+    QUAD_M_UPGRADES_LINE_COUNT,
     QUAD_M_WOOD_SPECIES_FONT_PT,
     QUAD_M_WOOD_SPECIES_LINE_COUNT,
     QUAD_PULL_NOTE_PREFIXES,
@@ -1018,6 +1020,26 @@ def _quad_table_banner_titles(rows) -> list[str | None]:
     return banners
 
 
+def _upgrades_char_runs(pdf_path: Path) -> list[list[dict]]:
+    from collections import defaultdict
+
+    import pdfplumber
+
+    runs: list[list[dict]] = []
+    with pdfplumber.open(pdf_path) as pdf:
+        for page in pdf.pages:
+            by_top: dict[int, list[dict]] = defaultdict(list)
+            for ch in page.chars:
+                by_top[round(ch["top"])].append(ch)
+            for top in sorted(by_top):
+                line = "".join(
+                    c["text"] for c in sorted(by_top[top], key=lambda item: item["x0"])
+                )
+                if line.strip().casefold() in {"upgrades", "upgrade"}:
+                    runs.append(by_top[top])
+    return runs
+
+
 def _wood_species_char_runs(pdf_path: Path) -> list[list[dict]]:
     from collections import defaultdict
 
@@ -1072,6 +1094,13 @@ def test_quad_m_pdf_wood_species_text_layer_is_winansi_safe():
         for ch in run:
             assert "Bold" in (ch.get("fontname") or "")
             assert abs(float(ch.get("size") or 0) - species_pt) < 0.25
+    upgrades_pt = QUAD_M_UPGRADES_FONT_PT
+    upgrades_runs = _upgrades_char_runs(quad_pdf)
+    assert len(upgrades_runs) == QUAD_M_UPGRADES_LINE_COUNT
+    for run in upgrades_runs:
+        for ch in run:
+            assert "Bold" in (ch.get("fontname") or "")
+            assert abs(float(ch.get("size") or 0) - upgrades_pt) < 0.25
     assert quad_m_decor_title_count(blob) == QUAD_M_DECOR_TITLE_COUNT
     for prefix in QUAD_PULL_NOTE_PREFIXES:
         assert prefix in blob
@@ -1146,6 +1175,18 @@ def test_quad_m_import_batch_matches_committed_pdf_text_and_styling(
         for ch in run:
             assert "Bold" in (ch.get("fontname") or "")
             assert abs(float(ch.get("size") or 0) - species_pt) < 0.25
+    upgrades_pt = QUAD_M_UPGRADES_FONT_PT
+    regen_upgrades = _upgrades_char_runs(built)
+    committed_upgrades = _upgrades_char_runs(quad_pdf)
+    assert (
+        len(regen_upgrades)
+        == len(committed_upgrades)
+        == QUAD_M_UPGRADES_LINE_COUNT
+    )
+    for run in regen_upgrades:
+        for ch in run:
+            assert "Bold" in (ch.get("fontname") or "")
+            assert abs(float(ch.get("size") or 0) - upgrades_pt) < 0.25
 
 
 def test_pack_literals_do_not_match_workbook_cells():

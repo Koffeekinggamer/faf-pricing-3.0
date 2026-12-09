@@ -116,7 +116,7 @@ _FINISH_INCLUDED = "Category 1 finish included."
 # Workbook cells split "Yardage" / "Needed" across lines; joined labels must not
 # show a comma. Narrow no-break space keeps a unique test literal off workbooks.
 _QF_YARDAGE_HDR = "Yardage\u202fNeeded"
-QUAD_M_TABLE_BANNER_COUNT = 46
+QUAD_M_TABLE_BANNER_COUNT = 43
 QUAD_M_WOOD_SPECIES_LINE_COUNT = 11
 QUAD_M_DECOR_TITLE_COUNT = 2
 QUAD_PULL_NOTE_PREFIXES = (
@@ -139,6 +139,8 @@ def _quad_species_subhead(text: str) -> ProcessedRow:
 
 
 QUAD_M_WOOD_SPECIES_FONT_PT = 10.0
+QUAD_M_UPGRADES_FONT_PT = 10.0
+QUAD_M_UPGRADES_LINE_COUNT = 7
 
 
 def normalize_builder_name(name: str) -> str:
@@ -340,9 +342,6 @@ def customer_text(text: str, multiplier: float) -> str:
 
 def _subhead_or_prose(text: str) -> ProcessedRow:
     folded = text.casefold().rstrip(" .")
-    if folded in {"upgrades", "upgrade"}:
-        # Regular body keeps the Old Faithful species SUBHEAD on the prior page.
-        return ProcessedRow(RowKind.PROSE, [text])
     if text.casefold().startswith("wood species:"):
         return _quad_species_subhead(text)
     if re.search(r"\bN/A\b", text, re.I):
@@ -938,6 +937,17 @@ def _parse_quad(path: Path, multiplier: float) -> list[ProcessedRow]:
         wb.close()
 
 
+def _quad_headers_match(left: dict, right: dict) -> bool:
+    def _shape(header: dict) -> tuple:
+        return (
+            tuple(header.get("dim_cols") or ()),
+            tuple(sorted((col, header["labels"].get(col)) for col in header["price_cols"])),
+            tuple(header.get("extra_dims") or ()),
+        )
+
+    return _shape(left) == _shape(right)
+
+
 def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRow]:
     split = _second_item_column(ws)
     max_col = (split - 1) if split else (ws.max_column or 1)
@@ -1037,6 +1047,18 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             return f"{first}: {texts[1][1]}"
         return " ".join(text for _, text in texts)
 
+    def _wide_table_can_continue(header_cells: list[str]) -> bool:
+        if not out:
+            return False
+        last_header: list[str] | None = None
+        for row in reversed(out):
+            if row.kind == RowKind.WIDE and row.cells[:1] == ["Item"]:
+                last_header = row.cells
+                break
+            if row.kind in (RowKind.SUBHEAD, RowKind.SECTION, RowKind.TITLE, RowKind.PROSE):
+                return False
+        return bool(last_header) and last_header == header_cells
+
     def _flush() -> None:
         nonlocal block
         if not block or header is None:
@@ -1056,12 +1078,15 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             if any(_is_dimension_text(item["extras"].get(col, "")) for item in block)
         ]
         labels = [header["labels"].get(col) or "Price" for col in price_cols]
-        out.append(
-            ProcessedRow(
-                RowKind.WIDE,
-                ["Item", "Description", "Size", *[label for _col, label in dim_show], *labels],
-            )
-        )
+        header_cells = [
+            "Item",
+            "Description",
+            "Size",
+            *[label for _col, label in dim_show],
+            *labels,
+        ]
+        if not _wide_table_can_continue(header_cells):
+            out.append(ProcessedRow(RowKind.WIDE, header_cells))
         for item in block:
             cells = [item["code"], item["desc"], item["size"]]
             cells.extend(item["extras"].get(col, "") for col, _label in dim_show)
@@ -1155,7 +1180,6 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
         if mode in {"burl", "antler"}:
             continue
         if _ITEM_HDR_RE.match(code):
-            _flush()
             mode = ""
             dim_cols = [
                 index
@@ -1190,12 +1214,18 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             price_cols = sorted(
                 index for index in labels if index not in dim_cols and index >= 2
             )
-            header = {
+            next_header = {
                 "dim_cols": dim_cols,
                 "labels": labels,
                 "price_cols": price_cols,
                 "extra_dims": extra_dims,
             }
+            # Workbooks repeat ITEM# after UPGRADES with the same columns; keep one grid.
+            if header is not None and block and _quad_headers_match(header, next_header):
+                pending = []
+                continue
+            _flush()
+            header = next_header
             pending = []
             continue
         if header is not None and _CODE_RE.match(code):
