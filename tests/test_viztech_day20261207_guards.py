@@ -802,6 +802,16 @@ def test_schrock_cached_wood_is_published_and_an_uncached_factor_is_not(tmp_path
     assert viztech_forbidden(result.rows) == []
 
 
+def test_customer_text_strips_bare_approx_without_pack():
+    """Bare approx / approx. tokens must not reach customer copy."""
+    out_dot = customer_text("Sample width sizing fourteen inches approx.", 2.7)
+    assert out_dot
+    assert "approx" not in out_dot.casefold()
+    out_bare = customer_text("Sample width sizing fourteen inches approx overall", 2.7)
+    assert out_bare
+    assert "approx" not in out_bare.casefold()
+
+
 def test_customer_text_drops_catalog_marks_and_derivation_wording():
     assert customer_text("See Catalog Page 44 for the drawing", 2.7) == "See for the drawing"
     assert customer_text("Glaze layer add 10% on top tier", 2.7) == "Glaze layer add 10% on top tier"
