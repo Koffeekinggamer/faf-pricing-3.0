@@ -56,8 +56,8 @@ SHARED_SCRIPT_SHA256 = {
     # Re-pinned again for the day20261203 dispatch hook only.
     # Re-pinned again for the day20261204 dispatch hook only.
     # Re-pinned again for the day20261206 dispatch hook only.
-    # Re-pinned again for the day20261207 and day20261208 dispatch hooks only.
-    "viztech_book.py": "81572785118dc7321249fc9ca2dedb3751d3e4673c994554295aebb6998d3131",
+    # Re-pinned again for the day20261207, day20261208, and day20261209 dispatch hooks only.
+    "viztech_book.py": "25627772872056965cdb6b5b0d53824589ac9c70bfc4a41f3f9422cd2e0de16f",
 }
 
 # Builders added after Rainbow Bedding. Stripped alongside Rainbow so the
@@ -140,6 +140,20 @@ DAY20261208_PDFS = (
     "Southedge_Furniture.pdf",
     "Spotts_Road_Woodworks_LLC.pdf",
 )
+DAY20261209_BUILDERS = (
+    "Spring Valley Woodshop",
+    "Star Tech Poly",
+    "Stone River Furniture",
+    "Stoney Acres Furniture",
+    "Sunrise Cabinets",
+)
+DAY20261209_PDFS = (
+    "Spring_Valley_Woodshop.pdf",
+    "Star_Tech_Poly.pdf",
+    "Stone_River_Furniture.pdf",
+    "Stoney_Acres_Furniture.pdf",
+    "Sunrise_Cabinets.pdf",
+)
 
 # data/builders.json and data/multipliers.json with the Rainbow Bedding
 # entry removed, re-serialized via the shared save_* helpers — i.e. `main`
@@ -186,6 +200,8 @@ def test_builders_json_adds_only_rainbow_bedding():
         assert names.count(name) == 1
     for name in DAY20261208_BUILDERS:
         assert names.count(name) == 1
+    for name in DAY20261209_BUILDERS:
+        assert names.count(name) == 1
     added = {
         BUILDER_NAME,
         *DAY20261203_BUILDERS,
@@ -194,6 +210,7 @@ def test_builders_json_adds_only_rainbow_bedding():
         *DAY20261206_BUILDERS,
         *DAY20261207_BUILDERS,
         *DAY20261208_BUILDERS,
+        *DAY20261209_BUILDERS,
     }
     without = [b for b in builders if b["name"] not in added]
 
@@ -223,6 +240,8 @@ def test_multipliers_json_adds_only_rainbow_bedding():
         assert multipliers.get(name) == 2.7
     for name in DAY20261208_BUILDERS:
         assert multipliers.get(name) == 2.7
+    for name in DAY20261209_BUILDERS:
+        assert multipliers.get(name) == 2.7
     added = {
         BUILDER_NAME,
         *DAY20261203_BUILDERS,
@@ -231,6 +250,7 @@ def test_multipliers_json_adds_only_rainbow_bedding():
         *DAY20261206_BUILDERS,
         *DAY20261207_BUILDERS,
         *DAY20261208_BUILDERS,
+        *DAY20261209_BUILDERS,
     }
     without = {k: v for k, v in multipliers.items() if k not in added}
 
@@ -263,6 +283,8 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
         assert (sheets_dir / name).is_file(), name
     for name in DAY20261208_PDFS:
         assert (sheets_dir / name).is_file(), name
+    for name in DAY20261209_PDFS:
+        assert (sheets_dir / name).is_file(), name
     excluded = {
         "Rainbow_Bedding.pdf",
         *DAY20261203_PDFS,
@@ -271,6 +293,7 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
         *DAY20261206_PDFS,
         *DAY20261207_PDFS,
         *DAY20261208_PDFS,
+        *DAY20261209_PDFS,
     }
     others = sorted(p for p in sheets_dir.glob("*.pdf") if p.name not in excluded)
     h = hashlib.sha256()
