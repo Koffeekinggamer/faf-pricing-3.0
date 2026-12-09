@@ -28,6 +28,8 @@ from scripts import viztech_day20261202 as day_pack_1202
 from scripts import viztech_day20261203 as day_pack_1203
 from scripts import viztech_day20261204 as day_pack_1204
 from scripts import viztech_day20261205 as day_pack_1205
+from scripts import viztech_day20261206 as day_pack_1206
+from scripts import viztech_day20261207 as day_pack_1207
 from scripts import viztech_day20261208 as day_pack_1208
 from scripts.viztech_book import (
     merge_builder_files,
@@ -71,18 +73,14 @@ def main() -> int:
 
         mult = float(groups[builder_name][0].get("multiplier") or 2.7)
         assert_no_approx(builder_name)
-        res = merge_builder_files(files, builder_name=builder_name, multiplier=mult)
-        if res.warnings and not res.rows:
-            report["skipped"].append(
-                {"builder": builder_name, "reason": "; ".join(res.warnings)}
-            )
+        if not files:
             continue
-        if not res.rows:
-            report["skipped"].append({"builder": builder_name, "reason": "no rows"})
-            continue
-
         if day_pack_1208.is_day_pack_builder(builder_name):
             incoming_pld = day_pack_1208.infer_for_viztech_files(files)
+        elif day_pack_1207.is_day_pack_builder(builder_name):
+            incoming_pld = day_pack_1207.infer_for_viztech_files(files)
+        elif day_pack_1206.is_day_pack_builder(builder_name):
+            incoming_pld = day_pack_1206.infer_for_viztech_files(files)
         elif day_pack_1205.is_day_pack_builder(builder_name):
             incoming_pld = day_pack_1205.infer_for_viztech_files(files)
         elif day_pack_1204.is_day_pack_builder(builder_name):
@@ -108,6 +106,16 @@ def main() -> int:
             report["skipped"].append({"builder": builder_name, "reason": pld_reason})
             continue
 
+        res = merge_builder_files(files, builder_name=builder_name, multiplier=mult)
+        if res.warnings and not res.rows:
+            report["skipped"].append(
+                {"builder": builder_name, "reason": "; ".join(res.warnings)}
+            )
+            continue
+        if not res.rows:
+            report["skipped"].append({"builder": builder_name, "reason": "no rows"})
+            continue
+
         bad = viztech_forbidden(res.rows)
         if bad:
             report["skipped"].append(
@@ -117,6 +125,11 @@ def main() -> int:
 
         slug = slugify(builder_name)
         pdf_path = SHEETS_DIR / f"{slug}.pdf"
+        day_pdf = (
+            day_pack_1207.pdf_build_options(builder_name)
+            if day_pack_1207.is_day_pack_builder(builder_name)
+            else {}
+        )
         pages = build_retail_pdf_processed(
             res.rows,
             builder_name=builder_name,
@@ -130,16 +143,24 @@ def main() -> int:
                 or day_pack_1203.uses_compact_first_page(builder_name)
                 or day_pack_1204.uses_compact_first_page(builder_name)
                 or day_pack_1205.uses_compact_first_page(builder_name)
+                or day_pack_1206.uses_compact_first_page(builder_name)
+                or day_pack_1207.uses_compact_first_page(builder_name)
                 or day_pack_1208.uses_compact_first_page(builder_name)
             ),
+            **day_pdf,
         )
         pdf_paths.append(pdf_path)
         pld_iso = incoming_pld.isoformat() if incoming_pld else None
+        note = (
+            day_pack_1206.index_note(builder_name)
+            if day_pack_1206.is_day_pack_builder(builder_name)
+            else None
+        )
         upsert_builder(
             builder_name,
             f"sheets/{slug}.pdf",
             args.date,
-            None,
+            note,
             price_list_date=pld_iso,
         )
         set_stored_multiplier(builder_name, mult)

@@ -111,6 +111,8 @@ def build_retail_pdf_processed(
     all_landscape: bool = False,
     empty_table_cells_as_dash: bool = True,
     compact_first_page: bool = False,
+    trailing_spacer: bool = True,
+    fresh_narrow_page: bool = True,
 ) -> int:
     assert_no_approx(builder_name, updated)
     processed = collapse_blank_rows(processed)
@@ -215,8 +217,10 @@ def build_retail_pdf_processed(
         # Mid-collection wood-group flushes clear pending_lead; reuse active_section
         section_title = sections[-1] if sections else active_section
         ncol = max((len(r) for r in wide_buf), default=0)
-        # Narrow option tables start on a fresh portrait page (skipped when all-landscape)
-        if section_title and ncol <= 3 and not all_landscape:
+        # Narrow option tables start on a fresh portrait page (skipped when all-landscape).
+        # A day pack can keep them on the current page so a short landscape table
+        # is not left alone.
+        if fresh_narrow_page and section_title and ncol <= 3 and not all_landscape:
             skip_break = compact_first_page and not _story_has_body_content(story)
             if not skip_break:
                 story.append(NextPageTemplate("portrait"))
@@ -229,6 +233,7 @@ def build_retail_pdf_processed(
             section_title=section_title,
             lock_landscape=all_landscape,
             empty_as_dash=empty_table_cells_as_dash,
+            trailing_spacer=trailing_spacer,
         )
         lead = [_p(t, title_style) for t in titles]
         for s in sections[:-1]:
@@ -445,6 +450,14 @@ def build_retail_pdf_processed(
         story.pop(0)
     while story and isinstance(story[0], PageBreak):
         story.pop(0)
+
+    # Day packs pass trailing_spacer=False. A portrait table still ends with
+    # a 6pt spacer, and that spacer opens a blank page when the table already
+    # fills the frame. Drop only a spacer that is the last flowable. The
+    # default leaves every other builder's story unchanged.
+    if not trailing_spacer:
+        while story and isinstance(story[-1], Spacer):
+            story.pop()
 
     doc.build(story)
     return page_count_box["n"]

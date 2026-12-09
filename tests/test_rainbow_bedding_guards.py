@@ -35,7 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SHARED_SCRIPT_SHA256 = {
     # Re-pinned: body paragraphs pass bold into the shared glyph fallback so a
     # fraction in a bold style is drawn from DejaVu Sans Bold.
-    "pdf_builder.py": "d515dcbe8a04c9aa1f27beb967174470b057a54b0636db9fc7582fc41b15f483",
+    "pdf_builder.py": "a49a6234bf177e4da03da425584f07b993df369a4c9b56f42ce4e11ff3807006",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
@@ -47,7 +47,7 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-    "pdf_table_layout.py": "91f2dbd348a836da236452dd15b3dded7c32491dbff3011fba05d6fa634fbcde",
+    "pdf_table_layout.py": "ce590630afd4aa5271171e9802d511ac4f3eb068d3386fa9bf8d824f7741693e",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of
@@ -55,9 +55,9 @@ SHARED_SCRIPT_SHA256 = {
     # hook (same pattern as the day20261201 update noted above).
     # Re-pinned again for the day20261203 dispatch hook only.
     # Re-pinned again for the day20261204 dispatch hook only.
-    # Re-pinned again for the day20261205 dispatch hook only.
-    # Re-pinned again for the day20261208 dispatch hook only.
-    "viztech_book.py": "c0a552758021fca08b6b9952e8d1d230ead55404d343d8b4d946d036625f25d8",
+    # Re-pinned again for the day20261206 dispatch hook only.
+    # Re-pinned again for the day20261207 and day20261208 dispatch hooks only.
+    "viztech_book.py": "81572785118dc7321249fc9ca2dedb3751d3e4673c994554295aebb6998d3131",
 }
 
 # Builders added after Rainbow Bedding. Stripped alongside Rainbow so the
@@ -103,6 +103,28 @@ DAY20261205_PDFS = (
     "PonVue_Creations.pdf",
     "Preferred_Furnishings.pdf",
     "Premier_Woodcraft.pdf",
+)
+DAY20261206_BUILDERS = (
+    "Prestige Furniture",
+    "Quad M Rustics",
+    "Quality Fabrications",
+    "Rock Country Furniture",
+)
+DAY20261206_PDFS = (
+    "Prestige_Furniture.pdf",
+    "Quad_M_Rustics.pdf",
+    "Quality_Fabrications.pdf",
+    "Rock_Country_Furniture.pdf",
+)
+DAY20261207_BUILDERS = (
+    "Sandtree Heirloom Furniture",
+    "Schrock's Furniture",
+    "Sharp Run Wood",
+)
+DAY20261207_PDFS = (
+    "Sandtree_Heirloom_Furniture.pdf",
+    "Schrock_s_Furniture.pdf",
+    "Sharp_Run_Wood.pdf",
 )
 DAY20261208_BUILDERS = (
     "Siesta Outdoors",
@@ -158,6 +180,10 @@ def test_builders_json_adds_only_rainbow_bedding():
         assert names.count(name) == 1
     for name in DAY20261205_BUILDERS:
         assert names.count(name) == 1
+    for name in DAY20261206_BUILDERS:
+        assert names.count(name) == 1
+    for name in DAY20261207_BUILDERS:
+        assert names.count(name) == 1
     for name in DAY20261208_BUILDERS:
         assert names.count(name) == 1
     added = {
@@ -165,6 +191,8 @@ def test_builders_json_adds_only_rainbow_bedding():
         *DAY20261203_BUILDERS,
         *DAY20261204_BUILDERS,
         *DAY20261205_BUILDERS,
+        *DAY20261206_BUILDERS,
+        *DAY20261207_BUILDERS,
         *DAY20261208_BUILDERS,
     }
     without = [b for b in builders if b["name"] not in added]
@@ -189,6 +217,10 @@ def test_multipliers_json_adds_only_rainbow_bedding():
         assert multipliers.get(name) == 2.7
     for name in DAY20261205_BUILDERS:
         assert multipliers.get(name) == 2.7
+    for name in DAY20261206_BUILDERS:
+        assert multipliers.get(name) == 2.7
+    for name in DAY20261207_BUILDERS:
+        assert multipliers.get(name) == 2.7
     for name in DAY20261208_BUILDERS:
         assert multipliers.get(name) == 2.7
     added = {
@@ -196,6 +228,8 @@ def test_multipliers_json_adds_only_rainbow_bedding():
         *DAY20261203_BUILDERS,
         *DAY20261204_BUILDERS,
         *DAY20261205_BUILDERS,
+        *DAY20261206_BUILDERS,
+        *DAY20261207_BUILDERS,
         *DAY20261208_BUILDERS,
     }
     without = {k: v for k, v in multipliers.items() if k not in added}
@@ -223,6 +257,10 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
         assert (sheets_dir / name).is_file(), name
     for name in DAY20261205_PDFS:
         assert (sheets_dir / name).is_file(), name
+    for name in DAY20261206_PDFS:
+        assert (sheets_dir / name).is_file(), name
+    for name in DAY20261207_PDFS:
+        assert (sheets_dir / name).is_file(), name
     for name in DAY20261208_PDFS:
         assert (sheets_dir / name).is_file(), name
     excluded = {
@@ -230,6 +268,8 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
         *DAY20261203_PDFS,
         *DAY20261204_PDFS,
         *DAY20261205_PDFS,
+        *DAY20261206_PDFS,
+        *DAY20261207_PDFS,
         *DAY20261208_PDFS,
     }
     others = sorted(p for p in sheets_dir.glob("*.pdf") if p.name not in excluded)
