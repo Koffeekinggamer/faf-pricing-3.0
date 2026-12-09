@@ -161,9 +161,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned after Maple Lane Woodshop was regenerated so eighths fractions
 # are drawn from DejaVu instead of a ZapfDingbats box. Later day-pack PDFs
 # stay outside this hash.
-# Re-pinned when sheets/Lamb_Woodworking.pdf was replaced from the 2027 list.
+# Re-pinned when sheets/Lamb_Woodworking.pdf was replaced from the 2027 list,
+# and again when that PDF was regenerated (shared option pages, pinned logo name).
 # Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "7a6374e462e3d932847090c1d47fdce28dd50fc3b86240109d1ee832acdf7457"
+OTHER_PDFS_SHA256 = "be169ed8206b1b9bf66bad01f8f945edada5c27bd8ab7d56c4a1dccc6186f06f"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():

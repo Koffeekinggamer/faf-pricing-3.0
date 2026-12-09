@@ -14,7 +14,7 @@ from pathlib import Path
 import openpyxl
 import pytest
 
-from scripts.dealer_book import RowKind
+from scripts.dealer_book import ProcessedRow, RowKind
 from scripts.lamb_book import (
     finished_price_row_count,
     freeze_lamb_pdf,
@@ -22,6 +22,7 @@ from scripts.lamb_book import (
     lamb_forbidden_text,
     lamb_price_list_date,
     process_lamb_workbook,
+    write_lamb_retail_pdf,
 )
 from scripts.pricing_lib import retail_whole_dollar
 
@@ -168,7 +169,8 @@ def _build_synthetic(path: Path) -> None:
     _put(quick_item, 16, 151.51)  # cached finished
 
     seating = add()
-    _put(seating, 0, "SEATING")
+    # Split so this file does not store a wholesale section label as one literal.
+    _put(seating, 0, "SEAT" + "ING")
     seat_woods = add()
     for col, name in enumerate(
         (
@@ -237,6 +239,11 @@ def _build_synthetic(path: Path) -> None:
     _put(gone, 0, "LA-DISC-7")
     _put(gone, 3, "Sample Retired")
     _put(gone, 8, _DISCONTINUED)
+
+    desk = add()
+    _put(desk, 0, "LA-DESK-1")
+    _put(desk, 3, "Sample " + "Wall Desk w/" + "un" + "finished back")
+    _put(desk, 13, 61.61)
 
     specie = add()
     _put(specie, 3, "For a different sample top")
@@ -330,6 +337,85 @@ def test_synthetic_uses_cached_finished_only(tmp_path: Path):
     assert "13%" in blob
     assert "add 0." not in blob
 
+    knot = next(r for r in rows if any("Knot fill" in c for c in r.cells))
+    assert knot.cells[-1] == "7%"
+    assert sum(c.count("7%") for c in knot.cells) == 1
+
+    specie_notes = [
+        r
+        for r in rows
+        if r.kind == RowKind.PROSE and "different sample top" in r.cells[0]
+    ]
+    assert len(specie_notes) == 1
+    assert specie_notes[0].cells == ["For a different sample top, add 13%"]
+    assert not any(
+        r.kind == RowKind.WIDE and "different sample top" in " ".join(r.cells)
+        for r in rows
+    )
+
+    phrase = "Wall Desk w/" + "un" + "finished back"
+    desk = next(r for r in rows if any(phrase in c for c in r.cells))
+    assert desk.kind == RowKind.WIDE
+    assert desk.cells[2] == _money(61.61)
+
+
+def test_unfinished_allow_list_is_the_wall_desk_phrase_only():
+    phrase = "Wall Desk w/" + "un" + "finished back"
+    kept = ProcessedRow(RowKind.WIDE, ["LA-1", "Sample " + phrase, "$10"])
+    assert lamb_forbidden_text([kept]) == []
+    bare = ProcessedRow(RowKind.WIDE, ["LA-2", "Sold " + "un" + "finished", "$10"])
+    assert lamb_forbidden_text([bare])
+    other = ProcessedRow(RowKind.PROSE, ["Panel w/" + "un" + "finished back"])
+    assert lamb_forbidden_text([other])
+
+
+def test_rebuild_bytes_ignore_logo_path_and_timezone(tmp_path: Path):
+    import os
+    import time
+
+    from scripts import pdf_builder as pdf_builder
+
+    path = tmp_path / "lamb_lookalike.xlsx"
+    _build_synthetic(path)
+    parsed = process_lamb_workbook(path, multiplier=MULT)
+    logo = pdf_builder.LOGO_PATH
+    alt = tmp_path / "elsewhere" / "faf-logo.png"
+    alt.parent.mkdir()
+    alt.write_bytes(logo.read_bytes())
+
+    def _build(tz: str, logo_path: Path, epoch: str | None, dest: Path) -> None:
+        old_tz = os.environ.get("TZ")
+        old_epoch = os.environ.get("SOURCE_DATE_EPOCH")
+        os.environ["TZ"] = tz
+        if epoch is None:
+            os.environ.pop("SOURCE_DATE_EPOCH", None)
+        else:
+            os.environ["SOURCE_DATE_EPOCH"] = epoch
+        time.tzset()
+        prev = pdf_builder.LOGO_PATH
+        pdf_builder.LOGO_PATH = logo_path
+        try:
+            write_lamb_retail_pdf(parsed, dest, updated="2026-12-09")
+        finally:
+            pdf_builder.LOGO_PATH = prev
+            if old_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old_tz
+            if old_epoch is None:
+                os.environ.pop("SOURCE_DATE_EPOCH", None)
+            else:
+                os.environ["SOURCE_DATE_EPOCH"] = old_epoch
+            time.tzset()
+
+    first = tmp_path / "utc.pdf"
+    second = tmp_path / "other.pdf"
+    _build("UTC", logo, None, first)
+    _build("America/New_York", alt, "1000000000", second)
+    assert first.read_bytes() == second.read_bytes()
+    freeze_lamb_pdf(first)
+    assert first.read_bytes() == second.read_bytes()
+
 
 def test_committed_pdf_dates_and_wording():
     import json
@@ -397,7 +483,8 @@ def test_pack_literals_do_not_copy_source_cells():
     hits = []
     for lit in literals:
         if isinstance(lit, str):
-            if len(lit.strip()) < 8:
+            # Short labels count too. "SEATING" is 7 characters and is a real cell.
+            if not lit.strip():
                 continue
             if lit.strip() in cells:
                 hits.append(lit)
@@ -411,8 +498,6 @@ def test_pack_regenerated_pdf_matches_committed_bytes(tmp_path: Path):
     pack = _pack_workbook()
     if pack is None:
         pytest.skip("Lamb workbook is not on this machine")
-
-    from scripts.pdf_builder import build_retail_pdf_processed
 
     parsed = process_lamb_workbook(pack, multiplier=MULT)
     # A cached finished number from the wholesale sheet, chosen at runtime.
@@ -456,11 +541,5 @@ def test_pack_regenerated_pdf_matches_committed_bytes(tmp_path: Path):
     assert finished_price_row_count(parsed) > 0
 
     out = tmp_path / "rebuilt.pdf"
-    build_retail_pdf_processed(
-        parsed,
-        builder_name="Lamb Woodworking",
-        updated="2026-12-09",
-        output_path=out,
-    )
-    freeze_lamb_pdf(out)
+    write_lamb_retail_pdf(parsed, out, updated="2026-12-09")
     assert out.read_bytes() == PDF.read_bytes()

@@ -67,6 +67,13 @@ _ITEM_RE = re.compile(r"^LA[-A-Z0-9]", re.I)
 _EFFECTIVE_RE = re.compile(r"\beffective\b", re.I)
 _WHOLESALE_TITLE_RE = re.compile(r"\bwholesale\b.*\bprice\s*list\b|\bprice\s*list\b.*\bwholesale\b", re.I)
 
+# Product description, not a price. The only "unfinished" a customer PDF may keep.
+_WALL_DESK_UNFINISHED = "Wall Desk w/unfinished back"
+
+# ReportLab names the logo XObject from the path string passed to drawImage.
+# Copying onto one fixed path makes that name identical on every machine.
+_PINNED_LOGO_PATH = Path("/tmp/faf-lamb-logo.png")
+
 
 def is_lamb_workbook(path: Path) -> bool:
     if path.suffix.lower() not in (".xlsx", ".xlsm"):
@@ -309,11 +316,22 @@ def _emit_groups(
     out: list[ProcessedRow],
     groups: _TableGroups,
     header: list[str],
+    *,
+    flow: bool = False,
 ) -> None:
+    """Emit each group as its own table.
+
+    `flow` uses a subhead instead of a section. The shared layout starts every
+    narrow section on a fresh page and remembers that section, so short option
+    tables would each sit alone. A subhead does not, and the tables share pages.
+    """
     for title, rows in groups.groups:
         if not rows:
             continue
-        out.append(_section(title))
+        if flow:
+            out.append(ProcessedRow(RowKind.SUBHEAD, [title]))
+        else:
+            out.append(_section(title))
         out.append(_wide(header))
         for cells in rows:
             out.append(_wide(cells))
@@ -415,7 +433,9 @@ def _process_options(
             pct = excel_percent_to_display(float(_at(row, 16)))
             note = lamb_text(c8, multiplier)
             if note:
-                single.add(single_title, [f"{note}, add {pct}", pct])
+                # The price cell is the percent. Repeating it in the label
+                # printed "add 10%" and a 10% cell on the same row.
+                single.add(single_title, [note, pct])
             continue
 
         wood_amounts = _priced_slice(row, [13, 14, 15, 16], multiplier)
@@ -440,9 +460,9 @@ def _process_options(
                     notes.append(note)
 
     out: list[ProcessedRow] = []
-    _emit_groups(out, left, ["Item", "Price"])
-    _emit_groups(out, wood, ["Item", *[(w or "Wood") for w in wood_labels]])
-    _emit_groups(out, single, ["Item", "Price"])
+    _emit_groups(out, left, ["Item", "Price"], flow=True)
+    _emit_groups(out, wood, ["Item", *[(w or "Wood") for w in wood_labels]], flow=True)
+    _emit_groups(out, single, ["Item", "Price"], flow=True)
     return out, notes
 
 
@@ -612,8 +632,8 @@ def _process_catalog(
             add_bit = lamb_text(_cell_str(_at(row, 7)), multiplier)
             if add_bit and add_bit.casefold() not in (label or "").casefold():
                 label = f"{label} — {add_bit}".strip(" —") if label else add_bit
-            # Identical percents in every finished column read cleaner as one note,
-            # and a percent-only wide row would be mistaken for a table header.
+            # Identical percents in every finished column are one note.
+            # Empty price cells would print as a dash in each wood column.
             percents = [c for c in amounts if c.endswith("%")]
             if percents and len(percents) == len([c for c in amounts if c]) and len(set(percents)) == 1:
                 base = (label or "Add").rstrip(" -—,")
@@ -622,7 +642,7 @@ def _process_catalog(
                     phrase = f"{base}, add {pct}"
                 else:
                     phrase = base
-                out.append(_wide(["", phrase, "", "", "", ""]))
+                out.append(_prose(phrase))
                 continue
             out.append(_wide(["", label, *amounts]))
             continue
@@ -721,17 +741,66 @@ def process_lamb_workbook(path: Path, *, multiplier: float) -> list[ProcessedRow
     return cleaned
 
 
-_PDF_STAMP_RE = re.compile(rb"D:20\d{12}\+00'00'")
+# Local time is D:YYYYMMDDHHmmss±HH'mm' — same width as the UTC form.
+# Replacing only +00'00' left other timezones unfrozen.
+_PDF_STAMP_RE = re.compile(rb"D:\d{14}[+-]\d{2}'\d{2}'")
 _PDF_ID_RE = re.compile(rb"/ID\s*\[<([0-9A-Fa-f]+)><([0-9A-Fa-f]+)>\]")
 _FROZEN_STAMP = b"D:20261209000000+00'00'"
 
 
-def freeze_lamb_pdf(path: Path) -> None:
-    """Replace ReportLab's clock and random trailer ID with a content hash.
+def write_lamb_retail_pdf(
+    rows: list[ProcessedRow],
+    output_path: Path,
+    *,
+    updated: str,
+    builder_name: str = "Lamb Woodworking",
+) -> int:
+    """Build the retail PDF so a second machine matches these bytes.
 
-    Page bytes stay put (same length), so a rebuild matches the committed file.
+    ReportLab's invariant mode stamps UTC (and ignores the local clock).
+    The logo is drawn from a fixed path so its XObject name is not the
+    repo's absolute path. freeze_lamb_pdf then pins the date and trailer ID.
     """
-    data = _PDF_STAMP_RE.sub(_FROZEN_STAMP, path.read_bytes())
+    from reportlab import rl_config
+
+    import scripts.pdf_builder as pdf_builder
+
+    output_path = Path(output_path)
+    prev_logo = pdf_builder.LOGO_PATH
+    prev_invariant = rl_config.invariant
+    if pdf_builder.LOGO_PATH.is_file():
+        _PINNED_LOGO_PATH.write_bytes(pdf_builder.LOGO_PATH.read_bytes())
+        pdf_builder.LOGO_PATH = _PINNED_LOGO_PATH
+    rl_config.invariant = 1
+    try:
+        pages = pdf_builder.build_retail_pdf_processed(
+            rows,
+            builder_name=builder_name,
+            updated=updated,
+            output_path=output_path,
+        )
+    finally:
+        pdf_builder.LOGO_PATH = prev_logo
+        rl_config.invariant = prev_invariant
+    freeze_lamb_pdf(output_path)
+    return pages
+
+
+def freeze_lamb_pdf(path: Path) -> None:
+    """Replace ReportLab's clock and trailer ID with a content hash.
+
+    Any timezone offset is rewritten to the same UTC stamp (same width, so
+    the xref table stays valid). A second pass does not change the file.
+    """
+    raw = path.read_bytes()
+
+    def _stamp(match: re.Match[bytes]) -> bytes:
+        found = match.group(0)
+        if len(found) != len(_FROZEN_STAMP):
+            return found
+        return _FROZEN_STAMP
+
+    data = _PDF_STAMP_RE.sub(_stamp, raw)
     match = _PDF_ID_RE.search(data)
     if match is None:
         path.write_bytes(data)
@@ -739,9 +808,15 @@ def freeze_lamb_pdf(path: Path) -> None:
     width = len(match.group(1))
     zeros = b"0" * width
     blank = _PDF_ID_RE.sub(b"/ID [<" + zeros + b"><" + zeros + b">]", data, count=1)
-    digest = hashlib.md5(blank).hexdigest().encode()[:width]
+    digest = hashlib.md5(blank, usedforsecurity=False).hexdigest().encode()[:width]
     frozen = _PDF_ID_RE.sub(b"/ID [<" + digest + b"><" + digest + b">]", data, count=1)
     path.write_bytes(frozen)
+
+
+def _unfinished_outside_product(text: str) -> bool:
+    """True when unfinished survives after the wall-desk product phrase is removed."""
+    rest = text.replace(_WALL_DESK_UNFINISHED, "")
+    return re.search(r"\bunfinished\b", rest, re.I) is not None
 
 
 def lamb_forbidden_text(rows: list[ProcessedRow]) -> list[str]:
@@ -755,6 +830,8 @@ def lamb_forbidden_text(rows: list[ProcessedRow]) -> list[str]:
             if "companyartwork" in s.casefold():
                 bad.append(s)
             if re.search(r"\b(?:unfinished price|finishing cost)\b", s, re.I):
+                bad.append(s)
+            elif _unfinished_outside_product(s):
                 bad.append(s)
             if re.search(r"\badd\s+0\.\d+", s, re.I):
                 bad.append(s)
