@@ -137,10 +137,17 @@ _SUM_IF_RE = re.compile(
     re.I,
 )
 _SUM_RE = re.compile(r"^=SUM\(([A-Z]+)(\d+):([A-Z]+)\d+\)$", re.I)
+_PLUS_RE = re.compile(r"^=([A-Z]+)(\d+)\+(\d+(?:\.\d+)?)$", re.I)
+_VLOOKUP_KEY_RE = re.compile(r"VLOOKUP\(\s*\$?([A-Z]+)\$?(\d+)", re.I)
 _ONE = Decimal("1")
 _FACTOR_DUST = Decimal("0.0000001")
 _DISCLAIMER_RE = re.compile(r"subject\s+to\s+change|without\s+notice", re.I)
-_NO_CHARGE_RE = re.compile(r"^(?:n\s*/\s*c|no\s+charge|no\s+upcharge)$", re.I)
+_NO_CHARGE_RE = re.compile(r"^(?:n\s*/?\s*c|no\s+charge|no\s+upcharge)$", re.I)
+_MEASURE_BEFORE_RE = re.compile(r"[xX×]\s*$")
+_MEASURE_AFTER_RE = re.compile(
+    r"""^\s*(?:["″”']|[WDHLTwdhlt]\b|in(?:ch(?:es)?)?\b|ft\b|mm\b|cm\b)"""
+)
+_CODE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._|/-]{0,22}\Z")
 
 
 class _PercentAdd:
@@ -359,8 +366,17 @@ def customer_text(text: str, multiplier: float) -> str:
     cleaned = strip_call_for_contact_phrases(cleaned)
     cleaned = re.sub(r"wholesale", "", cleaned, flags=re.I)
     cleaned = re.sub(r"dealers?", "", cleaned, flags=re.I)
+    cleaned = re.sub(
+        r"\bother sizes available\.?\s*ask for price\.?",
+        "",
+        cleaned,
+        flags=re.I,
+    )
+    cleaned = re.sub(r"\bask for price\.?", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
     if not cleaned or is_dealer_terms_text(cleaned):
+        return ""
+    if re.search(r"\bfinish shop\b", cleaned, re.I):
         return ""
     if re.search(r"call\s+for|wholesale|dealer|invoice|\bfax\b|\bcontact\b", cleaned, re.I):
         return ""
@@ -374,13 +390,42 @@ def customer_text(text: str, multiplier: float) -> str:
         shown = _money(amount, multiplier)
         return shown or match.group(0)
 
+    def _keep_measurement(match: re.Match[str]) -> str:
+        before = cleaned[max(0, match.start() - 6) : match.start()]
+        after = cleaned[match.end() : match.end() + 12]
+        if _MEASURE_BEFORE_RE.search(before) or _MEASURE_AFTER_RE.match(after):
+            return match.group(0)
+        return _repl(match)
+
     cleaned = DOLLAR_RE.sub(_repl, cleaned)
-    cleaned = DECIMAL_PRICE_RE.sub(_repl, cleaned)
+    cleaned = DECIMAL_PRICE_RE.sub(_keep_measurement, cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
     if not cleaned:
         return ""
     assert_no_approx(cleaned)
     return cleaned
+
+
+def _priced_cell(cell: str) -> bool:
+    text = (cell or "").strip()
+    if (
+        text.startswith("$")
+        or text.startswith("-$")
+        or text.startswith("Add ")
+        or text.startswith("Deduct ")
+        or text == "No charge"
+    ):
+        return True
+    return text.endswith("%") and any(ch.isdigit() for ch in text)
+
+
+def _is_no_charge(text: str) -> bool:
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    if _NO_CHARGE_RE.match(raw):
+        return True
+    return _letters(raw) in {"nc", "nocharge", "noupcharge"}
 
 
 def _subhead_or_prose(text: str) -> ProcessedRow:
@@ -397,10 +442,12 @@ def _price_text(amount: Decimal | _PercentAdd | None, multiplier: float) -> str:
             return ""
         return f"Add {amount.pct}%"
     if amount < 0:
+        # A leading minus is a price token. "Deduct $X" has none, so an
+        # all-deduct option row is painted as a column header.
         shown = _money(abs(amount), multiplier)
-        return f"Deduct {shown}" if shown else ""
+        return f"-{shown}" if shown else ""
     if amount == 0:
-        return ""
+        return "$0"
     return _money(amount, multiplier)
 
 
@@ -413,6 +460,8 @@ class _Table:
         self.section: str = ""
 
     def set_section(self, title: str) -> None:
+        title = title.replace("_", " ")
+        title = re.sub(r"\s*:\s*$", "", title.strip())
         title = re.sub(r"\s+", " ", title).strip(" ·")
         if title and title != self.section:
             self.section = title
@@ -427,14 +476,7 @@ class _Table:
     def add(self, cells: list[str]) -> None:
         if not self.header or not any(cell.strip() for cell in cells):
             return
-        if not any(
-            cell.startswith("$")
-            or cell.startswith("Add ")
-            or cell.startswith("Deduct ")
-            or cell == "No charge"
-            or (cell.endswith("%") and any(ch.isdigit() for ch in cell))
-            for cell in cells
-        ):
+        if not any(_priced_cell(cell) for cell in cells):
             return
         if not self.open:
             self.out.append(ProcessedRow(RowKind.WIDE, list(self.header)))
@@ -683,7 +725,7 @@ def _markup_cell(book: dict[str, dict]) -> Decimal | None:
     instructions = _sheet_named(book, "Instructions")
     if instructions is not None:
         factor = _small_factor(_cell(instructions[1]["values"], 3, 3))
-        if factor is not None and _letters(_cell(instructions[1]["values"], 3, 1)) == "markupamount":
+        if factor is not None and "markup" in _letters(_cell(instructions[1]["values"], 3, 1)):
             return factor
     markup = _sheet_named(book, "Markup")
     if markup is not None:
@@ -800,6 +842,16 @@ def _follow_stored(values: list[list], formulas: list[list], r: int, c: int, dep
         literal = _LITERAL_ROUND_RE.match(formula.replace(" ", ""))
         if literal:
             factor = _decimal(literal.group(3))
+            src_r = int(literal.group(2)) - 1
+            src_c = _col_index(literal.group(1))
+            src = _number_at(values, src_r, src_c)
+            if src is None:
+                followed = _follow_stored(values, formulas, src_r, src_c, depth + 1)
+                if isinstance(followed, Decimal):
+                    src = followed
+            # A negative base times a factor is a larger deduction, not an upcharge.
+            if src is not None and src < 0 and factor > 0:
+                return (src * factor).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
             if factor > 1:
                 pct = int(((factor - _ONE) * Decimal("100")).to_integral_value(rounding=ROUND_HALF_UP))
                 return _PercentAdd(pct)
@@ -813,7 +865,15 @@ def _follow_stored(values: list[list], formulas: list[list], r: int, c: int, dep
     return None
 
 
-def _vlookup_target(formula: str, sheet_values: list[list], master: dict):
+def _vlookup_target(
+    formula: str,
+    sheet_values: list[list],
+    master: dict,
+    sheet_formulas: list[list] | None = None,
+    depth: int = 0,
+):
+    if depth > 2:
+        return None
     match = _VLOOKUP_RE.match((formula or "").replace(" ", ""))
     if not match:
         return None
@@ -824,6 +884,14 @@ def _vlookup_target(formula: str, sheet_values: list[list], master: dict):
     end_r = int(match.group(6) or "0") - 1
     index = int(match.group(7))
     key = _key(_cell(sheet_values, key_r, key_c))
+    if not key and sheet_formulas is not None:
+        key_formula = _cell(sheet_formulas, key_r, key_c)
+        if isinstance(key_formula, str) and key_formula.startswith("="):
+            resolved_key = _vlookup_target(
+                key_formula, sheet_values, master, sheet_formulas, depth + 1
+            )
+            if isinstance(resolved_key, str):
+                key = _key(resolved_key)
     if not key:
         return None
     values = master["values"]
@@ -839,8 +907,8 @@ def _vlookup_target(formula: str, sheet_values: list[list], master: dict):
 
 def _show_resolved(resolved, multiplier: float) -> str:
     if isinstance(resolved, str):
-        if _NO_CHARGE_RE.match(resolved.strip()):
-            return "No charge"
+        if _is_no_charge(resolved):
+            return "$0"
         if _blankish(resolved):
             return ""
         return ""
@@ -914,14 +982,56 @@ def _parse_rough_sawn(sheet: dict, table: _Table, multiplier: float) -> None:
             table.note(text, multiplier)
 
 
+class _SpringHead:
+    def __init__(self, mapped: list[tuple[int, str]], item_i: int, desc_i: int, section: str) -> None:
+        self.mapped = mapped
+        self.item_i = item_i
+        self.desc_i = desc_i
+        self.section = section
+        self.price_cols = {c for c, kind in mapped if kind not in {"Item", "Description"}}
+        self.labels = [label for _c, label in mapped]
+
+
+def _spring_priced_cols(formulas, values, r: int, item_i: int, desc_i: int) -> set[int]:
+    """Columns this row actually prices, ignoring the item and description."""
+    width = 0
+    if r < len(values):
+        width = max(width, len(values[r]))
+    if r < len(formulas):
+        width = max(width, len(formulas[r]))
+    found: set[int] = set()
+    for c in range(width):
+        if c in {item_i, desc_i}:
+            continue
+        formula = _cell(formulas, r, c)
+        if isinstance(formula, str) and formula.startswith("=VLOOKUP("):
+            found.add(c)
+            continue
+        if _is_no_charge(_as_text(_cell(values, r, c))):
+            found.add(c)
+            continue
+        if _number_at(values, r, c) is not None:
+            found.add(c)
+    return found
+
+
+def _pick_spring_head(heads: list[_SpringHead], formulas, values, r: int) -> _SpringHead | None:
+    """The row's own header: the latest one whose price columns cover this row."""
+    chosen = None
+    for head in heads:
+        priced = _spring_priced_cols(formulas, values, r, head.item_i, head.desc_i)
+        if priced and priced <= head.price_cols:
+            chosen = head
+    return chosen
+
+
 def _parse_spring_sheet(name: str, sheet: dict, master: dict, table: _Table, multiplier: float) -> None:
     values = sheet["values"]
     formulas = sheet["formulas"]
     section = name
     group = ""
-    header: list[tuple[int, str]] | None = None
-    item_i = 0
-    desc_i = 1
+    heads: list[_SpringHead] = []
+    active: _SpringHead | None = None
     for r, row in enumerate(values):
         if any(
             isinstance(_cell(formulas, r, c), str) and str(_cell(formulas, r, c)).startswith("=CELL(")
@@ -945,14 +1055,21 @@ def _parse_spring_sheet(name: str, sheet: dict, master: dict, table: _Table, mul
                 else:
                     mapped.append((c, _header_label(label)))
             if sum(1 for _c, kind in mapped if kind not in {"Item", "Description"}) >= 1:
-                header = mapped
-                table.set_section(section)
-                table.set_header([label for _c, label in header])
+                active = _SpringHead(mapped, item_i, desc_i, section)
+                heads.append(active)
             continue
-        # A lookup row is a product even when only the item code is stored.
-        if header and _row_has_price(formulas, values, r, header):
+        # A later header can shift columns. Price the row under the header
+        # whose columns actually hold this row's amounts.
+        head = _pick_spring_head(heads, formulas, values, r)
+        if head is None and active is not None:
+            priced = _spring_priced_cols(formulas, values, r, active.item_i, active.desc_i)
+            if priced & active.price_cols:
+                head = active
+        if head is not None:
+            table.set_section(head.section)
+            table.set_header(head.labels)
             cells = _spring_cells(
-                values, formulas, r, header, item_i, desc_i, master, multiplier
+                values, formulas, r, head.mapped, head.item_i, head.desc_i, master, multiplier
             )
             table.add(cells)
             continue
@@ -977,32 +1094,19 @@ def _parse_spring_sheet(name: str, sheet: dict, master: dict, table: _Table, mul
                     section = f"{name} · {label}"
                 continue
             heading = (
-                header
+                active is not None
                 and len(label) <= 40
                 and not re.search(r"\d", label)
                 and not any(_is_number(_at(row, c)) for c in range(len(row)))
             )
-            if heading:
+            if heading and active is not None:
                 base = f"{name} · {group}" if group else name
                 section = f"{base} · {label}"
+                active.section = section
                 table.set_section(section)
-                table.set_header([lab for _c, lab in header])
+                table.set_header(active.labels)
                 continue
             table.note(label, multiplier)
-
-
-def _row_has_price(formulas, values, r: int, header: list[tuple[int, str]]) -> bool:
-    for c, kind in header:
-        if kind in {"Item", "Description"}:
-            continue
-        if isinstance(_cell(formulas, r, c), str) and _cell(formulas, r, c).startswith("=VLOOKUP("):
-            return True
-        text = _as_text(_cell(values, r, c))
-        if _NO_CHARGE_RE.match(text):
-            return True
-        if _number_at(values, r, c) is not None:
-            return True
-    return False
 
 
 def _spring_cells(values, formulas, r, header, item_i, desc_i, master, multiplier: float) -> list[str]:
@@ -1010,7 +1114,7 @@ def _spring_cells(values, formulas, r, header, item_i, desc_i, master, multiplie
     desc_raw = _cell(values, r, desc_i)
     desc_formula = _cell(formulas, r, desc_i)
     if isinstance(desc_formula, str) and desc_formula.startswith("="):
-        resolved = _vlookup_target(desc_formula, values, master)
+        resolved = _vlookup_target(desc_formula, values, master, formulas)
         desc = resolved if isinstance(resolved, str) else ""
     elif _is_number(desc_raw):
         desc = ""
@@ -1029,17 +1133,71 @@ def _spring_cells(values, formulas, r, header, item_i, desc_i, master, multiplie
             continue
         formula = _cell(formulas, r, c)
         if isinstance(formula, str) and formula.startswith("="):
-            resolved = _vlookup_target(formula, values, master)
+            resolved = _vlookup_target(formula, values, master, formulas)
             shown = _show_resolved(resolved, multiplier)
             cells.append(shown)
             continue
         text = _as_text(_cell(values, r, c))
-        if _NO_CHARGE_RE.match(text):
-            cells.append("No charge")
+        if _is_no_charge(text):
+            cells.append("$0")
             continue
         number = _number_at(values, r, c)
         cells.append(_price_text(number, multiplier) if number is not None else "")
     return cells
+
+
+def _code_token(value: object) -> str:
+    text = _as_text(value)
+    if not text or " " in text or not _CODE_RE.fullmatch(text):
+        return ""
+    if _is_item_header(text):
+        return ""
+    return text
+
+
+def _star_catalog(master: dict) -> dict[str, tuple[str, str, Decimal]]:
+    """Master col A → (heading, description, standard amount)."""
+    values = master["values"]
+    found: dict[str, tuple[str, str, Decimal]] = {}
+    section = ""
+    for r, row in enumerate(values):
+        code = _code_token(_at(row, 0))
+        desc = _as_text(_at(row, 1))
+        standard = _number_at(values, r, 2)
+        if not code and desc and standard is None:
+            heading = _master_heading(desc)
+            if heading:
+                section = heading
+            continue
+        if code and standard is not None:
+            found[code.casefold()] = (section, desc, standard)
+    return found
+
+
+def _remember_star(code: str, seen: set[str], standards: set[Decimal], catalog: dict) -> None:
+    token = _code_token(code)
+    if not token:
+        return
+    seen.add(token.casefold())
+    rec = catalog.get(token.casefold())
+    if rec is not None:
+        standards.add(rec[2])
+
+
+def _star_lookup_keys(formulas, values, r: int) -> set[str]:
+    keys: set[str] = set()
+    if r >= len(formulas):
+        return keys
+    for formula in formulas[r]:
+        if not isinstance(formula, str):
+            continue
+        match = _VLOOKUP_KEY_RE.search(formula)
+        if not match:
+            continue
+        key = _code_token(_cell(values, int(match.group(2)) - 1, _col_index(match.group(1))))
+        if key:
+            keys.add(key)
+    return keys
 
 
 def _parse_star(path: Path, multiplier: float) -> list[ProcessedRow]:
@@ -1049,15 +1207,26 @@ def _parse_star(path: Path, multiplier: float) -> list[ProcessedRow]:
         return []
     table = _Table()
     seen: set[str] = set()
+    standards: set[Decimal] = set()
+    catalog = _star_catalog(master[1])
     for name in book:
         if name.casefold() in {"markup", "letter", "master", "new 2026"}:
             continue
-        _parse_star_sheet(name, book[name], master[1], table, multiplier, seen)
-    _parse_star_master_rest(master[1], table, multiplier, seen)
+        _parse_star_sheet(name, book[name], master[1], table, multiplier, seen, standards, catalog)
+    _parse_star_master_rest(master[1], table, multiplier, seen, standards, catalog)
     return table.out
 
 
-def _parse_star_sheet(name, sheet, master, table: _Table, multiplier: float, seen: set[str]) -> None:
+def _parse_star_sheet(
+    name,
+    sheet,
+    master,
+    table: _Table,
+    multiplier: float,
+    seen: set[str],
+    standards: set[Decimal],
+    catalog: dict,
+) -> None:
     values = sheet["values"]
     formulas = sheet["formulas"]
     section = name
@@ -1096,14 +1265,29 @@ def _parse_star_sheet(name, sheet, master, table: _Table, multiplier: float, see
                 section = f"{name} · {text}" if name.casefold() not in text.casefold() else text
             continue
         cells, code = _star_row(values, formulas, r, header, master, multiplier)
-        if code:
-            seen.add(code.casefold())
+        # Visible sheets show col B. The lookup key is Master col A, often a
+        # different code in col A of the same row.
+        keys = _star_lookup_keys(formulas, values, r)
+        keys.update(token for token in (_code_token(_at(row, 0)), _code_token(code)) if token)
+        desc = cells[1] if len(cells) > 1 else ""
+        # A classic accessory pasted into a comfort block is shown with the
+        # classic heading, not repeated here.
+        if desc and "comfort" in section.casefold() and re.match(r"classic\b", desc, re.I):
+            continue
+        for key in keys:
+            _remember_star(key, seen, standards, catalog)
         if any(cells):
             table.add(cells)
             continue
-        text = " ".join(
-            _as_text(cell) for cell in row if _as_text(cell) and not str(cell).startswith("=")
-        )
+        parts: list[str] = []
+        for cell in row:
+            bit = _as_text(cell)
+            if not bit or str(cell).startswith("="):
+                continue
+            if parts and parts[-1].casefold() == bit.casefold():
+                continue
+            parts.append(bit)
+        text = " ".join(parts)
         if text and not _is_item_header(text):
             table.note(text, multiplier)
 
@@ -1124,7 +1308,7 @@ def _star_row(values, formulas, r, header, master, multiplier: float) -> tuple[l
             desc = _as_text(_cell(values, r, c))
             continue
         if isinstance(formula, str) and formula.startswith("="):
-            resolved = _vlookup_target(formula, values, master)
+            resolved = _vlookup_target(formula, values, master, formulas)
             shown = _show_resolved(resolved, multiplier)
             prices.append(shown)
             any_price = any_price or bool(shown)
@@ -1140,7 +1324,7 @@ def _star_row(values, formulas, r, header, master, multiplier: float) -> tuple[l
     return [item, customer_text(desc, multiplier), *prices], item
 
 
-def _master_heading(text: str) -> bool:
+def _heading_ok(text: str) -> bool:
     if not text or len(text) > 48:
         return False
     if re.search(r"\b(?:only|available|later|please|note|will)\b", text, re.I):
@@ -1148,7 +1332,29 @@ def _master_heading(text: str) -> bool:
     return True
 
 
-def _parse_star_master_rest(master: dict, table: _Table, multiplier: float, seen: set[str]) -> None:
+def _master_heading(text: str) -> str:
+    raw = _flat(text)
+    if _heading_ok(raw):
+        return raw
+    short = re.split(
+        r"\b(?:only|available|later|please|note|will)\b",
+        raw,
+        maxsplit=1,
+        flags=re.I,
+    )[0].strip(" .,-")
+    if short and short != raw and _heading_ok(short):
+        return short
+    return ""
+
+
+def _parse_star_master_rest(
+    master: dict,
+    table: _Table,
+    multiplier: float,
+    seen: set[str],
+    standards: set[Decimal],
+    catalog: dict,
+) -> None:
     values = master["values"]
     formulas = master["formulas"]
     section = ""
@@ -1158,13 +1364,22 @@ def _parse_star_master_rest(master: dict, table: _Table, multiplier: float, seen
         desc = _as_text(_at(row, 1))
         standard = _number_at(values, r, 2)
         if not code and desc and standard is None:
-            if _master_heading(desc):
-                section = desc
+            heading = _master_heading(desc)
+            if heading:
+                section = heading
                 opened = False
             continue
         if not code or code.casefold() in seen or standard is None:
             continue
         if _is_item_header(code):
+            continue
+        # Feature blurbs repeat a table that the visible sheet already priced.
+        if re.match(r"includes\b", desc, re.I) and standard in standards:
+            seen.add(code.casefold())
+            continue
+        # Same accessory filed under the other series.
+        if "comfort" in section.casefold() and re.match(r"classic\b", desc, re.I):
+            seen.add(code.casefold())
             continue
         premium = _follow_stored(values, formulas, r, 3)
         premium_text = premium if isinstance(premium, _PercentAdd) else None
@@ -1182,7 +1397,7 @@ def _parse_star_master_rest(master: dict, table: _Table, multiplier: float, seen
             # A stored premium amount is its own price. A formula is not.
             cells.append(_price_text(premium, multiplier))
         table.add(cells)
-        seen.add(code.casefold())
+        _remember_star(code, seen, standards, catalog)
 
 
 def _component_amount(values, formulas, r: int, c: int, depth: int = 0) -> Decimal | None:
@@ -1224,6 +1439,16 @@ def _component_amount(values, formulas, r: int, c: int, depth: int = 0) -> Decim
             _col_index(summed.group(3)),
             depth + 1,
         )
+    added = _PLUS_RE.match(compact)
+    if added:
+        src_c = _col_index(added.group(1))
+        # Same column plus a constant. Another column would be another wood.
+        if src_c != c:
+            return None
+        base = _number_at(values, int(added.group(2)) - 1, src_c)
+        if base is None:
+            return None
+        return base + _decimal(added.group(3))
     return None
 
 
@@ -1328,6 +1553,9 @@ def _parse_stone_sheet(name: str, sheet: dict, table: _Table, multiplier: float)
             continue
         text = _as_text(_at(row, 0)) or _as_text(_at(row, 1))
         if text and not _banner(text) and not _is_item_header(text):
+            # An unpriced code is not a collection title for the rows under it.
+            if _CODE_RE.fullmatch(text) and " " not in text:
+                continue
             if len(text) <= 60:
                 shown = customer_text(text, multiplier)
                 if shown:
@@ -1529,6 +1757,31 @@ def _parse_sunrise(path: Path, multiplier: float) -> list[ProcessedRow]:
     return _parse_sunrise_sheet(wholesale[1], multiplier, retail_sheet=False)
 
 
+# Four columns so this block is not treated as a narrow table and pushed
+# onto the next page, which left the first page almost empty.
+_SUNRISE_OPTIONS = ["Item", "Description", "Price", ""]
+
+
+def _sunrise_open_options(table: _Table) -> None:
+    if table.section != "Options":
+        table.set_section("Options")
+    if table.header != _SUNRISE_OPTIONS:
+        table.set_header(_SUNRISE_OPTIONS)
+
+
+def _sunrise_option_label(table: _Table, title: str) -> None:
+    """Keep option groups in one table so a short first page is not left blank."""
+    _sunrise_open_options(table)
+    title = re.sub(r"\s+", " ", title).strip(" :")
+    if not title or title.casefold() == "options":
+        return
+    if not table.open and table.header:
+        table.out.append(ProcessedRow(RowKind.WIDE, list(table.header)))
+        table.open = True
+    if table.open:
+        table.out.append(ProcessedRow(RowKind.WIDE, [title, "", "", ""]))
+
+
 def _parse_sunrise_sheet(sheet: dict, multiplier: float, *, retail_sheet: bool) -> list[ProcessedRow]:
     values = sheet["values"]
     formulas = sheet["formulas"]
@@ -1551,13 +1804,13 @@ def _parse_sunrise_sheet(sheet: dict, multiplier: float, *, retail_sheet: bool) 
                 continue
         if re.search(r"finish options", label, re.I):
             in_options = True
-            option_header = False
-            table.set_section("Finish options")
+            option_header = True
+            _sunrise_option_label(table, "Finish options")
             continue
         if re.match(r"options$", _as_text(_at(row, 0)), re.I):
             in_options = False
-            option_header = False
-            table.set_section("Options")
+            option_header = True
+            _sunrise_option_label(table, "Options")
             continue
         if re.search(
             r"estimated finish|example:|pricing structure|printed copy|excel spreadsheet",
@@ -1574,14 +1827,16 @@ def _parse_sunrise_sheet(sheet: dict, multiplier: float, *, retail_sheet: bool) 
             number = _number_at(values, r, 7)
             fmt = _cell(formats, r, 7) or ""
             if opt and number is not None and "%" in str(fmt):
-                if not option_header:
-                    table.set_header(["Item", "Description", "Add"])
-                    option_header = True
+                _sunrise_open_options(table)
+                option_header = True
+                # These percents add to finishing, not to the whole piece.
+                if re.search(r"category\s*[23]\b", opt, re.I):
+                    opt = f"{opt} (finishing only)"
                 shown = _percent_text(number, opt)
                 if shown and shown[0].isdigit():
                     shown = f"Add {shown}"
                 if shown:
-                    table.add(["", customer_text(opt, multiplier), shown])
+                    table.add(["", customer_text(opt, multiplier), shown, ""])
             continue
         if re.search(r"collection$|storage units$", label, re.I):
             section = label
@@ -1624,34 +1879,33 @@ def _parse_sunrise_sheet(sheet: dict, multiplier: float, *, retail_sheet: bool) 
             and not re.search(r"example|estimated finish|markup", option_label, re.I)
             and r < _first_collection_row(values)
         ):
-            if not option_header or table.header != ["Item", "Description", "Price"]:
-                table.set_section("Options")
-                table.set_header(["Item", "Description", "Price"])
+            if not option_header or table.header != _SUNRISE_OPTIONS:
+                _sunrise_open_options(table)
                 option_header = True
             if "%" in fmt:
                 shown = _percent_text(number, option_label)
             else:
                 shown = _price_text(number, multiplier)
             if shown:
-                table.add(["", customer_text(option_label, multiplier), shown])
+                table.add(["", customer_text(option_label, multiplier), shown, ""])
             continue
         raw_price = _as_text(_cell(values, r, 5))
-        if option_label and _NO_CHARGE_RE.match(raw_price) and r < _first_collection_row(values):
-            if not option_header or table.header != ["Item", "Description", "Price"]:
-                table.set_section("Options")
-                table.set_header(["Item", "Description", "Price"])
+        if option_label and _is_no_charge(raw_price) and r < _first_collection_row(values):
+            if not option_header or table.header != _SUNRISE_OPTIONS:
+                _sunrise_open_options(table)
                 option_header = True
-            table.add(["", customer_text(option_label, multiplier), "No charge"])
+            table.add(["", customer_text(option_label, multiplier), "$0", ""])
             continue
         if (
             option_label
             and r < _first_collection_row(values)
             and len(option_label) <= 48
             and not re.search(r"\d", option_label)
+            and re.search(r"\boptions?\b", option_label, re.I)
         ):
             shown = customer_text(option_label, multiplier)
             if shown:
-                table.set_section(shown)
+                _sunrise_option_label(table, shown)
             continue
         if label and not _banner(label) and not label.startswith("#"):
             if re.search(r"storage (?:footboard|bed) option", label, re.I):
@@ -1659,6 +1913,10 @@ def _parse_sunrise_sheet(sheet: dict, multiplier: float, *, retail_sheet: bool) 
                 continue
             if re.search(r"same price as", label, re.I):
                 table.note(label, multiplier)
+                for c in range(1, len(row)):
+                    extra = _as_text(_at(row, c))
+                    if extra and re.search(r"\d+\s*%", extra):
+                        table.note(extra, multiplier)
                 continue
             if not re.search(r"days available|delivering the best", label, re.I):
                 table.note(label, multiplier)

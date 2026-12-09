@@ -75,11 +75,11 @@ PACK_FILES = {
     "Sunrise Cabinets": "sunrise-cabinets__SC_2026_Pricelist_0326.xlsx",
 }
 PACK_ITEMS = {
-    "Spring Valley Woodshop": 329,
-    "Star Tech Poly": 162,
-    "Stone River Furniture": 503,
+    "Spring Valley Woodshop": 338,
+    "Star Tech Poly": 154,
+    "Stone River Furniture": 505,
     "Stoney Acres Furniture": 273,
-    "Sunrise Cabinets": 172,
+    "Sunrise Cabinets": 176,
 }
 
 
@@ -168,7 +168,7 @@ def test_spring_uses_stored_column_not_a_wood_factor(tmp_path):
     wb = Workbook()
     instructions = wb.active
     instructions.title = "Instructions"
-    instructions["B4"] = "Markup Amount"
+    instructions["B4"] = "Sample markup rate"
     instructions["D4"] = 1
     master = wb.create_sheet("Master")
     master["A2"] = "SV-1"
@@ -203,7 +203,7 @@ def test_spring_retail_title_is_not_multiplied(tmp_path):
     instructions = wb.active
     instructions.title = "Instructions"
     instructions["A1"] = "Retail Price List"
-    instructions["B4"] = "Markup Amount"
+    instructions["B4"] = "Sample markup rate"
     instructions["D4"] = 1
     master = wb.create_sheet("Master")
     master["A2"] = "SV-1"
@@ -229,7 +229,7 @@ def test_star_premium_stays_a_percent(tmp_path):
     markup = wb.active
     markup.title = "Markup"
     markup["A1"] = 1
-    markup["A2"] = "EFFECTIVE JUNE 1ST, 2026"
+    markup["A2"] = "Notice dated July 4, 2026"
     master = wb.create_sheet("Master")
     master["A2"] = "SG-1"
     master["B2"] = "Sample Glider"
@@ -240,10 +240,10 @@ def test_star_premium_stays_a_percent(tmp_path):
     comfort["C2"] = "SAMPLE GLIDERS"
     comfort["D2"] = "Standard Colors"
     comfort["E2"] = "Premium Colors"
-    comfort["B3"] = "SG-1"
-    comfort["C3"] = "Sample Glider"
-    comfort["D3"] = "=VLOOKUP(B3,Master!A:D,3,FALSE())*markup"
-    comfort["E3"] = "=VLOOKUP(B3,Master!A:D,4,FALSE())*markup"
+    comfort["B8"] = "SG-1"
+    comfort["C8"] = "Sample Glider"
+    comfort["D8"] = "=VLOOKUP(B8,Master!$A$2:$F$4,3,FALSE())*markup"
+    comfort["E8"] = "=VLOOKUP(B8,Master!$A$2:$F$4,4,FALSE())*markup"
     path = _save(wb, tmp_path / "STP_2026_Pricelist_0926.xlsx")
     assert detect_basis(path, "Star Tech Poly") == "wholesale"
     assert infer_for_viztech_files([path]).isoformat() == "2026-09-01"
@@ -268,9 +268,9 @@ def test_star_retail_title_is_not_multiplied(tmp_path):
     comfort["B2"] = "Item #"
     comfort["C2"] = "Description"
     comfort["D2"] = "Standard Colors"
-    comfort["B3"] = "SG-1"
-    comfort["C3"] = "Sample Glider"
-    comfort["D3"] = "=VLOOKUP(B3,Master!A:D,3,FALSE())*markup"
+    comfort["B8"] = "SG-1"
+    comfort["C8"] = "Sample Glider"
+    comfort["D8"] = "=VLOOKUP(B8,Master!$A$2:$F$4,3,FALSE())*markup"
     path = _save(wb, tmp_path / "star-retail.xlsx")
     assert detect_basis(path, "Star Tech Poly") == "retail"
     result = merge_builder_files([path], builder_name="Star Tech Poly", multiplier=2.7)
@@ -283,7 +283,7 @@ def test_stone_uses_same_row_factor_and_revision_date(tmp_path):
     control.title = "Multiplier"
     control["A6"] = "Multiplier"
     control["B6"] = 1
-    control["A7"] = "6/19/2026, rev 081126"
+    control["A7"] = "4/2/2026, rev 121526"
     chairs = wb.create_sheet("Chairs")
     chairs["A1"] = "Item #"
     chairs["B1"] = "Description"
@@ -304,7 +304,7 @@ def test_stone_uses_same_row_factor_and_revision_date(tmp_path):
     uph["B2"] = "Sample Stool"
     path = _save(wb, tmp_path / "SRF_2026_Pricelist_0826.xlsx")
     assert detect_basis(path, "Stone River Furniture") == "wholesale"
-    assert infer_for_viztech_files([path]).isoformat() == "2026-08-11"
+    assert infer_for_viztech_files([path]).isoformat() == "2026-12-15"
     result = merge_builder_files([path], builder_name="Stone River Furniture", multiplier=2.7)
     assert result.warnings == []
     rows = {row.cells[0]: row for row in _wide(result.rows)}
@@ -392,7 +392,7 @@ def test_sunrise_adds_that_rows_finish_once(tmp_path):
     retail["H2"] = float(C)
     wholesale = wb.create_sheet("Wholesale")
     wholesale["A1"] = "Sample WHOLESALE list"
-    wholesale["A2"] = "Pricing Effective March 18, 2026"
+    wholesale["A2"] = "Rates begin April 9, 2026"
     wholesale["C4"] = "Finish Options"
     wholesale["C5"] = "Sample Sheen"
     wholesale["H5"] = float(PERCENT)
@@ -412,7 +412,7 @@ def test_sunrise_adds_that_rows_finish_once(tmp_path):
     wholesale["F14"] = float(P)
     path = _save(wb, tmp_path / "SC_2026_Pricelist_0326.xlsx")
     assert detect_basis(path, "Sunrise Cabinets") == "wholesale"
-    assert infer_for_viztech_files([path]).isoformat() == "2026-03-18"
+    assert infer_for_viztech_files([path]).isoformat() == "2026-04-09"
     result = merge_builder_files([path], builder_name="Sunrise Cabinets", multiplier=2.7)
     assert result.warnings == []
     blob = _blob(result.rows)
@@ -443,6 +443,258 @@ def test_sunrise_retail_sheet_is_not_multiplied(tmp_path):
     assert any("already retail" in warning for warning in result.warnings)
     assert _money(A + B, 1.0) in _blob(result.rows)
     assert _money(A + B, 2.7) not in _blob(result.rows)
+
+
+def test_measurements_are_not_repriced():
+    """A two-decimal measurement stays text. A bare amount is still retail."""
+    assert customer_text('Span x 18.63" tall', 2.7) == 'Span x 18.63" tall'
+    assert customer_text("Span 41.27 W clear", 2.7) == "Span 41.27 W clear"
+    assert customer_text(f"{I} each", 2.7) == f"{_money(I)} each"
+
+
+def test_finish_shop_note_is_dropped():
+    assert customer_text("Our finish shop is a sample workshop", 2.7) == ""
+    assert customer_text("Sample depth is 18 in", 2.7) == "Sample depth is 18 in"
+
+
+def test_spring_row_keeps_its_own_header_when_the_next_header_shifts(tmp_path):
+    """A row priced in an earlier header's columns is not slid under a later one."""
+    wb = Workbook()
+    instructions = wb.active
+    instructions.title = "Instructions"
+    instructions["A1"] = "Sample sheet is wholesale for this fixture"
+    instructions["B4"] = "Sample markup rate"
+    instructions["D4"] = 1
+    master = wb.create_sheet("Master")
+    master["A2"] = "SV-BED"
+    master["B2"] = "Sample dresser"
+    master["C2"] = float(D)
+    master["E2"] = float(B)
+    master["G2"] = float(H)
+    master["A4"] = "SV-WINE"
+    master["B4"] = "Sample server"
+    master["E4"] = float(F)
+    master["G4"] = float(G)
+    sheet = wb.create_sheet("Sample Gardens")
+    sheet["A3"] = "Bedroom"
+    sheet["A4"] = "Item #"
+    sheet["B4"] = "Description"
+    sheet["C4"] = "Sample Oak"
+    sheet["D4"] = "Sample Elm"
+    sheet["E4"] = "Sample Adder"
+    sheet["A5"] = "SV-BED"
+    sheet["B5"] = '=VLOOKUP($A5,Master!$A$2:$H$4,2,FALSE)'
+    sheet["C5"] = '=VLOOKUP($A5,Master!$A$2:$H$4,3,FALSE)'
+    sheet["D5"] = '=VLOOKUP($A5,Master!$A$2:$H$4,5,FALSE)'
+    sheet["E5"] = '=VLOOKUP($A5,Master!$A$2:$H$4,7,FALSE)'
+    sheet["A6"] = "Wine Server"
+    sheet["A7"] = "Item #"
+    sheet["B7"] = "Description"
+    sheet["D7"] = "Sample Elm"
+    sheet["E7"] = "Sample Cherry"
+    # This row still prices the bedroom columns, including the oak column
+    # the wine-server header left blank.
+    sheet["A8"] = "SV-BED"
+    sheet["B8"] = '=VLOOKUP($A8,Master!$A$2:$H$4,2,FALSE)'
+    sheet["C8"] = '=VLOOKUP($A8,Master!$A$2:$H$4,3,FALSE)'
+    sheet["D8"] = '=VLOOKUP($A8,Master!$A$2:$H$4,5,FALSE)'
+    sheet["E8"] = '=VLOOKUP($A8,Master!$A$2:$H$4,7,FALSE)'
+    sheet["A9"] = "SV-WINE"
+    sheet["B9"] = '=VLOOKUP($A9,Master!$A$2:$H$4,2,FALSE)'
+    sheet["D9"] = '=VLOOKUP($A9,Master!$A$2:$H$4,5,FALSE)'
+    sheet["E9"] = '=VLOOKUP($A9,Master!$A$2:$H$4,7,FALSE)'
+    path = _save(wb, tmp_path / "SVW_Pricelist_0426.xlsx")
+    result = merge_builder_files([path], builder_name="Spring Valley Woodshop", multiplier=2.7)
+    assert result.warnings == []
+    beds = [row for row in result.rows if row.kind == RowKind.WIDE and row.cells[:1] == ["SV-BED"]]
+    assert len(beds) == 2
+    assert all(row.cells[2:] == [_money(D), _money(B), _money(H)] for row in beds)
+    wine = next(row for row in result.rows if row.kind == RowKind.WIDE and row.cells[:1] == ["SV-WINE"])
+    assert wine.cells[2:] == [_money(F), _money(G)]
+    # Both bedroom rows stay ahead of the wine-server block, including the
+    # row that sits under the shifted header in the sheet.
+    wine_at = next(
+        i
+        for i, row in enumerate(result.rows)
+        if row.kind == RowKind.SECTION and "Wine Server" in row.cells[0]
+    )
+    bed_at = [
+        i
+        for i, row in enumerate(result.rows)
+        if row.kind == RowKind.WIDE and row.cells[:1] == ["SV-BED"]
+    ]
+    assert bed_at and all(i < wine_at for i in bed_at)
+
+
+def test_spring_deduct_rows_stay_priced_rows(tmp_path):
+    from scripts.pdf_table_layout import _row_looks_like_header
+
+    wb = Workbook()
+    instructions = wb.active
+    instructions.title = "Instructions"
+    instructions["A1"] = "Sample sheet is wholesale for this fixture"
+    instructions["B4"] = "Sample markup rate"
+    instructions["D4"] = 1
+    master = wb.create_sheet("Master")
+    master["A2"] = "OPT-LESS"
+    master["B2"] = "Sample shelves less"
+    master["C2"] = -float(E)
+    master["E2"] = -float(E)
+    master["G2"] = -float(H)
+    master["I2"] = -float(H)
+    master["A3"] = "SV-1"
+    master["B3"] = "Sample hutch"
+    master["C3"] = float(D)
+    master["E3"] = float(B)
+    master["G3"] = float(F)
+    master["I3"] = float(G)
+    sheet = wb.create_sheet("Sample Mission")
+    sheet["A2"] = "Item #"
+    sheet["B2"] = "Description"
+    sheet["C2"] = "Sample Oak"
+    sheet["D2"] = "Sample Elm"
+    sheet["E2"] = "Sample Cherry"
+    sheet["F2"] = "Sample Walnut"
+    for col, index in (("C", 3), ("D", 5), ("E", 7), ("F", 9)):
+        sheet[f"{col}3"] = f"=VLOOKUP($A3,Master!$A$2:$J$3,{index},FALSE)"
+        sheet[f"{col}4"] = f"=VLOOKUP($A4,Master!$A$2:$J$3,{index},FALSE)"
+    sheet["A3"] = "OPT-LESS"
+    sheet["B3"] = "Sample shelves less"
+    sheet["A4"] = "SV-1"
+    sheet["B4"] = "Sample hutch"
+    path = _save(wb, tmp_path / "SVW_Pricelist_0426.xlsx")
+    result = merge_builder_files([path], builder_name="Spring Valley Woodshop", multiplier=2.7)
+    rows = [row for row in result.rows if row.kind == RowKind.WIDE and row.cells[0] not in {"Item", "Length"}]
+    deduct = next(row for row in rows if row.cells[0] == "OPT-LESS")
+    assert all(cell.startswith("-$") for cell in deduct.cells[2:])
+    assert not _row_looks_like_header(deduct.cells)
+    hutch = next(row for row in rows if row.cells[0] == "SV-1")
+    assert hutch.cells[2] == _money(D)
+    headers = [row.cells for row in result.rows if row.kind == RowKind.WIDE and row.cells[0] == "Item"]
+    assert headers
+    assert all("Sample Oak" in header for header in headers)
+    assert all(not any(cell.startswith("-$") for cell in header) for header in headers)
+
+
+def test_spring_uncached_lookup_key_still_prices(tmp_path):
+    wb = Workbook()
+    instructions = wb.active
+    instructions.title = "Instructions"
+    instructions["A1"] = "Sample sheet is wholesale for this fixture"
+    instructions["B4"] = "Sample markup rate"
+    instructions["D4"] = 1
+    master = wb.create_sheet("Master")
+    master["A2"] = "GL-1"
+    master["B2"] = "Sample glass shelves"
+    master["D2"] = float(D)
+    sheet = wb.create_sheet("Sample Shaker")
+    sheet["A4"] = "Item #"
+    sheet["B4"] = "Description"
+    sheet["C4"] = "Sample Oak"
+    sheet["A5"] = "GL-1"
+    sheet["B5"] = "=VLOOKUP($A5,Master!$A$2:$H$3,2,FALSE)"
+    sheet["C5"] = "=VLOOKUP($B5,Master!$B$2:$H$3,3,FALSE)"
+    path = _save(wb, tmp_path / "SVW_Pricelist_0426.xlsx")
+    result = merge_builder_files([path], builder_name="Spring Valley Woodshop", multiplier=2.7)
+    row = _wide(result.rows)[0]
+    assert row.cells[0] == "GL-1"
+    assert row.cells[1] == "Sample glass shelves"
+    assert row.cells[2] == _money(D)
+
+
+def test_negative_round_is_a_larger_deduction_not_an_upcharge(tmp_path):
+    wb = Workbook()
+    instructions = wb.active
+    instructions.title = "Instructions"
+    instructions["A1"] = "Sample sheet is wholesale for this fixture"
+    instructions["B4"] = "Sample markup rate"
+    instructions["D4"] = 1
+    master = wb.create_sheet("Master")
+    master["A2"] = "LESS-1"
+    master["B2"] = "Sample shelves less"
+    master["C2"] = -float(E)
+    master["E2"] = f"=ROUND(C2*{FACTOR},0)"
+    sheet = wb.create_sheet("Sample Mission")
+    sheet["A4"] = "Item #"
+    sheet["B4"] = "Description"
+    sheet["C4"] = "Sample Oak"
+    sheet["D4"] = "Sample Elm"
+    sheet["A5"] = "LESS-1"
+    sheet["B5"] = "Sample shelves less"
+    sheet["C5"] = "=VLOOKUP($A5,Master!$A$2:$H$3,3,FALSE)"
+    sheet["D5"] = "=VLOOKUP($A5,Master!$A$2:$H$3,5,FALSE)"
+    path = _save(wb, tmp_path / "SVW_Pricelist_0426.xlsx")
+    result = merge_builder_files([path], builder_name="Spring Valley Woodshop", multiplier=2.7)
+    row = _wide(result.rows)[0]
+    rounded = (E * FACTOR).quantize(Decimal("1"))
+    assert row.cells[2] == f"-{_money(E)}"
+    assert row.cells[3] == f"-{_money(rounded)}"
+    assert f"Add {int((FACTOR - 1) * 100)}%" not in row.cells
+
+
+def test_star_hidden_rows_follow_the_master_key_and_heading(tmp_path):
+    wb = Workbook()
+    markup = wb.active
+    markup.title = "Markup"
+    markup["A1"] = 1
+    master = wb.create_sheet("Master")
+    master["A2"] = "KEY-LONG"
+    master["B2"] = "Sample firepit table"
+    master["C2"] = float(C)
+    master["A3"] = "KEY-FEAT"
+    master["B3"] = "Includes a sample burner pan"
+    master["C3"] = float(C)
+    master["A4"] = "TRAY-1"
+    master["B4"] = "Classic sample tray"
+    master["C4"] = float(F)
+    master["B6"] = "Hidden fasteners on sample seats only other notes available later"
+    master["A7"] = "HF-1"
+    master["B7"] = "Sample hidden fastener"
+    master["C7"] = float(H)
+    comfort = wb.create_sheet("Comfort Back")
+    comfort["B2"] = "Item #"
+    comfort["C2"] = "SAMPLE SETS"
+    comfort["D2"] = "Standard Colors"
+    comfort["A3"] = "TRAY-1"
+    comfort["B3"] = "TRAY-1"
+    comfort["C3"] = "Classic sample tray"
+    comfort["D3"] = "=VLOOKUP(A3,Master!$A$2:$F$8,3,FALSE())*markup"
+    comfort["A5"] = "Sample border note"
+    comfort["B5"] = "Sample border note"
+    classic = wb.create_sheet("Classic")
+    classic["B2"] = "Item #"
+    classic["C2"] = "Description"
+    classic["D2"] = "Standard Colors"
+    classic["A3"] = "KEY-LONG"
+    classic["B3"] = "SHOW-1"
+    classic["C3"] = "Sample firepit table"
+    classic["D3"] = "=VLOOKUP(A3,Master!$A$2:$F$8,3,FALSE())*markup"
+    classic["A4"] = "TRAY-1"
+    classic["B4"] = "TRAY-1"
+    classic["C4"] = "Classic sample tray"
+    classic["D4"] = "=VLOOKUP(A4,Master!$A$2:$F$8,3,FALSE())*markup"
+    path = _save(wb, tmp_path / "STP_2026_Pricelist_0926.xlsx")
+    result = merge_builder_files([path], builder_name="Star Tech Poly", multiplier=2.7)
+    assert result.warnings == []
+    blob = _blob(result.rows)
+    assert blob.count("SHOW-1") == 1
+    assert "KEY-LONG" not in blob
+    assert "Includes a sample burner pan" not in blob
+    assert blob.count("Classic sample tray") == 1
+    assert "Sample border note Sample border note" not in blob
+    assert "Sample border note" in blob
+    sections = [row.cells[0] for row in result.rows if row.kind == RowKind.SECTION]
+    assert any(section == "Hidden fasteners on sample seats" for section in sections)
+    fastener = next(row for row in _wide(result.rows) if row.cells[0] == "HF-1")
+    assert fastener.cells[2] == _money(H)
+    tray_at = next(i for i, row in enumerate(result.rows) if "Classic sample tray" in row.cells)
+    section = next(
+        row.cells[0]
+        for row in reversed(result.rows[:tray_at])
+        if row.kind == RowKind.SECTION
+    )
+    assert "Classic" in section
+    assert "Comfort" not in section
 
 
 def test_builders_are_registered_with_dates_and_multiplier():
@@ -530,6 +782,20 @@ def test_pack_confirms_wholesale_and_row_counts():
             blob,
             re.I,
         )
+        from scripts.pdf_table_layout import _row_looks_like_header
+
+        for row in result.rows:
+            if row.kind != RowKind.WIDE or not row.cells:
+                continue
+            if row.cells[0] in {"Item", "Length"}:
+                continue
+            assert not _row_looks_like_header(row.cells), row.cells
+        assert not re.search(
+            r"[xX×][ \t]*\$\d+|\$\d+(?:\.\d+)?[ \t]*[\"″”']|\$\d+(?:\.\d+)?[ \t]+[WDHLT]\b",
+            blob,
+        )
+        assert "finish shop" not in blob.casefold()
+        assert "ask for price" not in blob.casefold()
 
 
 def test_committed_pdf_text_matches_parser_regen(tmp_path):
