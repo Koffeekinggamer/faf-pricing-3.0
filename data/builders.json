@@ -678,6 +678,23 @@
     "price_list_date": "2026-01-01"
   },
   {
+    "name": "Sandtree Heirloom Furniture",
+    "pdf": "sheets/Sandtree_Heirloom_Furniture.pdf",
+    "updated": "2026-12-07",
+    "price_list_date": "2026-09-01"
+  },
+  {
+    "name": "Schrock's Furniture",
+    "pdf": "sheets/Schrock_s_Furniture.pdf",
+    "updated": "2026-12-07",
+    "price_list_date": "2026-03-16"
+  },
+  {
+    "name": "Sharp Run Wood",
+    "pdf": "sheets/Sharp_Run_Wood.pdf",
+    "updated": "2026-12-07"
+  },
+  {
     "name": "Smith Brothers",
     "pdf": "sheets/Smith_Brothers.pdf",
     "updated": "2026-11-15",
