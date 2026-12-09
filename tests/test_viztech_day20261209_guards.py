@@ -26,11 +26,16 @@ from scripts.viztech_day20261209 import (
     detect_basis,
     infer_for_viztech_files,
     is_day_pack_builder,
+    SUNRISE_FINISH_HEADER,
+    SUNRISE_OF_FINISHING_COST,
     merge_builder_files,
     normalize_builder_name,
     retail_from_amount,
     uses_compact_first_page,
 )
+
+# Exact strings the owner allowed to contain "cost". Nothing else may.
+_COST_ALLOW = (SUNRISE_OF_FINISHING_COST, SUNRISE_FINISH_HEADER)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -313,6 +318,60 @@ def test_stone_uses_same_row_factor_and_revision_date(tmp_path):
     assert _money(G) not in rows["UP-1"].cells
 
 
+def test_stone_finish_rename_keeps_preface_as_notes(tmp_path):
+    """A finish row renames columns. Preface and the wood header stay notes.
+
+    A short line with no price after it is a note, not an empty section.
+    """
+    wb = Workbook()
+    control = wb.active
+    control.title = "Multiplier"
+    control["A6"] = "Multiplier"
+    control["B6"] = 1
+    island = wb.create_sheet("Sample Island")
+    island["A1"] = "Sample maple is the standard base on this sample collection"
+    island["A2"] = "Specify a smooth face for the same sample amount"
+    island["A3"] = "Item Number"
+    island["B3"] = "Description"
+    island["C3"] = "Dimensions"
+    island["D3"] = "Sample maple base with sample walnut top"
+    island["D4"] = "Tone A"
+    island["E4"] = "Tone B"
+    island["A5"] = "SI-1"
+    island["B5"] = "Sample island"
+    island["C5"] = "10 x 20"
+    island["D5"] = '=IF(ISBLANK(H5),"",Multiplier*H5)'
+    island["E5"] = '=IF(ISBLANK(I5),"",Multiplier*I5)'
+    island["H5"] = float(F)
+    island["I5"] = float(G)
+    island["A6"] = "Sample group"
+    island["A7"] = "SI-2"
+    island["B7"] = "Sample cabinet"
+    island["C7"] = "12 x 24"
+    island["D7"] = '=IF(ISBLANK(H7),"",Multiplier*H7)'
+    island["E7"] = '=IF(ISBLANK(I7),"",Multiplier*I7)'
+    island["H7"] = float(E)
+    island["I7"] = float(H)
+    island["A8"] = "Sample hinge note"
+    path = _save(wb, tmp_path / "SRF_2026_Pricelist_0826.xlsx")
+    result = merge_builder_files([path], builder_name="Stone River Furniture", multiplier=2.7)
+    assert result.warnings == []
+    blob = _blob(result.rows)
+    assert "Sample maple is the standard base on this sample collection" in blob
+    assert "Specify a smooth face for the same sample amount" in blob
+    assert "Sample maple base with sample walnut top" in blob
+    sections = [row.cells[0] for row in result.rows if row.kind == RowKind.SECTION]
+    assert "Sample Island · Sample hinge note" not in sections
+    assert any(row.kind == RowKind.PROSE and row.cells == ["Sample hinge note"] for row in result.rows)
+    assert any(section == "Sample Island · Sample group" for section in sections)
+    priced = {row.cells[0]: row for row in _wide(result.rows)}
+    assert priced["SI-1"].cells[-2:] == [_money(F), _money(G)]
+    assert priced["SI-2"].cells[-2:] == [_money(E), _money(H)]
+    header = next(row for row in result.rows if row.kind == RowKind.WIDE and row.cells[0] == "Item")
+    assert "Tone A" in header.cells
+    assert "Tone B" in header.cells
+
+
 def test_stone_retail_title_is_not_multiplied(tmp_path):
     wb = Workbook()
     cover = wb.active
@@ -417,11 +476,46 @@ def test_sunrise_adds_that_rows_finish_once(tmp_path):
     assert result.warnings == []
     blob = _blob(result.rows)
     assert _money(A + B) in blob
+    assert _money(B) in blob
     assert _money(A) not in blob
     assert _money(C) not in blob
     assert _money(H) not in blob
-    assert f"Add {int(PERCENT * 100)}%" in blob
+    assert f"Add {int(PERCENT * 100)}% {SUNRISE_OF_FINISHING_COST}" in blob
+    assert SUNRISE_FINISH_HEADER in blob
     assert "wholesale" not in blob.casefold()
+
+
+def test_sunrise_subtract_percent_renders_less(tmp_path):
+    """A Subtract cell beside a percent is Less. A bare percent stays bare."""
+    wb = Workbook()
+    retail = wb.active
+    retail.title = "Retail"
+    retail["A1"] = "Sample RETAIL list"
+    wholesale = wb.create_sheet("Wholesale")
+    wholesale["A1"] = "Sample WHOLESALE list"
+    wholesale["C2"] = "Finish Options"
+    wholesale["C3"] = "Sample glaze"
+    wholesale["E3"] = "Subtract"
+    wholesale["H3"] = float(PERCENT)
+    wholesale["H3"].number_format = "0%"
+    wholesale["A5"] = "Options"
+    wholesale["A6"] = "Sample headboard option"
+    wholesale["E6"] = "Subtract"
+    wholesale["F6"] = float(PERCENT)
+    wholesale["F6"].number_format = "0%"
+    wholesale["A7"] = "Sample sheen option"
+    wholesale["F7"] = float(PERCENT)
+    wholesale["F7"].number_format = "0%"
+    wholesale["A9"] = "Sample collection"
+    path = _save(wb, tmp_path / "SC_2026_Pricelist_0326.xlsx")
+    result = merge_builder_files([path], builder_name="Sunrise Cabinets", multiplier=2.7)
+    assert result.warnings == []
+    blob = _blob(result.rows)
+    assert blob.count(f"Less {int(PERCENT * 100)}%") == 2
+    assert blob.count(f"Less {int(PERCENT * 100)}% {SUNRISE_OF_FINISHING_COST}") == 1
+    assert f"Add {int(PERCENT * 100)}%" not in blob
+    assert f"| {int(PERCENT * 100)}%" in blob
+    assert "Subtract" not in blob
 
 
 def test_sunrise_retail_sheet_is_not_multiplied(tmp_path):
@@ -526,6 +620,120 @@ def test_spring_row_keeps_its_own_header_when_the_next_header_shifts(tmp_path):
     assert bed_at and all(i < wine_at for i in bed_at)
 
 
+def test_sheet_code_yields_to_the_priced_master_row(tmp_path):
+    """A repeated sheet code prints the master row its description lookup hits.
+
+    A code that appears once keeps the sheet text, even when the lookup row differs.
+    """
+    wb = Workbook()
+    instructions = wb.active
+    instructions.title = "Instructions"
+    instructions["A1"] = "Sample sheet is wholesale for this fixture"
+    instructions["B4"] = "Sample markup rate"
+    instructions["D4"] = 1
+    master = wb.create_sheet("Master")
+    master["A2"] = "OPT-A"
+    master["B2"] = "Sample first shelf"
+    master["C2"] = float(D)
+    master["A3"] = "OPT-B"
+    master["B3"] = "Sample glass shelf add"
+    master["C3"] = float(E)
+    master["A4"] = "OPT-D"
+    master["B4"] = "Sample lone shelf"
+    master["C4"] = float(H)
+    sheet = wb.create_sheet("Sample Corner")
+    sheet["A2"] = "Item #"
+    sheet["B2"] = "Description"
+    sheet["C2"] = "Sample Oak"
+    sheet["A3"] = "OPT-A"
+    sheet["B3"] = "=VLOOKUP($A3,Master!$A$2:$C$4,2,FALSE)"
+    sheet["C3"] = "=VLOOKUP($A3,Master!$A$2:$C$4,3,FALSE)"
+    sheet["A4"] = "OPT-A"
+    sheet["B4"] = "Sample glass shelf add"
+    sheet["C4"] = "=VLOOKUP($B4,Master!$B$3:$C$3,2,FALSE)"
+    sheet["A5"] = "OPT-C"
+    sheet["B5"] = "Sample lone shelf"
+    sheet["C5"] = "=VLOOKUP($B5,Master!$B$4:$C$4,2,FALSE)"
+    path = _save(wb, tmp_path / "SVW_Pricelist_0426.xlsx")
+    result = merge_builder_files([path], builder_name="Spring Valley Woodshop", multiplier=2.7)
+    rows = [row for row in _wide(result.rows)]
+    assert [row.cells[0] for row in rows] == ["OPT-A", "OPT-B", "OPT-C"]
+    assert rows[0].cells[2] == _money(D)
+    assert rows[1].cells[2] == _money(E)
+    assert rows[2].cells[2] == _money(H)
+
+
+def test_even_master_number_uses_the_previous_red_column(tmp_path):
+    """A bare number in the markup column publishes the red column before it."""
+    wb = Workbook()
+    instructions = wb.active
+    instructions.title = "Instructions"
+    instructions["A1"] = "Sample sheet is wholesale for this fixture"
+    instructions["B4"] = "Sample markup rate"
+    instructions["D4"] = 1
+    master = wb.create_sheet("Master")
+    master["A2"] = "SV-SIDE"
+    master["B2"] = "Sample sideboard"
+    master["C2"] = float(D)
+    master["D2"] = "=ROUND(C2*Instructions!$D$4,0)"
+    master["E2"] = float(B)
+    master["F2"] = float(H)
+    sheet = wb.create_sheet("Sample Gardens")
+    sheet["A3"] = "Item #"
+    sheet["B3"] = "Description"
+    sheet["C3"] = "Sample Oak"
+    sheet["D3"] = "Sample Elm"
+    sheet["A4"] = "SV-SIDE"
+    sheet["B4"] = '=VLOOKUP($A4,Master!A:J,2,FALSE)'
+    sheet["C4"] = '=VLOOKUP($A4,Master!A:J,4,FALSE)'
+    sheet["D4"] = '=VLOOKUP($A4,Master!A:J,6,FALSE)'
+    path = _save(wb, tmp_path / "SVW_Pricelist_0426.xlsx")
+    result = merge_builder_files([path], builder_name="Spring Valley Woodshop", multiplier=2.7)
+    row = next(item for item in _wide(result.rows) if item.cells[0] == "SV-SIDE")
+    assert row.cells[2:] == [_money(D), _money(B)]
+    assert _money(H) not in _blob(result.rows)
+
+
+def test_no_charge_cell_uses_the_master_number(tmp_path):
+    """A no-charge sheet cell publishes the master number for that column."""
+    wb = Workbook()
+    instructions = wb.active
+    instructions.title = "Instructions"
+    instructions["A1"] = "Sample sheet is wholesale for this fixture"
+    instructions["B4"] = "Sample markup rate"
+    instructions["D4"] = 1
+    master = wb.create_sheet("Master")
+    master["A2"] = "SV-1"
+    master["B2"] = "Sample hutch"
+    master["C2"] = float(D)
+    master["D2"] = "=ROUND(C2*Instructions!$D$4,0)"
+    master["E2"] = float(B)
+    master["F2"] = "=ROUND(E2*Instructions!$D$4,0)"
+    master["A3"] = "OPT-N"
+    master["B3"] = "Sample panel"
+    master["C3"] = "N" + "/C"
+    master["D3"] = "=ROUND(C3*Instructions!$D$4,0)"
+    master["E3"] = float(E)
+    master["F3"] = "=ROUND(E3*Instructions!$D$4,0)"
+    sheet = wb.create_sheet("Sample Gardens")
+    sheet["A3"] = "Item #"
+    sheet["B3"] = "Description"
+    sheet["C3"] = "Sample Oak"
+    sheet["D3"] = "Sample Elm"
+    sheet["A4"] = "SV-1"
+    sheet["B4"] = '=VLOOKUP($A4,Master!A:J,2,FALSE)'
+    sheet["C4"] = '=VLOOKUP($A4,Master!A:J,4,FALSE)'
+    sheet["D4"] = '=VLOOKUP($A4,Master!A:J,6,FALSE)'
+    sheet["A5"] = "OPT-N"
+    sheet["B5"] = "Sample panel"
+    sheet["C5"] = "N" + "/C"
+    sheet["D5"] = "N" + "/C"
+    path = _save(wb, tmp_path / "SVW_Pricelist_0426.xlsx")
+    result = merge_builder_files([path], builder_name="Spring Valley Woodshop", multiplier=2.7)
+    row = next(item for item in _wide(result.rows) if item.cells[0] == "OPT-N")
+    assert row.cells[2:] == ["$0", _money(E)]
+
+
 def test_spring_deduct_rows_stay_priced_rows(tmp_path):
     from scripts.pdf_table_layout import _row_looks_like_header
 
@@ -615,11 +823,52 @@ def test_catalog_visit_leadin_is_dropped_with_or_without_a_url():
     assert kept == "Choice of sample knobs shown in a catalog"
     site = customer_text("Finish samples are listed on the studio website", 2.7)
     assert site == "Finish samples are listed on the studio website"
-    # Same lead-in shape as the dropped line, with a sample host so this
-    # literal is not a vendor cell. With a URL and without one.
-    lead = "To access digital product photos and catalog, visit"
-    assert customer_text(lead, 2.7) == ""
-    assert customer_text(f"{lead}: sample.example", 2.7) == ""
+
+
+# Casefolded lead-in with the trailing colon removed. The sentence itself
+# stays in the vendor pack, not in this file.
+_CATALOG_LEADIN_SHA256 = "8720cbfb142e1cec42b61142e6d282b42e607260f20c26b3bc21bc8b0ba7bfa6"
+
+
+def _normalize_catalog_leadin(text: str) -> str:
+    collapsed = re.sub(r"\s+", " ", text).strip().casefold()
+    return collapsed.rstrip(":").strip()
+
+
+def test_catalog_visit_leadin_from_the_pack_is_dropped():
+    """The digital-photos lead-in is dropped. The sentence is read from the pack."""
+    root = _day_pack_dir()
+    if root is None:
+        pytest.skip("day pack workbooks are not on this machine")
+    import openpyxl
+
+    found: list[str] = []
+    for path in sorted(root.glob("*.xlsx")):
+        wb = openpyxl.load_workbook(path, data_only=False, read_only=True)
+        try:
+            for name in wb.sheetnames:
+                for row in wb[name].iter_rows(values_only=True):
+                    for value in row:
+                        if not isinstance(value, str):
+                            continue
+                        digest = hashlib.sha256(
+                            _normalize_catalog_leadin(value).encode()
+                        ).hexdigest()
+                        if digest == _CATALOG_LEADIN_SHA256:
+                            found.append(value)
+        finally:
+            wb.close()
+    assert found
+    for text in found:
+        assert customer_text(text, 2.7) == ""
+        with_host = text.rstrip() + " sample.example"
+        assert customer_text(with_host, 2.7) == ""
+
+
+def test_dash_between_words_becomes_a_comma():
+    assert customer_text("Sample knots\u2014marks stay", 2.7) == "Sample knots, marks stay"
+    assert customer_text("Sample knots \u2013 marks stay", 2.7) == "Sample knots, marks stay"
+    assert customer_text("Sample-code stays", 2.7) == "Sample-code stays"
 
 
 def test_cross_wood_uncached_round_is_blank(tmp_path):
@@ -900,10 +1149,14 @@ def test_pack_confirms_wholesale_and_row_counts():
         blob = _blob(result.rows)
         assert not re.search(r"\$\d[\d,]*\.\d", blob)
         assert not re.search(
-            r"\b(?:wholesale|dealers?|unfinished|markup|viztech|costs?|fax|portal)\b",
+            r"\b(?:wholesale|dealers?|unfinished|markup|viztech|fax|portal)\b",
             blob,
             re.I,
         )
+        scrubbed = blob
+        for phrase in _COST_ALLOW:
+            scrubbed = scrubbed.replace(phrase, " ")
+        assert not re.search(r"\bcosts?\b", scrubbed, re.I)
         from scripts.pdf_table_layout import _row_looks_like_header
 
         for row in result.rows:

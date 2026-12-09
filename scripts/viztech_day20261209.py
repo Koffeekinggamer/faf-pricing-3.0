@@ -18,7 +18,9 @@ Basis for this pack:
   price and the red columns on Master are that wholesale. The markup cell is
   1. Even columns round the red column by that markup and have no cache.
   Customer sheets look up the even columns. The published amount is the red
-  column those formulas reference.
+  column those formulas reference. A bare number in an even column publishes
+  that same previous red column. A customer cell that says no charge publishes
+  the master amount for that column when the master cell is a number.
 - Star Tech Poly: the named markup is 1, so the visible sheets are the base
   list. Master stores standard colors. Premium woodgrain is a 10% formula
   with no cache, so that column stays a percent and is not turned into dollars.
@@ -35,7 +37,8 @@ Basis for this pack:
 - Sunrise Cabinets: the hidden sheet is titled wholesale and the visible sheet
   is titled retail. Retail cells round the wholesale sheet up by an extra
   markup. Finished wholesale is that row's own wood amount plus that row's
-  own finishing cost. The retail sheet is not published.
+  own finishing cost, and that finishing amount is also its own column,
+  ceil of column I once. The retail sheet is not published.
 """
 
 from __future__ import annotations
@@ -330,6 +333,9 @@ def customer_text(text: str, multiplier: float) -> str:
         return ""
     raw = clean_pdf_plain_text(str(text)).replace("\n", " ")
     raw = raw.replace("\u2019", "'").replace("\u2018", "'").replace("\u202f", " ")
+    # A dash sitting between words is a pause, not a glyph the table paints
+    # for an empty cell. "worm holes—features" reads "worm holes, features".
+    raw = re.sub(r"(?<=[A-Za-z])\s*[\u2013\u2014]\s*(?=[A-Za-z])", ", ", raw)
     raw = re.sub(r"\s+", " ", raw).strip()
     raw = raw.replace("**", "")
     raw = re.sub(r"\s{2,}", " ", raw).strip()
@@ -425,6 +431,7 @@ def _priced_cell(cell: str) -> bool:
         or text.startswith("Add ")
         or text.startswith("Deduct ")
         or text == "No charge"
+        or (text.startswith("Less ") and "%" in text and any(ch.isdigit() for ch in text))
     ):
         return True
     return text.endswith("%") and any(ch.isdigit() for ch in text)
@@ -891,6 +898,15 @@ def _follow_stored(values: list[list], formulas: list[list], r: int, c: int, dep
             return None
         return None
     if number is not None:
+        # Even Master columns are the markup twin of the red column before
+        # them. A bare number there still publishes that red column.
+        if c >= 3 and c % 2 == 1:
+            prev = _number_at(values, r, c - 1)
+            prev_formula = _cell(formulas, r, c - 1)
+            if prev is not None and not (
+                isinstance(prev_formula, str) and prev_formula.startswith("=")
+            ):
+                return prev
         return number
     text = _as_text(_cell(values, r, c))
     if text and not _blankish(text):
@@ -935,6 +951,81 @@ def _vlookup_target(
     for r in range(max(start_r, 0), end_r + 1):
         if _key(_cell(values, r, start_c)) == key:
             return _follow_stored(values, formulas, r, target_c)
+    return None
+
+
+def _vlookup_master_code(
+    formula: str,
+    sheet_values: list[list],
+    master: dict,
+    sheet_formulas: list[list] | None = None,
+    depth: int = 0,
+) -> str:
+    """Item code on the master row a price lookup actually hits.
+
+    The sheet cell can repeat another row's code. The price comes from the
+    master row, so that row's code is the one to print.
+    """
+    if depth > 2:
+        return ""
+    match = _VLOOKUP_RE.match((formula or "").replace(" ", ""))
+    if not match:
+        return ""
+    key_c = _col_index(match.group(1))
+    key_r = int(match.group(2)) - 1
+    start_c = _col_index(match.group(3))
+    start_r = int(match.group(4) or "1") - 1
+    end_r = int(match.group(6) or "0") - 1
+    key = _key(_cell(sheet_values, key_r, key_c))
+    if not key and sheet_formulas is not None:
+        key_formula = _cell(sheet_formulas, key_r, key_c)
+        if isinstance(key_formula, str) and key_formula.startswith("="):
+            resolved_key = _vlookup_target(
+                key_formula, sheet_values, master, sheet_formulas, depth + 1
+            )
+            if isinstance(resolved_key, str):
+                key = _key(resolved_key)
+    if not key:
+        return ""
+    values = master["values"]
+    if end_r < 0 or end_r >= len(values):
+        end_r = len(values) - 1
+    for r in range(max(start_r, 0), end_r + 1):
+        if _key(_cell(values, r, start_c)) == key:
+            return _code_token(_cell(values, r, 0))
+    return ""
+
+
+def _vlookup_spec_on_column(formulas, col: int) -> tuple[int, int, int] | None:
+    """Key column, range start, and index from any VLOOKUP in this column."""
+    for r in range(len(formulas)):
+        formula = _cell(formulas, r, col)
+        if not isinstance(formula, str) or not formula.startswith("="):
+            continue
+        match = _VLOOKUP_RE.match(formula.replace(" ", ""))
+        if not match:
+            continue
+        return (
+            _col_index(match.group(1)),
+            _col_index(match.group(3)),
+            int(match.group(7)),
+        )
+    return None
+
+
+def _master_amount_for_key(master: dict, key: str, start_c: int, index: int):
+    if not key:
+        return None
+    values = master["values"]
+    formulas = master["formulas"]
+    target_c = start_c + index - 1
+    for r in range(len(values)):
+        if _key(_cell(values, r, start_c)) != key:
+            continue
+        resolved = _follow_stored(values, formulas, r, target_c)
+        if isinstance(resolved, (Decimal, _PercentAdd)):
+            return resolved
+        return None
     return None
 
 
@@ -1142,8 +1233,50 @@ def _parse_spring_sheet(name: str, sheet: dict, master: dict, table: _Table, mul
             table.note(label, multiplier)
 
 
+def _item_repeated(values, item_i: int, item: str) -> bool:
+    seen = 0
+    for row in values:
+        if _as_text(_at(row, item_i)) == item:
+            seen += 1
+            if seen > 1:
+                return True
+    return False
+
+
+def _spring_master_code(values, formulas, r, header, desc_i: int, master) -> str:
+    """Master code when a repeated item's prices look up the description.
+
+    A one-off code, or a lookup keyed on another column, keeps the sheet code.
+    """
+    codes: list[str] = []
+    for c, kind in header:
+        if kind in {"Item", "Description"}:
+            continue
+        formula = _cell(formulas, r, c)
+        if not (isinstance(formula, str) and formula.startswith("=VLOOKUP(")):
+            continue
+        match = _VLOOKUP_RE.match(formula.replace(" ", ""))
+        if not match or _col_index(match.group(1)) != desc_i:
+            return ""
+        code = _vlookup_master_code(formula, values, master, formulas)
+        if not code:
+            return ""
+        codes.append(code)
+    if not codes or len(set(codes)) != 1:
+        return ""
+    return codes[0]
+
+
 def _spring_cells(values, formulas, r, header, item_i, desc_i, master, multiplier: float) -> list[str]:
     item = _as_text(_cell(values, r, item_i))
+    master_code = _spring_master_code(values, formulas, r, header, desc_i, master)
+    if (
+        item
+        and master_code
+        and master_code != item
+        and _item_repeated(values, item_i, item)
+    ):
+        item = master_code
     desc_raw = _cell(values, r, desc_i)
     desc_formula = _cell(formulas, r, desc_i)
     if isinstance(desc_formula, str) and desc_formula.startswith("="):
@@ -1172,7 +1305,17 @@ def _spring_cells(values, formulas, r, header, item_i, desc_i, master, multiplie
             continue
         text = _as_text(_cell(values, r, c))
         if _is_no_charge(text):
-            cells.append("$0")
+            spec = _vlookup_spec_on_column(formulas, c)
+            amount = None
+            if spec is not None:
+                key_c, start_c, index = spec
+                amount = _master_amount_for_key(
+                    master, _key(_cell(values, r, key_c)), start_c, index
+                )
+            if isinstance(amount, (Decimal, _PercentAdd)):
+                cells.append(_price_text(amount, multiplier))
+            else:
+                cells.append("$0")
             continue
         number = _number_at(values, r, c)
         cells.append(_price_text(number, multiplier) if number is not None else "")
@@ -1558,6 +1701,9 @@ def _parse_stone_sheet(name: str, sheet: dict, table: _Table, multiplier: float)
     section = name
     table.set_section(section)
     table.set_header(labels)
+    renamed_headers = _stone_preface_notes(
+        values, formulas, header_at, price_cols, price_labels, table, multiplier
+    )
     lead = 2 + (1 if dim_i is not None else 0)
     priced = False
     for r in range(header_at + 1, len(values)):
@@ -1589,14 +1735,79 @@ def _parse_stone_sheet(name: str, sheet: dict, table: _Table, multiplier: float)
             # An unpriced code is not a collection title for the rows under it.
             if _CODE_RE.fullmatch(text) and " " not in text:
                 continue
-            if len(text) <= 60:
+            # A finish row that renames the columns leaves the lines under the
+            # grid with no prices. Those are notes. Every other short line
+            # still names the next grid.
+            if len(text) <= 60 and not (
+                renamed_headers
+                and not _stone_price_follows(values, formulas, r + 1, price_cols)
+            ):
                 shown = customer_text(text, multiplier)
                 if shown:
                     section = f"{name} · {shown}"
                     table.set_section(section)
                     table.set_header(labels)
+            elif len(text) <= 60:
+                table.open = False
+                cleaned = customer_text(text, multiplier)
+                if cleaned and cleaned.casefold() not in table.seen:
+                    table.seen.add(cleaned.casefold())
+                    table.out.append(ProcessedRow(RowKind.PROSE, [cleaned]))
             else:
                 table.note(text, multiplier)
+
+
+def _stone_price_follows(values, formulas, start: int, price_cols: list[tuple[int, str]]) -> bool:
+    for r in range(start, len(values)):
+        if any(
+            _component_amount(values, formulas, r, c) is not None for c, _label in price_cols
+        ):
+            return True
+    return False
+
+
+def _stone_preface_notes(
+    values,
+    formulas,
+    header_at: int,
+    price_cols: list[tuple[int, str]],
+    price_labels: list[str],
+    table: _Table,
+    multiplier: float,
+) -> bool:
+    """Notes and a wood header that a finish row would otherwise leave blank.
+
+    Only when a later row renames the price columns. Other sheets keep their
+    column titles and do not gain a preface.
+    """
+    relabel: list[str] | None = None
+    for r in range(header_at + 1, len(values)):
+        if any(
+            _component_amount(values, formulas, r, c) is not None for c, _label in price_cols
+        ):
+            break
+        renamed = _stone_finish_labels(values[r], price_cols)
+        if renamed:
+            relabel = renamed
+            break
+    if relabel is None:
+        return False
+    table.open = False
+    for r in range(header_at):
+        text = _as_text(_at(values[r], 0))
+        if not text or text == text.upper():
+            continue
+        table.note(text, multiplier)
+    seen: set[str] = set()
+    for old, new in zip(price_labels, relabel):
+        if not old or old == new or _letters(old) == "price":
+            continue
+        key = old.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        table.note(old, multiplier)
+    return True
 
 
 def _stone_price_columns(values, formulas, header_at: int) -> list[tuple[int, str]]:
@@ -1772,11 +1983,18 @@ def _percent_text(amount: Decimal, label: str) -> str:
     pct = int((amount * Decimal("100")).to_integral_value(rounding=ROUND_HALF_UP))
     if pct == 0:
         return ""
+    # The vendor writes Subtract beside the percent. That is a reduction.
+    if re.search(r"\bsubtract\b", label, re.I):
+        return f"Less {abs(pct)}%"
     if pct < 0:
         return f"Deduct {abs(pct)}%"
     if re.search(r"\badd\b", label, re.I):
         return f"Add {pct}%"
     return f"{pct}%"
+
+
+def _row_says_subtract(row: list) -> bool:
+    return any(re.search(r"\bsubtract\b", _as_text(cell), re.I) for cell in row)
 
 
 def _parse_sunrise(path: Path, multiplier: float) -> list[ProcessedRow]:
@@ -1793,6 +2011,9 @@ def _parse_sunrise(path: Path, multiplier: float) -> list[ProcessedRow]:
 # Four columns so this block is not treated as a narrow table and pushed
 # onto the next page, which left the first page almost empty.
 _SUNRISE_OPTIONS = ["Item", "Description", "Price", ""]
+# Owner wording. The day guard allow-lists these two strings and no other "cost".
+SUNRISE_FINISH_HEADER = "Finishing cost"
+SUNRISE_OF_FINISHING_COST = "of finishing cost"
 
 
 def _sunrise_open_options(table: _Table) -> None:
@@ -1862,13 +2083,12 @@ def _parse_sunrise_sheet(sheet: dict, multiplier: float, *, retail_sheet: bool) 
             if opt and number is not None and "%" in str(fmt):
                 _sunrise_open_options(table)
                 option_header = True
-                # These percents add to finishing, not to the whole piece.
-                if re.search(r"category\s*[23]\b", opt, re.I):
-                    opt = f"{opt} (finishing only)"
-                shown = _percent_text(number, opt)
+                pct_label = f"Subtract {opt}" if _row_says_subtract(row) else opt
+                shown = _percent_text(number, pct_label)
                 if shown and shown[0].isdigit():
                     shown = f"Add {shown}"
                 if shown:
+                    shown = f"{shown} {SUNRISE_OF_FINISHING_COST}"
                     table.add(["", customer_text(opt, multiplier), shown, ""])
             continue
         if re.search(r"collection$|storage units$", label, re.I):
@@ -1884,12 +2104,12 @@ def _parse_sunrise_sheet(sheet: dict, multiplier: float, *, retail_sheet: bool) 
         if _is_item_header(_at(row, 0)):
             product_header = True
             table.set_section(section or "Price list")
-            table.set_header(["Item", "Description", "Dimensions", _header_label(woods)])
+            table.set_header(_sunrise_product_header(woods))
             continue
         if _sunrise_product_row(values, formulas, r):
             if not product_header:
                 table.set_section(section or "Price list")
-                table.set_header(["Item", "Description", "Dimensions", _header_label(woods)])
+                table.set_header(_sunrise_product_header(woods))
                 product_header = True
             finished = _sunrise_finished(values, formulas, r)
             if finished is None:
@@ -1897,7 +2117,16 @@ def _parse_sunrise_sheet(sheet: dict, multiplier: float, *, retail_sheet: bool) 
             item = _as_text(_at(row, 0))
             desc = customer_text(_as_text(_at(row, 1)), multiplier)
             dims = customer_text(_as_text(_at(row, 6)), multiplier)
-            table.add([item, desc, dims, _price_text(finished, multiplier)])
+            finish = _number_at(values, r, 8)
+            table.add(
+                [
+                    item,
+                    desc,
+                    dims,
+                    _price_text(finished, multiplier),
+                    _price_text(finish, multiplier) if finish is not None else "",
+                ]
+            )
             continue
         # Standalone option amount in column F, outside the worked examples.
         if section == "" or re.search(r"option", _as_text(_at(row, 0)) + _as_text(_at(row, 2)), re.I):
@@ -1916,7 +2145,10 @@ def _parse_sunrise_sheet(sheet: dict, multiplier: float, *, retail_sheet: bool) 
                 _sunrise_open_options(table)
                 option_header = True
             if "%" in fmt:
-                shown = _percent_text(number, option_label)
+                pct_label = (
+                    f"Subtract {option_label}" if _row_says_subtract(row) else option_label
+                )
+                shown = _percent_text(number, pct_label)
             else:
                 shown = _price_text(number, multiplier)
             if shown:
@@ -1963,6 +2195,10 @@ def _first_collection_row(values: list[list]) -> int:
         if re.search(r"collection$|storage units$", _as_text(_at(row, 0)), re.I):
             return r
     return len(values)
+
+
+def _sunrise_product_header(woods: str) -> list[str]:
+    return ["Item", "Description", "Dimensions", _header_label(woods), SUNRISE_FINISH_HEADER]
 
 
 def _sunrise_woods(values, r: int) -> str:
