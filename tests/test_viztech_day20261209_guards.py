@@ -602,7 +602,22 @@ def test_spring_uncached_lookup_key_still_prices(tmp_path):
     assert row.cells[2] == _money(D)
 
 
-def test_negative_round_is_a_larger_deduction_not_an_upcharge(tmp_path):
+def test_catalog_visit_leadin_is_dropped_with_or_without_a_url():
+    """A photos/catalog visit line is meta, URL or no URL. A catalog note stays."""
+    bare = "To view sample photos and a catalog, visit"
+    linked = "To view sample photos and a catalog, visit example.com"
+    assert customer_text(bare, 2.7) == ""
+    assert customer_text(linked, 2.7) == ""
+    kept = customer_text("Choice of sample knobs shown in a catalog", 2.7)
+    assert kept == "Choice of sample knobs shown in a catalog"
+
+
+def test_cross_wood_uncached_round_is_blank(tmp_path):
+    """An uncached round of another wood is not a price. Own-wood rounds stay.
+
+    Column 2 multiplies column 1 and has no cache. Columns 1, 3, and 4 are
+    stored. A second row's first price only scales that row's own amount.
+    """
     wb = Workbook()
     instructions = wb.active
     instructions.title = "Instructions"
@@ -613,23 +628,50 @@ def test_negative_round_is_a_larger_deduction_not_an_upcharge(tmp_path):
     master["A2"] = "LESS-1"
     master["B2"] = "Sample shelves less"
     master["C2"] = -float(E)
+    master["D2"] = "=ROUND(C2/Instructions!$D$4,0)"
     master["E2"] = f"=ROUND(C2*{FACTOR},0)"
+    master["F2"] = "=ROUND(E2/Instructions!$D$4,0)"
+    master["G2"] = -float(H)
+    master["H2"] = "=ROUND(G2/Instructions!$D$4,0)"
+    master["I2"] = -float(P)
+    master["J2"] = "=ROUND(I2/Instructions!$D$4,0)"
+    master["A3"] = "LESS-2"
+    master["B3"] = "Sample own shelf"
+    master["C3"] = -float(B)
+    master["D3"] = f"=ROUND(C3*{FACTOR},0)"
+    master["E3"] = f"=ROUND(C3*{FACTOR},0)"
+    master["F3"] = "=ROUND(E3/Instructions!$D$4,0)"
+    master["G3"] = -float(H)
+    master["H3"] = "=ROUND(G3/Instructions!$D$4,0)"
+    master["I3"] = -float(P)
+    master["J3"] = "=ROUND(I3/Instructions!$D$4,0)"
     sheet = wb.create_sheet("Sample Mission")
     sheet["A4"] = "Item #"
     sheet["B4"] = "Description"
     sheet["C4"] = "Sample Oak"
     sheet["D4"] = "Sample Elm"
+    sheet["E4"] = "Sample Cherry"
+    sheet["F4"] = "Sample Walnut"
+    for col, index in (("C", 4), ("D", 6), ("E", 8), ("F", 10)):
+        sheet[f"{col}5"] = f"=VLOOKUP($A5,Master!$A$2:$J$3,{index},FALSE)"
+        sheet[f"{col}6"] = f"=VLOOKUP($A6,Master!$A$2:$J$3,{index},FALSE)"
     sheet["A5"] = "LESS-1"
     sheet["B5"] = "Sample shelves less"
-    sheet["C5"] = "=VLOOKUP($A5,Master!$A$2:$H$3,3,FALSE)"
-    sheet["D5"] = "=VLOOKUP($A5,Master!$A$2:$H$3,5,FALSE)"
+    sheet["A6"] = "LESS-2"
+    sheet["B6"] = "Sample own shelf"
     path = _save(wb, tmp_path / "SVW_Pricelist_0426.xlsx")
     result = merge_builder_files([path], builder_name="Spring Valley Woodshop", multiplier=2.7)
-    row = _wide(result.rows)[0]
-    rounded = (E * FACTOR).quantize(Decimal("1"))
-    assert row.cells[2] == f"-{_money(E)}"
-    assert row.cells[3] == f"-{_money(rounded)}"
-    assert f"Add {int((FACTOR - 1) * 100)}%" not in row.cells
+    rows = {row.cells[0]: row for row in _wide(result.rows)}
+    copied = (E * FACTOR).quantize(Decimal("1"))
+    own = (B * FACTOR).quantize(Decimal("1"))
+    cross = rows["LESS-1"]
+    assert cross.cells[2:] == [f"-{_money(E)}", "", f"-{_money(H)}", f"-{_money(P)}"]
+    assert f"-{_money(copied)}" not in cross.cells
+    assert f"Add {int((FACTOR - 1) * 100)}%" not in cross.cells
+    scaled = rows["LESS-2"]
+    assert scaled.cells[2] == f"-{_money(own)}"
+    assert scaled.cells[3] == ""
+    assert scaled.cells[4:] == [f"-{_money(H)}", f"-{_money(P)}"]
 
 
 def test_star_hidden_rows_follow_the_master_key_and_heading(tmp_path):
