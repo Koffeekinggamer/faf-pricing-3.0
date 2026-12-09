@@ -37,8 +37,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 # Re-pinned for the day20261203 dispatch hook. price_list_date.py is unchanged.
 # Re-pinned again for the day20261206 dispatch hook only.
-VIZTECH_BOOK_SHA256 = "78b51aab5d1c7d30552af4036f2c3e65d0b1a3ebc11169c3eb6ce5f08932241a"
-IMPORT_VIZTECH_BATCH_SHA256 = "7aeaaeceb240d058cdb79a469094d6231ee8c7a9151ba35108631a72f1f31b8b"
+VIZTECH_BOOK_SHA256 = "81572785118dc7321249fc9ca2dedb3751d3e4673c994554295aebb6998d3131"
+IMPORT_VIZTECH_BATCH_SHA256 = "0a9a40e01547b35637b511ef0ce42ff0e0fda0bfaef7de325e6b9fbc7cdbd30c"
 
 
 def _sha256(path: Path) -> str:

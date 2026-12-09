@@ -695,10 +695,39 @@
     "updated": "2026-12-07"
   },
   {
+    "name": "Siesta Outdoors",
+    "pdf": "sheets/Siesta_Outdoors.pdf",
+    "updated": "2026-12-08",
+    "price_list_date": "2026-11-01"
+  },
+  {
+    "name": "Signature Designs",
+    "pdf": "sheets/Signature_Designs.pdf",
+    "updated": "2026-12-08",
+    "price_list_date": "2025-10-01"
+  },
+  {
+    "name": "Signature Woodworks",
+    "pdf": "sheets/Signature_Woodworks.pdf",
+    "updated": "2026-12-08"
+  },
+  {
     "name": "Smith Brothers",
     "pdf": "sheets/Smith_Brothers.pdf",
     "updated": "2026-11-15",
     "price_list_date": "2026-01-12"
+  },
+  {
+    "name": "Southedge Furniture",
+    "pdf": "sheets/Southedge_Furniture.pdf",
+    "updated": "2026-12-08",
+    "price_list_date": "2026-03-01"
+  },
+  {
+    "name": "Spotts Road Woodworks LLC",
+    "pdf": "sheets/Spotts_Road_Woodworks_LLC.pdf",
+    "updated": "2026-12-08",
+    "price_list_date": "2026-02-01"
   },
   {
     "name": "Townline Furniture",

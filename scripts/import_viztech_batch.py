@@ -30,6 +30,7 @@ from scripts import viztech_day20261204 as day_pack_1204
 from scripts import viztech_day20261205 as day_pack_1205
 from scripts import viztech_day20261206 as day_pack_1206
 from scripts import viztech_day20261207 as day_pack_1207
+from scripts import viztech_day20261208 as day_pack_1208
 from scripts.viztech_book import (
     merge_builder_files,
     normalize_builder_name,
@@ -74,7 +75,9 @@ def main() -> int:
         assert_no_approx(builder_name)
         if not files:
             continue
-        if day_pack_1207.is_day_pack_builder(builder_name):
+        if day_pack_1208.is_day_pack_builder(builder_name):
+            incoming_pld = day_pack_1208.infer_for_viztech_files(files)
+        elif day_pack_1207.is_day_pack_builder(builder_name):
             incoming_pld = day_pack_1207.infer_for_viztech_files(files)
         elif day_pack_1206.is_day_pack_builder(builder_name):
             incoming_pld = day_pack_1206.infer_for_viztech_files(files)
@@ -142,6 +145,7 @@ def main() -> int:
                 or day_pack_1205.uses_compact_first_page(builder_name)
                 or day_pack_1206.uses_compact_first_page(builder_name)
                 or day_pack_1207.uses_compact_first_page(builder_name)
+                or day_pack_1208.uses_compact_first_page(builder_name)
             ),
             **day_pdf,
         )
