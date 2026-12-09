@@ -56,8 +56,10 @@ from scripts.forks_valley_book import (
     process_forks_valley_bundle,
 )
 from scripts.lamb_book import (
+    freeze_lamb_pdf,
     is_lamb_workbook,
     lamb_forbidden_text,
+    lamb_price_list_date,
     process_lamb_workbook,
 )
 from scripts.meadow_wood_book import (
@@ -200,6 +202,10 @@ def main() -> int:
             return 1
     else:
         incoming_pld = infer_from_source(source, builder_name, sheet=args.sheet)
+        # Lamb's date is printed on the Wholesale sheet. The retail tabs are
+        # not the source, even when they carry the same banner phrase.
+        if is_lamb_workbook(source):
+            incoming_pld = lamb_price_list_date(source)
 
     allow, pld_reason = evaluate_price_list_update(existing, incoming_pld)
     if args.force_replace and existing:
@@ -400,6 +406,7 @@ def main() -> int:
             updated=updated,
             output_path=pdf_path,
         )
+        freeze_lamb_pdf(pdf_path)
         print(f"Wrote {pages}-page retail PDF", file=sys.stderr)
     elif is_farmside_workbook(source):
         processed = process_farmside_workbook(

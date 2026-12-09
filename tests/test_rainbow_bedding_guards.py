@@ -145,8 +145,10 @@ DAY20261208_PDFS = (
 # entry removed, re-serialized via the shared save_* helpers — i.e. `main`
 # as of the Viztech day20261202 merge (Nisley Cabinet LLC added upstream of
 # this branch), before Rainbow Bedding existed.
+# Re-pinned when Lamb Woodworking's stored dates moved to the 2027 list.
+# Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "869401e3c591bb4d1758988e21edaa7ed70cdf6d1b34f5b40220e3d0bf9f893c"
+    "6a4482fae94db6adaf0ee3db5414236fad5ee3fe34b15b678b82fcfbf89d4d33"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
@@ -159,7 +161,9 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned after Maple Lane Woodshop was regenerated so eighths fractions
 # are drawn from DejaVu instead of a ZapfDingbats box. Later day-pack PDFs
 # stay outside this hash.
-OTHER_PDFS_SHA256 = "3fe97b3d3b9223b1e78d6a1bd5edbb86f28af2f6ce8b067dda293e873d8efc74"
+# Re-pinned when sheets/Lamb_Woodworking.pdf was replaced from the 2027 list.
+# Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "7a6374e462e3d932847090c1d47fdce28dd50fc3b86240109d1ee832acdf7457"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
