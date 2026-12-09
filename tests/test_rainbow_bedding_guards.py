@@ -35,7 +35,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SHARED_SCRIPT_SHA256 = {
     # Re-pinned: body paragraphs pass bold into the shared glyph fallback so a
     # fraction in a bold style is drawn from DejaVu Sans Bold.
-    "pdf_builder.py": "d515dcbe8a04c9aa1f27beb967174470b057a54b0636db9fc7582fc41b15f483",
+    # Re-pinned for day20261206: optional prose style hooks default to the
+    # existing paragraph path, so other builders keep the same layout.
+    "pdf_builder.py": "18cfe616f5843b717be590a19780987225050c41c222438a451e6e8076b982d8",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
