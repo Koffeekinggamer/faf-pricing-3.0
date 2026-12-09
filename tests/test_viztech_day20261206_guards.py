@@ -18,14 +18,14 @@ from openpyxl import Workbook
 from scripts.builders_data import find_builder_by_name
 from scripts.dealer_book import RowKind
 from scripts.price_list_date import evaluate_price_list_update
+from scripts.pdf_builder import build_retail_pdf_processed
 from scripts.viztech_day20261206 import (
     QUAD_M_DECOR_TITLE_COUNT,
     QUAD_M_TABLE_BANNER_COUNT,
+    QUAD_M_WOOD_SPECIES_FONT_PT,
     QUAD_M_WOOD_SPECIES_LINE_COUNT,
     QUAD_PULL_NOTE_PREFIXES,
-    build_quad_m_retail_pdf_processed,
     quad_m_decor_title_count,
-    retail_pdf_builder,
     _QF_YARDAGE_HDR,
     _demath_bold,
     _finish_map,
@@ -50,7 +50,7 @@ PACK_ROOT = Path("/tmp/viztech-day20261206/day20261206")
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 # Re-pinned for the day20261206 dispatch hook only.
 VIZTECH_BOOK_SHA256 = "0c02b75edf87c35911c927c4759f47addf60f8a2c4b1e5ae1fc59f8ab3cc0914"
-IMPORT_VIZTECH_BATCH_SHA256 = "10a1fcf3118f323306c124e34f1c2a989f1fe94c212b4a17f3b9d4cad9d14025"
+IMPORT_VIZTECH_BATCH_SHA256 = "968bd7c20b7e18a62d3a2f385c7633557100f47ddd43a5708bb2e053a89beea9"
 
 OAK = Decimal("17.17")
 WALNUT = Decimal("23.41")
@@ -992,7 +992,7 @@ def _assert_pack_layout(cells: set[str], prestige, expected: dict) -> None:
     quad_pdf = REPO_ROOT / "sheets" / "Quad_M_Rustics.pdf"
     if quad_pdf.is_file():
         built = Path("/tmp/quad-m-pack-pagecheck.pdf")
-        build_quad_m_retail_pdf_processed(
+        build_retail_pdf_processed(
             quad.rows,
             builder_name="Quad M Rustics",
             updated="2026-12-06",
@@ -1060,7 +1060,7 @@ def test_quad_m_pdf_wood_species_text_layer_is_winansi_safe():
     assert len(reader.pages) == 10
     blob = "\n".join((page.extract_text() or "") for page in reader.pages)
     assert "@@QBOLD@@" not in blob
-    species_pt = 8 + 1.2
+    species_pt = QUAD_M_WOOD_SPECIES_FONT_PT
     char_runs = _wood_species_char_runs(quad_pdf)
     assert len(char_runs) == QUAD_M_WOOD_SPECIES_LINE_COUNT
     for line in species_lines:
@@ -1078,9 +1078,7 @@ def test_quad_m_pdf_wood_species_text_layer_is_winansi_safe():
     import pdfplumber
 
     regen = Path("/tmp/quad-m-committed-regen.pdf")
-    build_fn = retail_pdf_builder("Quad M Rustics")
-    assert build_fn is not None
-    build_fn(
+    build_retail_pdf_processed(
         quad.rows,
         builder_name="Quad M Rustics",
         updated="2026-12-06",
@@ -1140,7 +1138,7 @@ def test_quad_m_import_batch_matches_committed_pdf_text_and_styling(
             return "\n".join((page.extract_text() or "") for page in pdf.pages)
 
     assert _pdf_text(built) == _pdf_text(quad_pdf)
-    species_pt = 8 + 1.2
+    species_pt = QUAD_M_WOOD_SPECIES_FONT_PT
     regen_runs = _wood_species_char_runs(built)
     committed_runs = _wood_species_char_runs(quad_pdf)
     assert len(regen_runs) == len(committed_runs) == QUAD_M_WOOD_SPECIES_LINE_COUNT

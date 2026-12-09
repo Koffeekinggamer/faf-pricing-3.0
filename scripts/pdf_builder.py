@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -64,13 +63,7 @@ def _p(text: str, style: ParagraphStyle) -> Paragraph:
     return Paragraph(escape_for_paragraph_markup(plain, bold=bold), style)
 
 
-def _prose_flowables(
-    cells: list,
-    body: ParagraphStyle,
-    *,
-    part_style: Callable[[str, ParagraphStyle], ParagraphStyle | None] | None = None,
-    part_spacer_after: Callable[[str], int | None] | None = None,
-) -> list:
+def _prose_flowables(cells: list, body: ParagraphStyle) -> list:
     """One full-width paragraph per source cell — never merge columns."""
     parts = filter_prose_cells(cells)
     if not parts:
@@ -79,17 +72,8 @@ def _prose_flowables(
     for part in parts:
         if is_dealer_terms_text(part):
             continue
-        extra = part_style(part, body) if part_style else None
-        if extra is not None:
-            plain = clean_pdf_plain_text(part)
-            assert_no_approx(plain)
-            flow.append(
-                Paragraph(escape_for_paragraph_markup(plain, bold=False), extra)
-            )
-        else:
-            flow.append(_p(part, body))
-        gap = part_spacer_after(part) if part_spacer_after else None
-        flow.append(Spacer(1, gap if gap is not None else 3))
+        flow.append(_p(part, body))
+        flow.append(Spacer(1, 3))
     return flow
 
 
@@ -127,9 +111,6 @@ def build_retail_pdf_processed(
     all_landscape: bool = False,
     empty_table_cells_as_dash: bool = True,
     compact_first_page: bool = False,
-    prose_part_style: Callable[[str, ParagraphStyle], ParagraphStyle | None]
-    | None = None,
-    prose_part_spacer_after: Callable[[str], int | None] | None = None,
 ) -> int:
     assert_no_approx(builder_name, updated)
     processed = collapse_blank_rows(processed)
@@ -189,14 +170,6 @@ def build_retail_pdf_processed(
     active_section: str | None = None
     # Prose/subheads under a pending section — kept with the next table
     pending_intro: list = []
-
-    def _prose_cells(cells: list) -> list:
-        return _prose_flowables(
-            cells,
-            body,
-            part_style=prose_part_style,
-            part_spacer_after=prose_part_spacer_after,
-        )
 
     def _insert_after_page_switches(flow: list, lead: list) -> list:
         if not lead:
@@ -399,7 +372,7 @@ def build_retail_pdf_processed(
             if pr.kind == RowKind.SUBHEAD:
                 pending_intro.append(_p(pr.cells[0], subhead_style))
             else:
-                pending_intro.extend(_prose_cells(pr.cells))
+                pending_intro.extend(_prose_flowables(pr.cells, body))
             continue
 
         # Non-table content: emit deferred section on a clean portrait page
@@ -447,7 +420,7 @@ def build_retail_pdf_processed(
             elif pr.cells:
                 story.append(_p(" · ".join(pr.cells), body))
         elif pr.kind == RowKind.PROSE:
-            story.extend(_prose_cells(pr.cells))
+            story.extend(_prose_flowables(pr.cells, body))
 
     flush_sku_table()
     flush_wide_block()

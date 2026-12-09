@@ -41,9 +41,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 # Re-pinned again for the day20261206 dispatch hook only.
 VIZTECH_BOOK_SHA256 = "0c02b75edf87c35911c927c4759f47addf60f8a2c4b1e5ae1fc59f8ab3cc0914"
-# Re-pinned for day20261206: Quad M may supply its own retail PDF builder.
-# Every other builder still uses build_retail_pdf_processed.
-IMPORT_VIZTECH_BATCH_SHA256 = "10a1fcf3118f323306c124e34f1c2a989f1fe94c212b4a17f3b9d4cad9d14025"
+IMPORT_VIZTECH_BATCH_SHA256 = "968bd7c20b7e18a62d3a2f385c7633557100f47ddd43a5708bb2e053a89beea9"
 
 # Look-alike wholesale amounts. None of these are vendor cells.
 A = Decimal("41.37")

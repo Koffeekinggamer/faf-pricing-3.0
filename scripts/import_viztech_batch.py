@@ -119,10 +119,7 @@ def main() -> int:
 
         slug = slugify(builder_name)
         pdf_path = SHEETS_DIR / f"{slug}.pdf"
-        retail_pdf = day_pack_1206.retail_pdf_builder(builder_name)
-        if retail_pdf is None:
-            retail_pdf = build_retail_pdf_processed
-        pages = retail_pdf(
+        pages = build_retail_pdf_processed(
             res.rows,
             builder_name=builder_name,
             updated=args.date,

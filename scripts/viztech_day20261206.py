@@ -133,62 +133,12 @@ def quad_m_decor_title_count(pdf_text: str) -> int:
     return (pdf_text or "").count(_DECOR_TABLE_TITLE)
 
 
-def _quad_species_prose(text: str) -> ProcessedRow:
-    """Prose row (not SUBHEAD) so Yellowstone tables stay on the same page."""
-    return ProcessedRow(RowKind.PROSE, [text])
+def _quad_species_subhead(text: str) -> ProcessedRow:
+    """SUBHEAD uses shared Helvetica-Bold 10pt styling on the normal PDF path."""
+    return ProcessedRow(RowKind.SUBHEAD, [text])
 
 
-def _quad_m_species_paragraph_style(text: str, parent) -> "ParagraphStyle | None":
-    from reportlab.lib.styles import ParagraphStyle
-
-    plain = clean_pdf_plain_text(text)
-    if not is_wood_species_banner(plain):
-        return None
-    species_pt = 8 + 1.2
-    return ParagraphStyle(
-        "quadMWoodSpecies",
-        parent=parent,
-        fontName="Helvetica-Bold",
-        fontSize=species_pt,
-        leading=species_pt + 1.8,
-        spaceBefore=1,
-        spaceAfter=1,
-    )
-
-
-def _quad_m_prose_spacer_after(text: str) -> int | None:
-    if is_wood_species_banner(clean_pdf_plain_text(text)):
-        return 1
-    return None
-
-
-def build_quad_m_retail_pdf_processed(
-    processed: list[ProcessedRow],
-    *,
-    builder_name: str,
-    updated: str,
-    output_path: Path,
-    **kwargs: object,
-) -> int:
-    """Build Quad M PDF with 9.2pt Helvetica-Bold Wood Species prose lines."""
-    from scripts.pdf_builder import build_retail_pdf_processed
-
-    return build_retail_pdf_processed(
-        processed,
-        builder_name=builder_name,
-        updated=updated,
-        output_path=output_path,
-        prose_part_style=_quad_m_species_paragraph_style,
-        prose_part_spacer_after=_quad_m_prose_spacer_after,
-        **kwargs,
-    )
-
-
-def retail_pdf_builder(builder_name: str):
-    """Optional retail PDF builder for day-pack builders (used by import batch)."""
-    if normalize_builder_name(builder_name).casefold() == "quad m rustics":
-        return build_quad_m_retail_pdf_processed
-    return None
+QUAD_M_WOOD_SPECIES_FONT_PT = 10.0
 
 
 def normalize_builder_name(name: str) -> str:
@@ -390,8 +340,11 @@ def customer_text(text: str, multiplier: float) -> str:
 
 def _subhead_or_prose(text: str) -> ProcessedRow:
     folded = text.casefold().rstrip(" .")
+    if folded in {"upgrades", "upgrade"}:
+        # Regular body keeps the Old Faithful species SUBHEAD on the prior page.
+        return ProcessedRow(RowKind.PROSE, [text])
     if text.casefold().startswith("wood species:"):
-        return _quad_species_prose(text)
+        return _quad_species_subhead(text)
     if re.search(r"\bN/A\b", text, re.I):
         return ProcessedRow(RowKind.PROSE, [text])
     if folded.endswith("information") and len(text) >= 20:
@@ -1023,7 +976,7 @@ def _parse_quad_sheet(ws, multiplier: float, seen: set[str]) -> list[ProcessedRo
             out.append(ProcessedRow(RowKind.SECTION, [bit]))
             return
         if bit.casefold().startswith("wood species:"):
-            out.append(_quad_species_prose(bit))
+            out.append(_quad_species_subhead(bit))
             return
         out.append(_subhead_or_prose(bit))
 
