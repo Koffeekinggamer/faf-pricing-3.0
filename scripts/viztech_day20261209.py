@@ -184,6 +184,17 @@ def uses_compact_first_page(builder_name: str) -> bool:
     return False
 
 
+def pdf_build_options(builder_name: str) -> dict:
+    """Empty price cells stay blank for this day pack.
+
+    The shared table paints an empty cell as an em dash. These five lists
+    leave a missing price blank, so the glyph is not drawn.
+    """
+    if not is_day_pack_builder(builder_name):
+        return {}
+    return {"empty_table_cells_as_dash": False}
+
+
 def retail_from_amount(amount: Decimal | int | float | str, multiplier: float) -> int:
     """ceil(amount x multiplier) with Decimal math, whole dollars."""
     product = Decimal(str(amount)) * Decimal(str(multiplier))
@@ -1233,20 +1244,13 @@ def _parse_spring_sheet(name: str, sheet: dict, master: dict, table: _Table, mul
             table.note(label, multiplier)
 
 
-def _item_repeated(values, item_i: int, item: str) -> bool:
-    seen = 0
-    for row in values:
-        if _as_text(_at(row, item_i)) == item:
-            seen += 1
-            if seen > 1:
-                return True
-    return False
-
-
 def _spring_master_code(values, formulas, r, header, desc_i: int, master) -> str:
-    """Master code when a repeated item's prices look up the description.
+    """Master code when every price on the row looks up the description.
 
-    A one-off code, or a lookup keyed on another column, keeps the sheet code.
+    A blank column is not a price. A stored amount, or a lookup keyed on
+    another column, keeps the sheet code. When every price cell is a
+    description-keyed lookup into the same master row, that row's code is
+    the one to print, even if the sheet code appears only once.
     """
     codes: list[str] = []
     for c, kind in header:
@@ -1254,6 +1258,8 @@ def _spring_master_code(values, formulas, r, header, desc_i: int, master) -> str
             continue
         formula = _cell(formulas, r, c)
         if not (isinstance(formula, str) and formula.startswith("=VLOOKUP(")):
+            if _as_text(_cell(values, r, c)):
+                return ""
             continue
         match = _VLOOKUP_RE.match(formula.replace(" ", ""))
         if not match or _col_index(match.group(1)) != desc_i:
@@ -1270,12 +1276,7 @@ def _spring_master_code(values, formulas, r, header, desc_i: int, master) -> str
 def _spring_cells(values, formulas, r, header, item_i, desc_i, master, multiplier: float) -> list[str]:
     item = _as_text(_cell(values, r, item_i))
     master_code = _spring_master_code(values, formulas, r, header, desc_i, master)
-    if (
-        item
-        and master_code
-        and master_code != item
-        and _item_repeated(values, item_i, item)
-    ):
+    if item and master_code and master_code != item:
         item = master_code
     desc_raw = _cell(values, r, desc_i)
     desc_formula = _cell(formulas, r, desc_i)

@@ -128,11 +128,11 @@ def main() -> int:
 
         slug = slugify(builder_name)
         pdf_path = SHEETS_DIR / f"{slug}.pdf"
-        day_pdf = (
-            day_pack_1207.pdf_build_options(builder_name)
-            if day_pack_1207.is_day_pack_builder(builder_name)
-            else {}
-        )
+        day_pdf = {}
+        if day_pack_1207.is_day_pack_builder(builder_name):
+            day_pdf = day_pack_1207.pdf_build_options(builder_name)
+        elif day_pack_1209.is_day_pack_builder(builder_name):
+            day_pdf = day_pack_1209.pdf_build_options(builder_name)
         pages = build_retail_pdf_processed(
             res.rows,
             builder_name=builder_name,

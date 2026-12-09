@@ -29,6 +29,7 @@ from scripts.viztech_day20261209 import (
     SUNRISE_FINISH_HEADER,
     SUNRISE_OF_FINISHING_COST,
     merge_builder_files,
+    pdf_build_options,
     normalize_builder_name,
     retail_from_amount,
     uses_compact_first_page,
@@ -41,7 +42,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 VIZTECH_BOOK_SHA256 = "25627772872056965cdb6b5b0d53824589ac9c70bfc4a41f3f9422cd2e0de16f"
-IMPORT_VIZTECH_BATCH_SHA256 = "a5fae01f86409bcdbc8a9f1bb48a40a1b84e01a2d3b3b4987ff9cd3df43e27b7"
+# Re-pinned for the day20261209 blank price-cell hook only.
+IMPORT_VIZTECH_BATCH_SHA256 = "0b02a0af512592c6522715ef7d3e983cf107a04f23847d98baccec46dd21f02d"
 
 # Look-alike amounts. None of these are vendor cells.
 A = Decimal("41.27")
@@ -621,9 +623,9 @@ def test_spring_row_keeps_its_own_header_when_the_next_header_shifts(tmp_path):
 
 
 def test_sheet_code_yields_to_the_priced_master_row(tmp_path):
-    """A repeated sheet code prints the master row its description lookup hits.
+    """Description-keyed prices print the master row, even when the code is unique.
 
-    A code that appears once keeps the sheet text, even when the lookup row differs.
+    A lookup keyed on the item column keeps the sheet code.
     """
     wb = Workbook()
     instructions = wb.active
@@ -657,7 +659,7 @@ def test_sheet_code_yields_to_the_priced_master_row(tmp_path):
     path = _save(wb, tmp_path / "SVW_Pricelist_0426.xlsx")
     result = merge_builder_files([path], builder_name="Spring Valley Woodshop", multiplier=2.7)
     rows = [row for row in _wide(result.rows)]
-    assert [row.cells[0] for row in rows] == ["OPT-A", "OPT-B", "OPT-C"]
+    assert [row.cells[0] for row in rows] == ["OPT-A", "OPT-B", "OPT-D"]
     assert rows[0].cells[2] == _money(D)
     assert rows[1].cells[2] == _money(E)
     assert rows[2].cells[2] == _money(H)
@@ -1173,6 +1175,49 @@ def test_pack_confirms_wholesale_and_row_counts():
         assert "ask for price" not in blob.casefold()
 
 
+def test_day_pdfs_have_no_em_or_en_dash():
+    import pdfplumber
+
+    for name in BUILDERS:
+        path = REPO_ROOT / "sheets" / f"{slugify(name)}.pdf"
+        assert path.is_file()
+        with pdfplumber.open(path) as pdf:
+            text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+        assert "\u2014" not in text
+        assert "\u2013" not in text
+
+
+def test_spring_item_code_is_not_printed_twice_with_different_prices():
+    """One Spring Valley code does not carry two different price rows."""
+    root = _day_pack_dir()
+    if root is None:
+        pytest.skip("day pack workbooks are not on this machine")
+    result = merge_builder_files(
+        [root / PACK_FILES["Spring Valley Woodshop"]],
+        builder_name="Spring Valley Woodshop",
+        multiplier=2.7,
+    )
+    assert result.warnings == []
+    seen: dict[str, tuple[str, ...]] = {}
+    for row in _wide(result.rows):
+        code = row.cells[0].strip()
+        if not code:
+            continue
+        prices = tuple(row.cells[2:])
+        previous = seen.setdefault(code, prices)
+        assert previous == prices, (code, previous, prices)
+    import pdfplumber
+
+    pdf_path = REPO_ROOT / "sheets" / f"{slugify('Spring Valley Woodshop')}.pdf"
+    with pdfplumber.open(pdf_path) as pdf:
+        text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+    for code, prices in seen.items():
+        assert code in text
+        for price in prices:
+            if price:
+                assert price in text
+
+
 def test_committed_pdf_text_matches_parser_regen(tmp_path):
     root = _day_pack_dir()
     if root is None:
@@ -1195,5 +1240,6 @@ def test_committed_pdf_text_matches_parser_regen(tmp_path):
             updated="2026-12-09",
             output_path=built,
             compact_first_page=False,
+            **pdf_build_options(name),
         )
         assert _text(built) == _text(REPO_ROOT / "sheets" / f"{slugify(name)}.pdf")
