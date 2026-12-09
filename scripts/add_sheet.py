@@ -56,11 +56,11 @@ from scripts.forks_valley_book import (
     process_forks_valley_bundle,
 )
 from scripts.lamb_book import (
-    freeze_lamb_pdf,
     is_lamb_workbook,
     lamb_forbidden_text,
     lamb_price_list_date,
     process_lamb_workbook,
+    write_lamb_retail_pdf,
 )
 from scripts.meadow_wood_book import (
     is_meadow_wood_workbook,
@@ -400,13 +400,12 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        pages = build_retail_pdf_processed(
+        pages = write_lamb_retail_pdf(
             processed,
-            builder_name=builder_name,
+            pdf_path,
             updated=updated,
-            output_path=pdf_path,
+            builder_name=builder_name,
         )
-        freeze_lamb_pdf(pdf_path)
         print(f"Wrote {pages}-page retail PDF", file=sys.stderr)
     elif is_farmside_workbook(source):
         processed = process_farmside_workbook(

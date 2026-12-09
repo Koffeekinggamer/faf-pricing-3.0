@@ -452,6 +452,15 @@ def test_committed_pdf_dates_and_wording():
     assert re.search(r"\bphone\b", lowered) is None
 
 
+def test_committed_pdf_has_no_em_or_en_dash():
+    import pdfplumber
+
+    with pdfplumber.open(PDF) as doc:
+        text = "\n".join((page.extract_text() or "") for page in doc.pages)
+    assert text.count("\u2014") == 0
+    assert text.count("\u2013") == 0
+
+
 def test_pack_literals_do_not_copy_source_cells():
     pack = _pack_workbook()
     if pack is None:
@@ -516,7 +525,7 @@ def test_pack_regenerated_pdf_matches_committed_bytes(tmp_path: Path):
         mark = padded[10]
         if not isinstance(label, str) or not label.startswith("LA-"):
             continue
-        # Seating marks column 10. Catalog finished prices are columns 13–16.
+        # Seating marks column 10. Catalog finished prices are columns 13-16.
         if isinstance(mark, str):
             continue
         finished = [padded[j] for j in (13, 14, 15, 16)]

@@ -379,7 +379,7 @@ def _label_parts(multiplier: float, *parts: Any) -> str:
         t = lamb_text(raw, multiplier)
         if t and t not in bits:
             bits.append(t)
-    return " — ".join(bits)
+    return ": ".join(bits)
 
 
 def _process_options(
@@ -498,7 +498,7 @@ def _process_quick(rows: list[list], multiplier: float) -> list[ProcessedRow]:
         desc = _desc_with_size(row, multiplier)
         status = _status_word(row)
         if status and not price:
-            desc = f"{desc} — {status}".strip(" —")
+            desc = f"{desc}, {status}" if desc else status
             body.append([code, desc, ""])
             continue
         if not price and not desc:
@@ -561,7 +561,7 @@ def _process_seating(rows: list[list], multiplier: float) -> list[ProcessedRow]:
             if desc and desc not in desc_s:
                 desc_s = f"{desc_s} {desc}".strip()
             amounts = _priced_slice(row, [12, 13, 14, 15, 16], multiplier)
-            # Column 11 is estimated finishing cost — not a wood price.
+            # Column 11 is estimated finishing cost, not a wood price.
             if code_s or _has_amount(amounts):
                 out.append(_wide([code_s, desc_s, *amounts]))
             continue
@@ -620,7 +620,7 @@ def _process_catalog(
             if not section_open:
                 _open("Furniture")
             if status and not _has_amount(amounts):
-                desc = f"{desc} — {status}".strip(" —")
+                desc = f"{desc}, {status}" if desc else status
                 out.append(_wide([code, desc, "", "", "", ""]))
                 continue
             out.append(_wide([code, desc, *amounts]))
@@ -631,7 +631,7 @@ def _process_catalog(
             label = note_only
             add_bit = lamb_text(_cell_str(_at(row, 7)), multiplier)
             if add_bit and add_bit.casefold() not in (label or "").casefold():
-                label = f"{label} — {add_bit}".strip(" —") if label else add_bit
+                label = f"{label}: {add_bit}" if label else add_bit
             # Identical percents in every finished column are one note.
             # Empty price cells would print as a dash in each wood column.
             percents = [c for c in amounts if c.endswith("%")]
@@ -741,7 +741,7 @@ def process_lamb_workbook(path: Path, *, multiplier: float) -> list[ProcessedRow
     return cleaned
 
 
-# Local time is D:YYYYMMDDHHmmss±HH'mm' — same width as the UTC form.
+# Local time is D:YYYYMMDDHHmmss±HH'mm', same width as the UTC form.
 # Replacing only +00'00' left other timezones unfrozen.
 _PDF_STAMP_RE = re.compile(rb"D:\d{14}[+-]\d{2}'\d{2}'")
 _PDF_ID_RE = re.compile(rb"/ID\s*\[<([0-9A-Fa-f]+)><([0-9A-Fa-f]+)>\]")
@@ -778,6 +778,8 @@ def write_lamb_retail_pdf(
             builder_name=builder_name,
             updated=updated,
             output_path=output_path,
+            # Empty price cells stay blank. A dash placeholder is an em dash.
+            empty_table_cells_as_dash=False,
         )
     finally:
         pdf_builder.LOGO_PATH = prev_logo
