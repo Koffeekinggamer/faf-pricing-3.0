@@ -7,10 +7,11 @@ engine stays a dispatch hook.
 Finished prices only. Retail is ceil(finished x multiplier) with Decimal.
 One wood or finish is never priced from another column. A formula is not
 evaluated: the stored amount is the price, and a missing cache is left blank.
-An uncached round that multiplies another wood stays blank. A round that
-only scales that same row's own wood amount is kept. A same-row finish cost
-or a same-row component sum is added once, before the multiplier. When a
-list is already retail, the multiplier is not applied.
+A vendor cache on a cross-wood round is that cell's price. An uncached round
+that multiplies another wood stays blank. A round that only scales that same
+row's own wood amount is kept. A same-row finish cost or a same-row component
+sum is added once, before the multiplier. When a list is already retail, the
+multiplier is not applied.
 
 Basis for this pack:
 - Spring Valley Woodshop: the instructions say a 100% markup is the wholesale
@@ -150,20 +151,12 @@ _MEASURE_AFTER_RE = re.compile(
     r"""^\s*(?:["″”']|[WDHLTwdhlt]\b|in(?:ch(?:es)?)?\b|ft\b|mm\b|cm\b)"""
 )
 _CODE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._|/-]{0,22}\Z")
-# Points the reader at a website or online catalog. Dropped with or without
-# a URL, so a stripped link and a full link publish the same text. A product
-# note that only says "in catalog" is not this.
+# The one lead-in that points at a digital photo catalog. Dropped with or
+# without a trailing URL, so a stripped link and a full link publish the
+# same text. A product note that only says "in catalog", or any other
+# sentence that mentions photos or a visit, is not this line.
 _SITE_LEADIN_RE = re.compile(
-    r"(?:"
-    r"\bto\s+(?:access|view|see|browse)\b.{0,80}\b(?:photos?|pictures?|images?|catalog(?:ue)?s?)\b"
-    r"|"
-    r"\b(?:photos?|pictures?|images?|catalog(?:ue)?s?)\b.{0,80}\bvisit\b"
-    r"|"
-    r"\bvisit\b.{0,50}\b(?:photos?|pictures?|images?|catalog(?:ue)?s?|website|web\s*site|online)\b"
-    r"|"
-    r"\b(?:website|web\s*site)\b"
-    r")",
-    re.I | re.S,
+    r"(?i)^\s*to access digital product photos and catalog,\s*visit\s*:?\s*(?:\S+)?\s*$"
 )
 
 
@@ -853,9 +846,10 @@ def _same_wood_cell(src_r: int, src_c: int, r: int, c: int) -> bool:
 def _follow_stored(values: list[list], formulas: list[list], r: int, c: int, depth: int = 0):
     """Stored amount at a cell.
 
-    A markup round follows its paired column. An uncached round that
-    multiplies another wood is left blank. A round that only scales this
-    row's own wood amount is kept. A larger positive factor stays a percent.
+    A markup round follows its paired column. A cross-wood round keeps a
+    vendor cache and is blank only when that cache is missing. A round that
+    only scales this row's own wood amount is kept. A larger positive factor
+    stays a percent.
     """
     if depth > 3:
         return None
@@ -881,7 +875,11 @@ def _follow_stored(values: list[list], formulas: list[list], r: int, c: int, dep
                 if isinstance(followed, Decimal):
                     src = followed
             same_wood = _same_wood_cell(src_r, src_c, r, c)
-            # Another wood's uncached amount is not this column's price.
+            # A vendor cache is this cell's published amount. It is not one
+            # wood derived from another, so it is priced like any stored cell.
+            if not same_wood and number is not None:
+                return number
+            # Another wood with no cache is not this column's price.
             if not same_wood and isinstance(src, Decimal) and src < 0:
                 return None
             # A negative base times a factor is a larger deduction, not an upcharge.

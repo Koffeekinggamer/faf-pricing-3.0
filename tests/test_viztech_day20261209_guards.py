@@ -603,13 +603,23 @@ def test_spring_uncached_lookup_key_still_prices(tmp_path):
 
 
 def test_catalog_visit_leadin_is_dropped_with_or_without_a_url():
-    """A photos/catalog visit line is meta, URL or no URL. A catalog note stays."""
+    """Only the digital-photos catalog visit lead-in is meta, URL or no URL.
+
+    A product note, a different visit sentence, and a website mention stay.
+    """
     bare = "To view sample photos and a catalog, visit"
     linked = "To view sample photos and a catalog, visit example.com"
-    assert customer_text(bare, 2.7) == ""
-    assert customer_text(linked, 2.7) == ""
+    assert customer_text(bare, 2.7) == bare
+    assert customer_text(linked, 2.7) == linked
     kept = customer_text("Choice of sample knobs shown in a catalog", 2.7)
     assert kept == "Choice of sample knobs shown in a catalog"
+    site = customer_text("Finish samples are listed on the studio website", 2.7)
+    assert site == "Finish samples are listed on the studio website"
+    # Same lead-in shape as the dropped line, with a sample host so this
+    # literal is not a vendor cell. With a URL and without one.
+    lead = "To access digital product photos and catalog, visit"
+    assert customer_text(lead, 2.7) == ""
+    assert customer_text(f"{lead}: sample.example", 2.7) == ""
 
 
 def test_cross_wood_uncached_round_is_blank(tmp_path):
@@ -672,6 +682,76 @@ def test_cross_wood_uncached_round_is_blank(tmp_path):
     assert scaled.cells[2] == f"-{_money(own)}"
     assert scaled.cells[3] == ""
     assert scaled.cells[4:] == [f"-{_money(H)}", f"-{_money(P)}"]
+
+
+def _plant_cached_number(path: Path, coord: str, value: str) -> None:
+    """Write a vendor cached formula result without recomputing the factor."""
+    import zipfile
+    from io import BytesIO
+
+    buf = BytesIO()
+    with zipfile.ZipFile(path) as zin, zipfile.ZipFile(buf, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename.startswith("xl/worksheets/") and f'r="{coord}"'.encode() in data:
+                pattern = re.compile(rf'(<c r="{coord}"[^>]*>)(.*?)(</c>)'.encode())
+
+                def _insert(match: re.Match[bytes]) -> bytes:
+                    body = match.group(2)
+                    planted = f"<v>{value}</v>".encode()
+                    if re.search(rb"<v\s*/>", body):
+                        body = re.sub(rb"<v\s*/>", planted, body, count=1)
+                    elif re.search(rb"<v>\s*</v>", body):
+                        body = re.sub(rb"<v>\s*</v>", planted, body, count=1)
+                    elif b"<v>" not in body:
+                        body = body + planted
+                    return match.group(1) + body + match.group(3)
+
+                data = pattern.sub(_insert, data, count=1)
+            zout.writestr(item, data)
+    path.write_bytes(buf.getvalue())
+
+
+def test_cross_wood_cached_round_is_priced(tmp_path):
+    """A vendor cache on a cross-wood round is the price. No cache stays blank."""
+    wb = Workbook()
+    instructions = wb.active
+    instructions.title = "Instructions"
+    instructions["A1"] = "Sample sheet is wholesale for this fixture"
+    instructions["B4"] = "Sample markup rate"
+    instructions["D4"] = 1
+    master = wb.create_sheet("Master")
+    master["A2"] = "LESS-C"
+    master["B2"] = "Sample shelves less"
+    master["C2"] = -float(E)
+    master["E2"] = f"=ROUND(C2*{FACTOR},0)"
+    master["G2"] = -float(H)
+    master["A3"] = "LESS-U"
+    master["B3"] = "Sample shelves plain"
+    master["C3"] = -float(B)
+    master["E3"] = f"=ROUND(C3*{FACTOR},0)"
+    master["G3"] = -float(P)
+    sheet = wb.create_sheet("Sample Mission")
+    sheet["A4"] = "Item #"
+    sheet["B4"] = "Description"
+    sheet["C4"] = "Sample Oak"
+    sheet["D4"] = "Sample Elm"
+    sheet["E4"] = "Sample Cherry"
+    for col, index in (("C", 3), ("D", 5), ("E", 7)):
+        sheet[f"{col}5"] = f"=VLOOKUP($A5,Master!$A$2:$J$3,{index},FALSE)"
+        sheet[f"{col}6"] = f"=VLOOKUP($A6,Master!$A$2:$J$3,{index},FALSE)"
+    sheet["A5"] = "LESS-C"
+    sheet["B5"] = "Sample shelves less"
+    sheet["A6"] = "LESS-U"
+    sheet["B6"] = "Sample shelves plain"
+    path = _save(wb, tmp_path / "SVW_Pricelist_0426.xlsx")
+    _plant_cached_number(path, "E2", format(-F, "f"))
+    result = merge_builder_files([path], builder_name="Spring Valley Woodshop", multiplier=2.7)
+    rows = {row.cells[0]: row for row in _wide(result.rows)}
+    derived = (E * FACTOR).quantize(Decimal("1"))
+    assert rows["LESS-C"].cells[2:] == [f"-{_money(E)}", f"-{_money(F)}", f"-{_money(H)}"]
+    assert f"-{_money(derived)}" not in rows["LESS-C"].cells
+    assert rows["LESS-U"].cells[2:] == [f"-{_money(B)}", "", f"-{_money(P)}"]
 
 
 def test_star_hidden_rows_follow_the_master_key_and_heading(tmp_path):
