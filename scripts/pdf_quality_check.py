@@ -29,7 +29,6 @@ ADD_UPCHARGE_EXEMPT_PDFS = frozenset(
         "Brookside_Home_Furnishings.pdf",  # edge fractions like "Add 0.3", not % cells
         "D_N_Wood_Design.pdf",  # prose "…, add" without a source value
         "Indian_Trail_Furniture.pdf",  # "add 0.1 of regular price" baked in
-        "Lamb_Woodworking.pdf",  # specie fraction grid "Add 0.05"
     }
 )
 
