@@ -40,8 +40,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 # Re-pinned again for the day20261206 dispatch hook only.
-VIZTECH_BOOK_SHA256 = "25627772872056965cdb6b5b0d53824589ac9c70bfc4a41f3f9422cd2e0de16f"
-IMPORT_VIZTECH_BATCH_SHA256 = "0b02a0af512592c6522715ef7d3e983cf107a04f23847d98baccec46dd21f02d"
+VIZTECH_BOOK_SHA256 = "4c4b9a908c9ee92a5790dbab9c8d4f500108cb460ac7c2c84827595880021e1f"
+IMPORT_VIZTECH_BATCH_SHA256 = "8f1a41c6815d42de9c7e24e2e05136ed73ce26da3a29f3afbd1dfe39bc85be6b"
 
 # Look-alike wholesale amounts. None of these are vendor cells.
 A = Decimal("41.37")

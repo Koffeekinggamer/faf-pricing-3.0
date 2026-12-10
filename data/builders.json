@@ -760,10 +760,40 @@
     "price_list_date": "2026-03-18"
   },
   {
+    "name": "SunRise Wood",
+    "pdf": "sheets/SunRise_Wood.pdf",
+    "updated": "2026-12-10",
+    "price_list_date": "2026-04-01"
+  },
+  {
+    "name": "Superior Woodcrafts",
+    "pdf": "sheets/Superior_Woodcrafts.pdf",
+    "updated": "2026-12-10",
+    "price_list_date": "2026-04-01"
+  },
+  {
+    "name": "TH Woodcraft",
+    "pdf": "sheets/TH_Woodcraft.pdf",
+    "updated": "2026-12-10",
+    "price_list_date": "2026-08-27"
+  },
+  {
+    "name": "Timberside Woodworking",
+    "pdf": "sheets/Timberside_Woodworking.pdf",
+    "updated": "2026-12-10",
+    "price_list_date": "2026-09-01"
+  },
+  {
     "name": "Townline Furniture",
     "pdf": "sheets/Townline_Furniture.pdf",
     "updated": "2026-11-12",
     "price_list_date": "2026-03-01"
+  },
+  {
+    "name": "Troy Acres",
+    "pdf": "sheets/Troy_Acres.pdf",
+    "updated": "2026-12-10",
+    "price_list_date": "2026-02-01"
   },
   {
     "name": "Woodside Woodworks",
