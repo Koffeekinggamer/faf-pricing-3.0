@@ -13,7 +13,8 @@ retail, the multiplier is not applied.
 Basis for this pack:
 - SunRise Wood main list: the sheet is titled wholesale. The markup cell is
   0, so the stored wood columns are the price. The columns beside them are
-  markup formulas and are not a second price.
+  markup formulas and are not a second price. A row marked unfinished is
+  not published, including an item that has no finished price.
 - SunRise Wood bedroom file: the markup cell is 1, so the visible columns
   are the base list. Hidden columns repeat a lower base or a zero placeholder
   and are not published. No retail title.
@@ -30,7 +31,8 @@ Basis for this pack:
   so they are not published again. Percent notes for other woods stay
   percents.
 - Troy Acres: each sheet shows the price twice. The stored column is the
-  price. The other column adds the markup cell, which is 0. No retail title.
+  price. The other column adds the markup cell, which is 0. The visible
+  item and description are the ones published. No retail title.
 """
 
 from __future__ import annotations
@@ -76,9 +78,9 @@ DAY20261210_PROFILE_BUILDERS = frozenset(
 BASIS_NOTES = {
     "SunRise Wood": (
         "Wholesale. The main sheet is titled wholesale and the markup cell "
-        "is 0, so the stored wood columns are the price. The bedroom file's "
-        "markup cell is 1, so its visible columns are the base list. Hidden "
-        "columns are not a second price."
+        "is 0, so the stored wood columns are the price. Unfinished rows "
+        "are omitted. The bedroom file's markup cell is 1, so its visible "
+        "columns are the base list. Hidden columns are not a second price."
     ),
     "Superior Woodcrafts": (
         "Wholesale. The sheet is a wholesale price list. Finished amounts "
@@ -97,7 +99,8 @@ BASIS_NOTES = {
     ),
     "Troy Acres": (
         "Wholesale. The markup cell is 0. The stored price column is the "
-        "list. The facing column adds that markup and is the same list."
+        "list. The visible item and description are published. The facing "
+        "column adds that markup and is the same list."
     ),
 }
 
@@ -115,6 +118,9 @@ _ROUNDUP_SRC_RE = re.compile(
 _ITEM_LEAD_RE = re.compile(r"^item\s*#?\s*(.*)$", re.I)
 _DIM_RE = re.compile(r"\d.*[xX×].*\d")
 _ONE = Decimal("1")
+_CATALOG_NOTE_RE = re.compile(r"\(\s*not\s+in\s+catalog\s*\)", re.I)
+_DISCONTINUED_RE = re.compile(r"\bdiscontinued\b|\bdisc\.", re.I)
+_SUNRISE_QSWO_TYPOS = {("udesign", "2208"), ("udesign", "2228")}
 
 
 def normalize_builder_name(name: str) -> str:
@@ -248,6 +254,42 @@ def _banner(text: str) -> bool:
     return False
 
 
+def _real_street(text: str) -> bool:
+    """A street line. A bare ``1 way`` product phrase is not an address."""
+    match = STREET_LINE_RE.search(text or "")
+    if not match:
+        return False
+    if re.fullmatch(r"\d{1,5}\s+way", match.group(0), re.I):
+        rest = text[: match.start()] + text[match.end() :]
+        return _real_street(rest)
+    return True
+
+
+def _blank_cell(value: object) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str) and not value.strip():
+        return True
+    return False
+
+
+def _hidden_column_indexes(ws) -> set[int]:
+    hidden: set[int] = set()
+    for letter, dim in ws.column_dimensions.items():
+        if not getattr(dim, "hidden", False):
+            continue
+        token = str(letter)
+        if re.fullmatch(r"[A-Z]+", token):
+            hidden.add(_col_index(token))
+    return hidden
+
+
+def _sunrise_qswo_typo(sheet: str, item: str) -> bool:
+    """U-Design bedroom typos: 2208 and 2228 in the QSWO column."""
+    key = (re.sub(r"[^a-z]", "", (sheet or "").casefold()), item)
+    return key in _SUNRISE_QSWO_TYPOS
+
+
 def customer_text(text: str, multiplier: float) -> str:
     """Retail wording. Drops dealer, contact, and process language."""
     if not text or not str(text).strip():
@@ -280,7 +322,7 @@ def customer_text(text: str, multiplier: float) -> str:
         or ZIP_STATE_RE.search(cleaned)
         or EMAIL_RE.search(cleaned)
         or PHONE_NUMBER_RE.search(cleaned)
-        or STREET_LINE_RE.search(cleaned)
+        or _real_street(cleaned)
         or re.search(
             r"\b(?:viztech|password|https?://|www\.|markup|mark-up|portal|website)\b",
             cleaned,
@@ -356,7 +398,9 @@ def _priced_cell(cell: str) -> bool:
     text = (cell or "").strip()
     if text.startswith("$") or text.startswith("-$") or text.startswith("Add ") or text.startswith("Less "):
         return True
-    return text.endswith("%") and any(ch.isdigit() for ch in text)
+    if text.endswith("%") and any(ch.isdigit() for ch in text):
+        return True
+    return bool(re.search(r"\$\s*\d", text))
 
 
 def _price_text(amount: Decimal | None, multiplier: float) -> str:
@@ -747,8 +791,17 @@ def _parse_sunrise_main(path: Path, multiplier: float) -> list[ProcessedRow]:
             _note_row(table, row, skip_cols={0})
             continue
         if not numbers:
+            code, extra = _parse_item_cell(side)
+            if code:
+                item = code
+                item_note = extra
+                if title:
+                    name = title
+                continue
             if side or title:
                 _note_row(table, row, skip_cols=set())
+            continue
+        if _letters(side) == "unfinished":
             continue
         if labels:
             woods.update(labels)
@@ -957,6 +1010,14 @@ def _parse_bedroom_sheet(name: str, rows: list[list], hidden: set[int], table: _
             )
             if _is_item_header(item):
                 continue
+            if _sunrise_qswo_typo(name, item):
+                priced = {
+                    col: amount
+                    for col, amount in priced.items()
+                    if _letters(labels.get(col, "")) != "qswo"
+                }
+                if not priced:
+                    continue
             buffer.append(
                 {
                     "labels": labels,
@@ -1112,14 +1173,15 @@ def _th_source(sheet_f, sheet_v, row: int, col: int, depth: int = 0) -> Decimal 
     return None
 
 
-def _parse_th_sheet(sheet_f, sheet_v, multiplier: float) -> list[ProcessedRow]:
-    table = _Table(multiplier)
-    finished_cols: list[int] = []
-    wood_row = 8
-    flag_row = 9
+def _th_finished_cols(sheet_f, row: int) -> list[int]:
+    found: list[int] = []
     for col in range(1, (sheet_f.max_column or 1) + 1):
-        if _letters(sheet_f.cell(flag_row, col).value) == "finished":
-            finished_cols.append(col)
+        if _letters(sheet_f.cell(row, col).value) == "finished":
+            found.append(col)
+    return found
+
+
+def _th_wood_labels(sheet_f, wood_row: int, finished_cols: list[int]) -> list[str]:
     labels: list[str] = []
     for col in finished_cols:
         label = ""
@@ -1128,9 +1190,24 @@ def _parse_th_sheet(sheet_f, sheet_v, multiplier: float) -> list[ProcessedRow]:
             if label:
                 break
         labels.append(label or "Price")
+    return labels
+
+
+def _parse_th_sheet(sheet_f, sheet_v, multiplier: float) -> list[ProcessedRow]:
+    """Each finished/unfinished band carries its own wood header.
+
+    Later bands (Nola, then the reclaimed-barnwood block) replace the columns
+    from the first header. Prices stay in the columns that band marks finished.
+    """
+    table = _Table(multiplier)
+    finished_cols: list[int] = []
+    labels: list[str] = []
     collection = ""
     for row in range(1, (sheet_f.max_row or 1) + 1):
-        if row in {wood_row, flag_row}:
+        flag_cols = _th_finished_cols(sheet_f, row)
+        if flag_cols:
+            finished_cols = flag_cols
+            labels = _th_wood_labels(sheet_f, row - 1, finished_cols)
             title = _as_text(sheet_f.cell(row, 1).value)
             if title and not _is_item_header(title) and _letters(title) not in {"finished", "unfinished"}:
                 collection = title
@@ -1151,6 +1228,8 @@ def _parse_th_sheet(sheet_f, sheet_v, multiplier: float) -> list[ProcessedRow]:
             any_price = any_price or amount is not None
         item = _code_text(sheet_f.cell(row, 1).value)
         desc = _as_text(sheet_f.cell(row, 2).value)
+        if _is_item_header(item) and not any_price:
+            continue
         if any_price and item and not _is_item_header(item):
             if collection:
                 table.set_section(collection)
@@ -1205,14 +1284,53 @@ def _parse_timber_notes(rows: list[list], table: _Table) -> None:
                 table.note(cell)
 
 
+def _timber_labels(row: list) -> list[str]:
+    woods: list[str] = []
+    for col in range(8, 12):
+        label = _wood_label(_at(row, col)) or _wood_label(_at(row, col - 6))
+        woods.append(label or "")
+    while woods and not woods[-1]:
+        woods.pop()
+    return [label or "Price" for label in woods]
+
+
+def _timber_section_row(row: list) -> bool:
+    """A mid-sheet banner: a title plus wood names, and no stored prices."""
+    title = _as_text(_at(row, 0))
+    if not title or any(ch.isdigit() for ch in title):
+        return False
+    if _letters(title) in {"model", "description", "item", "note", "price"}:
+        return False
+    labels = [label for label in _timber_labels(row) if label and label != "Price"]
+    if len(labels) < 2:
+        return False
+    for col in range(8, 12):
+        value = _at(row, col)
+        if isinstance(value, str) and value.startswith("="):
+            return False
+        if _positive(value) and not isinstance(value, str):
+            return False
+    return True
+
+
+def _timber_quantity(row: list, wood_count: int) -> list[str]:
+    notes: list[str] = []
+    for col in range(8 + wood_count, 12):
+        for source in (col, col - 6):
+            value = _at(row, source)
+            if not isinstance(value, str) or not value.strip() or value.startswith("="):
+                continue
+            text = _flat(value)
+            if text and text not in notes:
+                notes.append(text)
+    return notes
+
+
 def _parse_timber_page(rows: list[list], table: _Table, multiplier: float) -> None:
     if not rows:
         return
     title = _clean_heading(_as_text(_at(rows[0], 0)))
-    woods: list[str] = []
-    for col in range(8, 12):
-        label = _wood_label(_at(rows[0], col)) or _wood_label(_at(rows[0], col - 6))
-        woods.append(label or "Price")
+    woods = _timber_labels(rows[0])
     if title:
         table.set_section(title)
     current: dict | None = None
@@ -1238,9 +1356,24 @@ def _parse_timber_page(rows: list[list], table: _Table, multiplier: float) -> No
         current = None
 
     for row in rows[1:]:
+        if _timber_section_row(row):
+            flush()
+            title = _clean_heading(_as_text(_at(row, 0)))
+            woods = _timber_labels(row)
+            if title:
+                table.set_section(title)
+            continue
         prices: list[Decimal | None] = []
-        for col in range(8, 12):
+        for offset, col in enumerate(range(8, 12)):
+            if offset >= len(woods):
+                break
+            visible = _at(row, col - 6)
             value = _at(row, col)
+            # A number that exists only in the hidden twin, with the visible
+            # cell blank, is not a price.
+            if _blank_cell(visible):
+                prices.append(None)
+                continue
             if isinstance(value, str) and value.startswith("="):
                 prices.append(None)
                 continue
@@ -1249,6 +1382,9 @@ def _parse_timber_page(rows: list[list], table: _Table, multiplier: float) -> No
             flush()
             item = _code_text(_at(row, 0)) or _code_text(_at(row, 6))
             desc = _as_text(_at(row, 1)) or _as_text(_at(row, 7))
+            notes = _timber_quantity(row, len(woods))
+            if notes:
+                desc = _join_desc(desc, *notes)
             if _is_item_header(item) or re.search(r"wholesale", desc, re.I):
                 continue
             current = {"item": item, "desc": desc, "prices": prices}
@@ -1292,6 +1428,21 @@ def _parse_troy(path: Path, multiplier: float) -> list[ProcessedRow]:
     return table.out
 
 
+def _troy_identity(price_group: dict, groups: list[dict], hidden: set[int]) -> dict:
+    """Visible item and description. The stored column is only the price."""
+    chosen = price_group
+    for group in groups:
+        if group["item"] >= price_group["item"]:
+            break
+        if group["item"] not in hidden:
+            chosen = group
+    if chosen is price_group and price_group["item"] in hidden:
+        for group in groups:
+            if group["item"] not in hidden:
+                return group
+    return chosen
+
+
 def _parse_troy_sheet(ws, table: _Table, multiplier: float) -> None:
     rows = list(ws.iter_rows(values_only=True))
     header_at = None
@@ -1317,7 +1468,6 @@ def _parse_troy_sheet(ws, table: _Table, multiplier: float) -> None:
     if not groups:
         return
     stored = []
-    other = []
     for group in groups:
         numbers = 0
         formulas = 0
@@ -1329,15 +1479,13 @@ def _parse_troy_sheet(ws, table: _Table, multiplier: float) -> None:
                 numbers += 1
         if numbers >= formulas:
             stored.append(group)
-        else:
-            other.append(group)
     if not stored:
         stored = groups[:1]
-        other = groups[1:]
-    mirror = other[0] if other else None
+    hidden = _hidden_column_indexes(ws)
     table.set_header(["Item", "Description", "Price"])
     for row in rows[header_at + 1 :]:
         for group in stored:
+            identity = _troy_identity(group, groups, hidden)
             amount = _at(row, group["price"])
             price = ""
             if _positive(amount) and not isinstance(amount, str):
@@ -1346,20 +1494,22 @@ def _parse_troy_sheet(ws, table: _Table, multiplier: float) -> None:
                 price = customer_text(amount, multiplier)
                 if not _priced_cell(price):
                     price = ""
-            if not price:
+            item = _code_text(_at(row, identity["item"])) or _code_text(_at(row, group["item"]))
+            desc = _as_text(_at(row, identity.get("desc", identity["item"])))
+            if not desc:
+                desc = _as_text(_at(row, group.get("desc", group["item"])))
+            other_desc = _as_text(_at(row, group.get("desc", group["item"])))
+            if _DISCONTINUED_RE.search(" ".join((item, desc, other_desc))):
                 continue
-            item = _code_text(_at(row, group["item"]))
-            desc = _as_text(_at(row, group.get("desc", group["item"])))
-            if mirror is not None:
-                other_item = _code_text(_at(row, mirror["item"]))
-                other_desc = _as_text(_at(row, mirror.get("desc", mirror["item"])))
-                if other_item and not item:
-                    item = other_item
-                if len(other_desc) > len(desc) and (not other_item or not item or other_item == item):
-                    desc = other_desc
+            desc = _CATALOG_NOTE_RE.sub(" ", desc)
+            desc = re.sub(r"\s{2,}", " ", desc).strip(" ,;")
             if _is_item_header(item):
                 continue
-            table.add([item, customer_text(desc, multiplier), price])
+            shown = customer_text(desc, multiplier)
+            if not price:
+                if not item or not _priced_cell(shown):
+                    continue
+            table.add([item, shown, price])
 
 
 def _parse_file(path: Path, builder_name: str, multiplier: float) -> list[ProcessedRow]:

@@ -74,11 +74,11 @@ PACK_FILES = {
     "Troy Acres": ("troy-acres-2__TA_2026_Pricelist_0226.xlsx",),
 }
 PACK_ITEMS = {
-    "SunRise Wood": 395,
+    "SunRise Wood": 292,
     "Superior Woodcrafts": 1742,
     "TH Woodcraft": 44,
-    "Timberside Woodworking": 277,
-    "Troy Acres": 309,
+    "Timberside Woodworking": 276,
+    "Troy Acres": 308,
 }
 
 
@@ -100,6 +100,16 @@ def _wide(rows):
 
 def _blob(rows) -> str:
     return "\n".join(" | ".join(row.cells) for row in rows)
+
+
+def _header_before(rows, target) -> list[str]:
+    header: list[str] = []
+    for row in rows:
+        if row is target:
+            return header
+        if row.kind == RowKind.WIDE and row.cells[:1] == ["Item"]:
+            header = list(row.cells)
+    return header
 
 
 def _save(wb: Workbook, path: Path) -> Path:
@@ -177,14 +187,14 @@ def test_retail_ceil_uses_decimal():
 
 def test_customer_text_strips_dealer_language():
     assert customer_text(f"Add ${H} per slide", 2.7) == f"Add {_money(H)} per slide"
-    assert customer_text("Elm add 30% on Red Oak", 2.7) == "Elm add 30% on Red Oak"
-    assert customer_text("For unfinished, deduct 8%.", 2.7) == ""
-    assert customer_text("Terms: Net 30", 2.7) == ""
-    assert customer_text("Net 30 days from invoice date.", 2.7) == ""
+    assert customer_text("Birch add 15% on Sample Oak", 2.7) == "Birch add 15% on Sample Oak"
+    assert customer_text("For unfinished, deduct 12%.", 2.7) == ""
+    assert customer_text("Terms: Net 45", 2.7) == ""
+    assert customer_text("Net 45 days from sample billing date.", 2.7) == ""
     assert customer_text("#VALUE!", 2.7) == ""
     assert customer_text("PH: (555) 555-0100", 2.7) == ""
-    assert customer_text("1185 W US 20", 2.7) == ""
-    assert customer_text("To deliver furniture to other finish shops, add $5.", 2.7) == ""
+    assert customer_text("4400 W US 99", 2.7) == ""
+    assert customer_text("Send sample goods to other finish shops, add $9.", 2.7) == ""
     assert customer_text('Wine Cabinet 30" wide', 2.7) == 'Wine Cabinet, 30" wide'
     assert "unfinished" not in customer_text("Sample unfinished chest", 2.7).casefold()
 
@@ -195,7 +205,7 @@ def test_filename_dates_and_printed_dates(tmp_path):
     assert infer_for_viztech_files([Path("TW_2026_Pricelist_0926.xlsx")]).isoformat() == "2026-09-01"
     assert infer_for_viztech_files([Path("TA_2026_Pricelist_0226.xlsx")]).isoformat() == "2026-02-01"
     book = Workbook()
-    book.active["A1"] = "Prices Effective July 1, 2026"
+    book.active["A1"] = "Prices Effective March 2, 2024"
     stamped = _save(book, tmp_path / "TW_2026_Pricelist_0926.xlsx")
     assert infer_for_viztech_files([stamped]).isoformat() == "2026-09-01"
     older = Workbook()
@@ -208,8 +218,8 @@ def test_sunrise_uses_stored_columns_not_the_markup_formula(tmp_path):
     wb = Workbook()
     sheet = wb.active
     sheet.title = "Wholesale Price"
-    sheet["A1"] = "WHOLESALE PRICE LIST"
-    sheet["A5"] = "KITCHEN AND DINING ROOM"
+    sheet["A1"] = "Sample wholesale sheet"
+    sheet["A5"] = "SAMPLE DINING GROUP"
     sheet["A6"] = "Sample Board"
     sheet["E6"] = "ITEM SB-1"
     sheet["M6"] = "Sample Oak"
@@ -220,6 +230,13 @@ def test_sunrise_uses_stored_columns_not_the_markup_formula(tmp_path):
     sheet["A8"] = "Sample Tray"
     sheet["M8"] = "=ROUND(N8*1.17,0)"
     sheet["N8"] = float(C)
+    sheet["A9"] = "Sample Painted"
+    sheet["E9"] = "ITEM SB-8"
+    sheet["E10"] = "TINTED"
+    sheet["M10"] = float(D)
+    sheet["A11"] = "Sample Only"
+    sheet["E11"] = "UNFINISHED"
+    sheet["M11"] = float(E)
     path = _save(wb, tmp_path / "SRW_2026_Pricelist_0426.xlsx")
     assert detect_basis(path, "SunRise Wood") == "wholesale"
     result = merge_builder_files([path], builder_name="SunRise Wood", multiplier=2.7)
@@ -233,6 +250,11 @@ def test_sunrise_uses_stored_columns_not_the_markup_formula(tmp_path):
     tray = next(row for row in _wide(result.rows) if "Sample Tray" in row.cells[1])
     assert tray.cells[2] == ""
     assert tray.cells[3] == _money(C)
+    painted = next(row for row in _wide(result.rows) if row.cells[0] == "SB-8")
+    assert painted.cells[2] == _money(D)
+    assert "SB-1" not in painted.cells[1]
+    assert _money(E) not in blob
+    assert "unfinished" not in blob.casefold()
 
 
 def test_sunrise_bedroom_publishes_visible_columns_only(tmp_path):
@@ -242,28 +264,28 @@ def test_sunrise_bedroom_publishes_visible_columns_only(tmp_path):
     markup["A1"] = 1
     sheet = wb.create_sheet("Sample Occasionals")
     sheet["A1"] = "Sample Occasionals"
-    sheet["C2"] = "W x D x H"
+    sheet["C2"] = "WxDxH"
     sheet["E2"] = "Sample Oak"
     sheet["J2"] = "Unfinished"
     sheet["A3"] = 1001
     sheet["B3"] = "Sample Nightstand"
-    sheet["C3"] = "22 x 18 x 28"
+    sheet["C3"] = "21 x 17 x 29"
     sheet["E3"] = float(A)
     sheet["J3"] = float(F)
     sheet["K3"] = float(B)
     sheet.column_dimensions["K"].hidden = True
-    sheet["B4"] = "1 Drawer Open"
+    sheet["B4"] = "Sample drawer open"
     path = _save(wb, tmp_path / "SRW_Bedroom_Occasionals.xlsx")
     assert detect_basis(path, "SunRise Wood") == "wholesale"
     result = merge_builder_files([path], builder_name="SunRise Wood", multiplier=2.7)
     assert result.warnings == []
     blob = _blob(result.rows)
-    assert "Sample Nightstand, 1 Drawer Open" in blob
+    assert "Sample Nightstand, Sample drawer open" in blob
     assert _money(A) in blob
     assert _money(B) not in blob
     assert _money(F) not in blob
     assert "unfinished" not in blob.casefold()
-    assert "22 x 18 x 28" in blob
+    assert "21 x 17 x 29" in blob
 
 
 def test_sunrise_retail_title_is_not_multiplied(tmp_path):
@@ -288,9 +310,9 @@ def test_superior_publishes_finished_not_the_retail_column(tmp_path):
     wb = Workbook()
     sheet = wb.active
     sheet.title = "Price List"
-    sheet["A2"] = "Wholesale Price List"
-    sheet["A10"] = "Two tone add 12%"
-    sheet["A11"] = "Terms: Net 30"
+    sheet["A2"] = "Sample wholesale list"
+    sheet["A10"] = "Two tone add 15%"
+    sheet["A11"] = "Terms: Net 45"
     sheet["A12"] = "#VALUE!"
     sheet["A22"] = "ITEM #"
     sheet["B22"] = "DESCRIPTION"
@@ -313,7 +335,7 @@ def test_superior_publishes_finished_not_the_retail_column(tmp_path):
     blob = _blob(result.rows)
     assert _money(B) not in blob
     assert _money(D) not in blob
-    assert "Two tone add 12%" in blob
+    assert "Two tone add 15%" in blob
     assert "net 30" not in blob.casefold()
     assert "#VALUE!" not in blob
     assert "unfinished" not in blob.casefold()
@@ -326,7 +348,7 @@ def test_th_finished_source_and_cross_wood_cache(tmp_path):
     markup["A1"] = 1
     sheet = wb.create_sheet("Pricelist")
     sheet["A4"] = "Sample Swivel"
-    sheet["A6"] = "2026 Wholesale Pricelist"
+    sheet["A6"] = "Sample sheet heading"
     sheet["A7"] = "Quality sample stools designed for comfort and built as a sample only."
     sheet["C8"] = "Sample Oak"
     sheet["C9"] = "Unfinished"
@@ -337,18 +359,28 @@ def test_th_finished_source_and_cross_wood_cache(tmp_path):
     sheet["A10"] = "TH-1"
     sheet["B10"] = "24 inch Counter"
     sheet["C10"] = float(B)
-    sheet["D10"] = "=ROUNDUP((Y10*Markup!$A$1),0)"
+    sheet["D10"] = "=ROUNDUP((Y10*Markup!$B$1),0)"
     sheet["Y10"] = float(A)
-    sheet["F10"] = "=ROUNDUP((AC10*Markup!$A$1),0)"
+    sheet["F10"] = "=ROUNDUP((AC10*Markup!$B$1),0)"
     sheet["AC10"] = "=ROUND(U10*1.17,0)"
     sheet["U10"] = float(D)
     sheet["A11"] = "TH-2"
     sheet["B11"] = "30 inch Bar"
-    sheet["D11"] = "=ROUNDUP((Y11*Markup!$A$1),0)"
+    sheet["D11"] = "=ROUNDUP((Y11*Markup!$B$1),0)"
     sheet["Y11"] = float(E)
-    sheet["F11"] = "=ROUNDUP((AC11*Markup!$A$1),0)"
+    sheet["F11"] = "=ROUNDUP((AC11*Markup!$B$1),0)"
     sheet["AC11"] = "=ROUND(U11*1.17,0)"
     sheet["U11"] = float(D)
+    sheet["I14"] = "Sample Cedar"
+    sheet["K14"] = "Sample Pine"
+    sheet["J15"] = "Finished"
+    sheet["L15"] = "Finished"
+    sheet["A16"] = "TH-9"
+    sheet["B16"] = "Sample band"
+    sheet["J16"] = "=ROUNDUP((Y16*Markup!$B$1),0)"
+    sheet["Y16"] = float(F)
+    sheet["L16"] = "=ROUNDUP((AA16*Markup!$B$1),0)"
+    sheet["AA16"] = float(G)
     path = _save(wb, tmp_path / "THWC_2026_Pricelist_082726.xlsx")
     _plant_cached_number(path, "AC10", str(C))
     assert detect_basis(path, "TH Woodcraft") == "wholesale"
@@ -362,6 +394,11 @@ def test_th_finished_source_and_cross_wood_cache(tmp_path):
     assert first.cells[3] == _money(C)
     assert second.cells[2] == _money(E)
     assert second.cells[3] == ""
+    later = next(row for row in _wide(result.rows) if row.cells[0] == "TH-9")
+    assert later.cells[2] == _money(F)
+    assert later.cells[3] == _money(G)
+    header = _header_before(result.rows, later)
+    assert header[2:] == ["Sample Cedar", "Sample Pine"]
     assert _money(B) not in blob
     assert _money(D) not in blob
     assert "unfinished" not in blob.casefold()
@@ -373,10 +410,10 @@ def test_timberside_uses_stored_side_and_drops_dealer_notes(tmp_path):
     wb = Workbook()
     notes = wb.active
     notes.title = "Pricing Notes"
-    notes["A1"] = "Elm add 30% on Red Oak"
-    notes["A2"] = "Please Note: finished prices. For unfinished, deduct 8%."
-    notes["A3"] = "Net 30 days from invoice date."
-    notes["A4"] = "1% Discount if paid within 10 days of invoice date."
+    notes["A1"] = "Birch add 15% on Sample Oak"
+    notes["A2"] = "Please Note: sample finished prices. For unfinished, deduct 12%."
+    notes["A3"] = "Net 45 days from sample billing date."
+    notes["A4"] = "2% Discount if paid within 12 days of sample billing date."
     page = wb.create_sheet("Page 4")
     page["A1"] = "Sample Consoles"
     page["I1"] = "Sample Oak"
@@ -384,12 +421,28 @@ def test_timberside_uses_stored_side_and_drops_dealer_notes(tmp_path):
     page["C2"] = "Wholesale Price"
     page["A3"] = "TV-1"
     page["B3"] = "Left sample console"
-    page["C3"] = "=ROUND(I3*(MARKUP!$A$2),0)"
+    page["C3"] = "=ROUND(I3*(MARKUP!$B$2),0)"
+    page["D3"] = "=ROUND(J3*(MARKUP!$B$2),0)"
     page["G3"] = "RIGHT-1"
     page["H3"] = "Right side name that must not win"
     page["I3"] = float(A)
     page["J3"] = float(B)
     page["B4"] = "with sample doors"
+    page["A6"] = "Sample Desks"
+    page["I6"] = "Sample Oak"
+    page["J6"] = "Sample Cherry"
+    page["A7"] = "SD-1"
+    page["B7"] = "Sample desk"
+    page["C7"] = "=ROUND(I7*(MARKUP!$B$2),0)"
+    page["D7"] = "=ROUND(J7*(MARKUP!$B$2),0)"
+    page["I7"] = float(C)
+    page["J7"] = float(D)
+    page["K7"] = "4-9 Sample"
+    page["A8"] = "ST-1"
+    page["B8"] = "Sample stray host"
+    page["C8"] = "=ROUND(I8*(MARKUP!$B$2),0)"
+    page["I8"] = float(E)
+    page["J8"] = float(H)
     path = _save(wb, tmp_path / "TW_2026_Pricelist_0926.xlsx")
     assert detect_basis(path, "Timberside Woodworking") == "wholesale"
     result = merge_builder_files([path], builder_name="Timberside Woodworking", multiplier=2.7)
@@ -402,9 +455,19 @@ def test_timberside_uses_stored_side_and_drops_dealer_notes(tmp_path):
     assert "Right side name" not in blob
     assert "RIGHT-1" not in blob
     assert "=ROUND" not in blob
-    assert "Elm add 30% on Red Oak" in blob
+    assert "Birch add 15% on Sample Oak" in blob
+    stray = next(item for item in _wide(result.rows) if item.cells[0] == "ST-1")
+    assert stray.cells[2] == _money(E)
+    assert stray.cells[3] == ""
+    assert _money(H) not in blob
+    desk = next(item for item in _wide(result.rows) if item.cells[0] == "SD-1")
+    assert "4-9 Sample" in desk.cells[1]
+    assert desk.cells[2] == _money(C)
+    assert any(
+        item.kind == RowKind.SECTION and item.cells[0] == "Sample Desks" for item in result.rows
+    )
     assert "unfinished" not in blob.casefold()
-    assert "net 30" not in blob.casefold()
+    assert "net 45" not in blob.casefold()
     assert "invoice" not in blob.casefold()
     assert "wholesale" not in blob.casefold()
 
@@ -427,7 +490,7 @@ def test_troy_publishes_the_stored_column_once(tmp_path):
     sheet["G1"] = "Price"
     sheet["A2"] = "TA-1"
     sheet["B2"] = "Longer sample description with a drawer"
-    sheet["C2"] = "=G2+G2*Markup!$B$2"
+    sheet["C2"] = "=G2+G2*Markup!$B$3"
     sheet["E2"] = "TA-1"
     sheet["F2"] = "Short"
     sheet["G2"] = float(A)
@@ -462,6 +525,119 @@ def test_builders_are_registered_with_dates_and_multiplier():
         assert "multiplier" not in entry
         assert multipliers[name] == 2.7
         assert (REPO_ROOT / entry["pdf"]).is_file()
+
+
+def test_sunrise_bedroom_blanks_only_the_typo_column(tmp_path):
+    from scripts.viztech_day20261210 import _SUNRISE_QSWO_TYPOS, _letters
+
+    codes = sorted({code for _sheet, code in _SUNRISE_QSWO_TYPOS})
+    kept = "4401"
+    wb = Workbook()
+    markup = wb.active
+    markup.title = "Markup"
+    markup["A1"] = 1
+    typo = wb.create_sheet("U-Design")
+    plain = wb.create_sheet("Plain Sample")
+    for sheet in (typo, plain):
+        sheet["D2"] = "Sample Oak"
+        sheet["E2"] = "Sample Cherry"
+        sheet["G2"] = "Q S W O"
+    for sheet, oak, cherry, qswo in (
+        (typo, A, B, C),
+        (plain, D, E, F),
+    ):
+        for offset, code in enumerate(codes):
+            row = 3 + offset
+            sheet.cell(row, 1, int(code))
+            sheet.cell(row, 2, "Sample chest")
+            sheet.cell(row, 4, float(oak))
+            sheet.cell(row, 5, float(cherry))
+            sheet.cell(row, 7, float(qswo))
+    typo.cell(5, 1, int(kept))
+    typo.cell(5, 2, "Sample stand")
+    typo.cell(5, 4, float(G))
+    typo.cell(5, 7, float(H))
+    path = _save(wb, tmp_path / "SRW_Bedroom_Occasionals.xlsx")
+    result = merge_builder_files([path], builder_name="SunRise Wood", multiplier=2.7)
+    assert result.warnings == []
+    header: list[str] = []
+    section = ""
+    seen: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
+    for row in result.rows:
+        if row.kind == RowKind.SECTION:
+            section = row.cells[0]
+            continue
+        if row.kind == RowKind.WIDE and row.cells[:1] == ["Item"]:
+            header = list(row.cells)
+            continue
+        if row.kind != RowKind.WIDE or not row.cells:
+            continue
+        seen[_letters(section), row.cells[0]] = (list(header), list(row.cells))
+
+    def _qswo(sheet_key: str, code: str) -> tuple[list[str], int]:
+        labels, cells = seen[sheet_key, code]
+        index = next(i for i, label in enumerate(labels) if _letters(label) == "qswo")
+        return cells, index
+
+    for code in codes:
+        typo_row, typo_at = _qswo("udesign", code)
+        assert typo_row[typo_at] == ""
+        assert any(cell.startswith("$") for cell in typo_row[2:typo_at])
+        plain_row, plain_at = _qswo("plainsample", code)
+        assert plain_row[plain_at] == _money(F)
+    kept_row, kept_at = _qswo("udesign", kept)
+    assert kept_row[kept_at] == _money(H)
+
+
+def test_troy_visible_code_drops_discontinued_and_keeps_text_prices(tmp_path):
+    wb = Workbook()
+    markup = wb.active
+    markup.title = "Markup"
+    markup["B2"] = 0
+    sheet = wb.create_sheet("Sheet1")
+    for col, label in enumerate(("Item #", "Description", "Price"), start=1):
+        sheet.cell(1, col, label)
+        sheet.cell(1, col + 4, label)
+    sheet.column_dimensions["E"].hidden = True
+    sheet.column_dimensions["F"].hidden = True
+    sheet.column_dimensions["G"].hidden = True
+    sheet["A2"] = "TA-VIS"
+    sheet["B2"] = "Sample rack (Not in Catalog) 1 way is wide"
+    sheet["C2"] = "=G2+G2*Markup!$B$3"
+    sheet["E2"] = "TA-HID"
+    sheet["F2"] = "Short hidden"
+    sheet["G2"] = float(A)
+    sheet["A3"] = "TA-DROP"
+    sheet["B3"] = "Sample piece DISCONTINUED"
+    sheet["C3"] = "=G3+G3*Markup!$B$3"
+    sheet["E3"] = "TA-OLD"
+    sheet["G3"] = float(B)
+    sheet["A4"] = "TA-BELL"
+    sheet["B4"] = f"Sample bells ${H} or ${F}"
+    sheet["G4"] = 0
+    sheet["E4"] = "TA-BELL"
+    sheet["A5"] = "TA-ROAD"
+    sheet["B5"] = "100 N Sample Road"
+    sheet["C5"] = "=G5+G5*Markup!$B$3"
+    sheet["G5"] = float(C)
+    path = _save(wb, tmp_path / "TA_2026_Pricelist_0226.xlsx")
+    result = merge_builder_files([path], builder_name="Troy Acres", multiplier=2.7)
+    assert result.warnings == []
+    blob = _blob(result.rows)
+    visible = next(row for row in _wide(result.rows) if row.cells[0] == "TA-VIS")
+    assert visible.cells[2] == _money(A)
+    assert "1 way" in visible.cells[1]
+    assert "catalog" not in visible.cells[1].casefold()
+    assert "TA-HID" not in blob
+    assert "TA-DROP" not in blob
+    assert "TA-OLD" not in blob
+    assert "discontinued" not in blob.casefold()
+    bell = next(row for row in _wide(result.rows) if row.cells[0] == "TA-BELL")
+    assert bell.cells[2] == ""
+    assert _money(H) in bell.cells[1]
+    assert _money(F) in bell.cells[1]
+    assert "100 N Sample Road" not in blob
+    assert _money(B) not in blob
 
 
 def test_pack_literals_do_not_match_workbook_cells():
@@ -563,6 +739,469 @@ def test_pack_confirms_wholesale_and_row_counts():
             if row.cells[0] in {"Item", "Length"}:
                 continue
             assert not _row_looks_like_header(row.cells), row.cells
+
+
+def _pack_or_skip() -> Path:
+    root = _day_pack_dir()
+    if root is None:
+        pytest.skip("day pack workbooks are not on this machine")
+    return root
+
+
+def test_pack_code_and_description_share_one_price():
+    """Same section, code, and description cannot carry two prices."""
+    root = _pack_or_skip()
+    for name, filenames in PACK_FILES.items():
+        result = merge_builder_files(
+            [root / filename for filename in filenames],
+            builder_name=name,
+            multiplier=2.7,
+        )
+        section = ""
+        seen: dict[tuple[str, str, str], set[tuple[str, ...]]] = {}
+        for row in result.rows:
+            if row.kind == RowKind.SECTION:
+                section = row.cells[0]
+                continue
+            if row.kind != RowKind.WIDE or not row.cells or row.cells[0] in {"Item", "Length"}:
+                continue
+            code = row.cells[0].strip()
+            if not code:
+                continue
+            key = (section, code, row.cells[1].strip().casefold())
+            seen.setdefault(key, set()).add(tuple(row.cells[2:]))
+        assert [key for key, prices in seen.items() if len(prices) > 1] == []
+
+
+def test_pack_sunrise_skips_unfinished_source_rows():
+    root = _pack_or_skip()
+    import openpyxl
+
+    from scripts.viztech_day20261210 import _letters, _positive
+
+    path = root / PACK_FILES["SunRise Wood"][1]
+    book = openpyxl.load_workbook(path, data_only=False, read_only=True)
+    try:
+        sheet = book["Wholesale Price"]
+        finished = unfinished = 0
+        for row in sheet.iter_rows(values_only=True):
+            priced = any(_positive(row[col]) for col in (12, 13, 14) if col < len(row))
+            if not priced:
+                continue
+            side = row[4] if len(row) > 4 else ""
+            if _letters(side) == "unfinished":
+                unfinished += 1
+            else:
+                finished += 1
+    finally:
+        book.close()
+    result = merge_builder_files([path], builder_name="SunRise Wood", multiplier=2.7)
+    assert unfinished > 0
+    assert len(_wide(result.rows)) == finished
+    assert "unfinished" not in _blob(result.rows).casefold()
+
+
+def test_pack_sunrise_bedroom_typo_column_stays_blank():
+    root = _pack_or_skip()
+    import xlrd
+
+    from scripts.viztech_day20261210 import _SUNRISE_QSWO_TYPOS, _letters, _positive, _wood_label
+
+    path = root / PACK_FILES["SunRise Wood"][0]
+    book = xlrd.open_workbook(str(path), formatting_info=True)
+    source_priced: dict[tuple[str, str], bool] = {}
+    for index in range(book.nsheets):
+        sheet = book.sheet_by_index(index)
+        sheet_key = _letters(sheet.name)
+        stacks: dict[int, list[str]] = {}
+        header = True
+        for r in range(sheet.nrows):
+            item = sheet.cell_value(r, 0)
+            if header and _positive(item):
+                header = False
+            if header:
+                for c in range(sheet.ncols):
+                    text = str(sheet.cell_value(r, c) or "").strip()
+                    if text:
+                        stacks.setdefault(c, []).append(text)
+                continue
+            if not _positive(item):
+                continue
+            code = str(int(item)) if float(item) == int(item) else str(item)
+            for col, parts in stacks.items():
+                label = _wood_label(", ".join(parts))
+                if _letters(label) != "qswo":
+                    continue
+                source_priced[(sheet_key, code)] = _positive(sheet.cell_value(r, col))
+    result = merge_builder_files([path], builder_name="SunRise Wood", multiplier=2.7)
+    header: list[str] = []
+    section = ""
+    published: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
+    sheet_keys = sorted({key for key, _code in source_priced}, key=len, reverse=True)
+    for row in result.rows:
+        if row.kind == RowKind.SECTION:
+            section = row.cells[0]
+            continue
+        if row.kind == RowKind.WIDE and row.cells[:1] == ["Item"]:
+            header = list(row.cells)
+            continue
+        if row.kind != RowKind.WIDE or not row.cells or not row.cells[0]:
+            continue
+        token = _letters(section)
+        sheet_key = next((key for key in sheet_keys if token.startswith(key)), "")
+        if sheet_key:
+            published[(sheet_key, row.cells[0])] = (list(header), list(row.cells))
+    checked = 0
+    for sheet_key, code in _SUNRISE_QSWO_TYPOS:
+        labels, cells = published[(sheet_key, code)]
+        column = next(i for i, label in enumerate(labels) if _letters(label) == "qswo")
+        assert source_priced[(sheet_key, code)]
+        assert cells[column] == ""
+        assert any(cell.startswith("$") for cell in cells[2:column] + cells[column + 1 :])
+        checked += 1
+    for (sheet_key, code), priced in source_priced.items():
+        if (sheet_key, code) in _SUNRISE_QSWO_TYPOS or not priced:
+            continue
+        if (sheet_key, code) not in published:
+            continue
+        labels, cells = published[(sheet_key, code)]
+        column = next(i for i, label in enumerate(labels) if _letters(label) == "qswo")
+        assert cells[column]
+        checked += 1
+        break
+    assert checked >= len(_SUNRISE_QSWO_TYPOS) + 1
+
+
+def test_pack_th_prices_follow_source_headers():
+    root = _pack_or_skip()
+    import openpyxl
+
+    from scripts.viztech_day20261210 import (
+        _ROUNDUP_SRC_RE,
+        _code_text,
+        _col_index,
+        _decimal,
+        _is_item_header,
+        _letters,
+        _positive,
+        _wood_label,
+    )
+
+    path = root / PACK_FILES["TH Woodcraft"][0]
+    formulas = openpyxl.load_workbook(path, data_only=False)
+    values = openpyxl.load_workbook(path, data_only=True)
+    try:
+        sheet_f = formulas["Pricelist"]
+        sheet_v = values[sheet_f.title]
+
+        def _amount(row: int, col: int):
+            formula = sheet_f.cell(row, col).value
+            if isinstance(formula, str) and formula.startswith("="):
+                match = _ROUNDUP_SRC_RE.match(formula.replace(" ", ""))
+                if not match or int(match.group(2)) != row:
+                    return None
+                source_col = _col_index(match.group(1)) + 1
+                cached = sheet_v.cell(row, source_col).value
+                raw = sheet_f.cell(row, source_col).value
+                source = cached if _positive(cached) else raw
+                if isinstance(source, str) and source.startswith("="):
+                    return None
+                return _decimal(source) if _positive(source) else None
+            return _decimal(formula) if _positive(formula) else None
+
+        expected = []
+        bands: list[list[str]] = []
+        finished_cols: list[int] = []
+        labels: list[str] = []
+        for row in range(1, (sheet_f.max_row or 1) + 1):
+            flag = [
+                col
+                for col in range(1, (sheet_f.max_column or 1) + 1)
+                if _letters(sheet_f.cell(row, col).value) == "finished"
+            ]
+            if flag:
+                finished_cols = flag
+                labels = []
+                for col in finished_cols:
+                    label = ""
+                    for look in range(col, 0, -1):
+                        label = _wood_label(sheet_f.cell(row - 1, look).value)
+                        if label:
+                            break
+                    labels.append(label or "Price")
+                bands.append(list(labels))
+                continue
+            prices = [_amount(row, col) for col in finished_cols]
+            if not any(amount is not None for amount in prices):
+                continue
+            item = _code_text(sheet_f.cell(row, 1).value)
+            if not item or _is_item_header(item):
+                continue
+            expected.append(
+                (
+                    list(labels),
+                    item,
+                    customer_text(_code_text(sheet_f.cell(row, 2).value), 2.7),
+                    ["" if amount is None else _money(amount) for amount in prices],
+                )
+            )
+    finally:
+        formulas.close()
+        values.close()
+    short = next(index for index, band in enumerate(bands) if len(band) < len(bands[0]))
+    assert any(band[-1] != bands[0][-1] for band in bands[short + 1 :])
+    result = merge_builder_files([path], builder_name="TH Woodcraft", multiplier=2.7)
+    parsed = []
+    header: list[str] = []
+    for row in result.rows:
+        if row.kind == RowKind.WIDE and row.cells[:1] == ["Item"]:
+            header = list(row.cells)
+            continue
+        if row.kind == RowKind.WIDE and row.cells and row.cells[0] not in {"Item", "Length"}:
+            parsed.append((list(header[2:]), row.cells[0], row.cells[1], list(row.cells[2:])))
+    assert parsed == expected
+
+
+def test_pack_timberside_ignores_hidden_twin_strays():
+    root = _pack_or_skip()
+    import openpyxl
+
+    from scripts.viztech_day20261210 import (
+        _as_text,
+        _blank_cell,
+        _clean_heading,
+        _decimal,
+        _positive,
+        _timber_labels,
+        _timber_section_row,
+    )
+
+    path = root / PACK_FILES["Timberside Woodworking"][0]
+    book = openpyxl.load_workbook(path, data_only=False, read_only=True)
+    strays = []
+    banners = []
+    try:
+        for name in book.sheetnames:
+            if not name.casefold().startswith("page"):
+                continue
+            rows = [list(row) for row in book[name].iter_rows(values_only=True)]
+            for row in rows[1:]:
+                if _timber_section_row(row):
+                    banners.append(customer_text(_as_text(row[0]), 1.0) or _clean_heading(_as_text(row[0])))
+                for col in range(8, 12):
+                    visible = row[col - 6] if col - 6 < len(row) else None
+                    value = row[col] if col < len(row) else None
+                    if _blank_cell(visible) and _positive(value) and not isinstance(value, str):
+                        strays.append((_as_text(row[1] if len(row) > 1 else ""), _decimal(value)))
+    finally:
+        book.close()
+    assert len(strays) == 1
+    assert len(banners) >= 4
+    result = merge_builder_files([path], builder_name="Timberside Woodworking", multiplier=2.7)
+    shown = customer_text(strays[0][0], 2.7)
+    assert shown
+    assert not any(row.cells[1].strip() == shown for row in _wide(result.rows))
+    retail = _money(strays[0][1])
+    assert not any(
+        [cell for cell in row.cells[2:] if cell] == [retail] and shown in row.cells[1]
+        for row in _wide(result.rows)
+    )
+    sections = [row.cells[0] for row in result.rows if row.kind == RowKind.SECTION]
+    for title in banners:
+        assert title in sections
+    book = openpyxl.load_workbook(path, data_only=False, read_only=True)
+    try:
+        notes = []
+        for name in book.sheetnames:
+            if not name.casefold().startswith("page"):
+                continue
+            rows = [list(row) for row in book[name].iter_rows(values_only=True)]
+            active = 0
+            for row in rows[1:]:
+                if _timber_section_row(row):
+                    active = len([label for label in _timber_labels(row) if label and label != "Price"])
+                    continue
+                if active != 2:
+                    continue
+                for col in range(8 + active, 12):
+                    for source in (col, col - 6):
+                        value = row[source] if source < len(row) else None
+                        if isinstance(value, str) and any(ch.isdigit() for ch in value):
+                            text = customer_text(value, 2.7)
+                            if text:
+                                notes.append(text)
+    finally:
+        book.close()
+    assert notes
+    descriptions = [row.cells[1] for row in _wide(result.rows)]
+    assert all(any(note in desc for desc in descriptions) for note in notes)
+
+
+def test_pack_troy_visible_code_and_dropped_rows():
+    root = _pack_or_skip()
+    import openpyxl
+
+    from scripts.dealer_terms import STREET_LINE_RE
+    from scripts.viztech_day20261210 import (
+        _CATALOG_NOTE_RE,
+        _DISCONTINUED_RE,
+        _as_text,
+        _code_text,
+        _is_desc_header,
+        _letters,
+        _positive,
+        _priced_cell,
+        _real_street,
+    )
+
+    path = root / PACK_FILES["Troy Acres"][0]
+    book = openpyxl.load_workbook(path, data_only=False)
+    expected = []
+    dropped = []
+    text_prices = []
+    way_rows = []
+    try:
+        for name in book.sheetnames:
+            ws = book[name]
+            if ws.sheet_state != "visible" or name.casefold() in {"markup", "cover", "master"}:
+                continue
+            rows = list(ws.iter_rows(values_only=True))
+            header_at = None
+            for index, row in enumerate(rows[:8]):
+                labels = [_letters(cell) for cell in row]
+                if labels.count("item") >= 1 and "price" in labels:
+                    header_at = index
+                    break
+            if header_at is None:
+                continue
+            groups: list[dict] = []
+            current: dict = {}
+            for col, cell in enumerate(rows[header_at]):
+                token = _letters(cell)
+                if token.startswith("item"):
+                    current = {"item": col}
+                elif _is_desc_header(cell) and "item" in current:
+                    current["desc"] = col
+                elif token == "price" and "item" in current:
+                    current["price"] = col
+                    groups.append(current)
+                    current = {}
+            stored = []
+            facing = []
+            for group in groups:
+                numbers = formulas = 0
+                for row in rows[header_at + 1 : header_at + 12]:
+                    value = row[group["price"]] if group["price"] < len(row) else None
+                    if isinstance(value, str) and value.startswith("="):
+                        formulas += 1
+                    elif _positive(value):
+                        numbers += 1
+                if numbers >= formulas:
+                    stored.append(group)
+                if formulas > numbers:
+                    facing.append(group)
+            if not facing or not stored:
+                continue
+            visible = facing[0]
+            hidden = stored[0]
+            for row in rows[header_at + 1 :]:
+                amount = row[hidden["price"]] if hidden["price"] < len(row) else None
+                vis_item = _code_text(row[visible["item"]] if visible["item"] < len(row) else "")
+                hid_item = _code_text(row[hidden["item"]] if hidden["item"] < len(row) else "")
+                vis_desc = _as_text(row[visible["desc"]] if visible.get("desc", 99) < len(row) else "")
+                hid_desc = _as_text(row[hidden.get("desc", hidden["item"])] if hidden.get("desc", 99) < len(row) else "")
+                if _DISCONTINUED_RE.search(" ".join((vis_item, hid_item, vis_desc, hid_desc))):
+                    dropped.append(customer_text(vis_desc, 2.7))
+                    continue
+                cleaned = re.sub(r"\s{2,}", " ", _CATALOG_NOTE_RE.sub(" ", vis_desc)).strip(" ,;")
+                shown = customer_text(cleaned, 2.7)
+                if _positive(amount) and not isinstance(amount, str) and vis_item != hid_item:
+                    expected.append((vis_item, hid_item, shown, _money(_decimal_of(amount))))
+                if vis_item and not _positive(amount) and _priced_cell(shown):
+                    text_prices.append((vis_item, shown))
+                if vis_desc and STREET_LINE_RE.search(vis_desc) and not _real_street(vis_desc) and _positive(amount):
+                    way_rows.append((vis_item, shown))
+    finally:
+        book.close()
+    assert expected
+    assert dropped
+    assert text_prices
+    assert way_rows
+    result = merge_builder_files([path], builder_name="Troy Acres", multiplier=2.7)
+    blob = _blob(result.rows)
+    assert _DISCONTINUED_RE.search(blob) is None
+    assert _CATALOG_NOTE_RE.search(blob) is None
+    wide = _wide(result.rows)
+    for vis, hid, shown, price in expected:
+        assert any(row.cells[0] == vis and row.cells[1] == shown and row.cells[2] == price for row in wide)
+        assert not any(row.cells[0] == hid and row.cells[1] == shown and row.cells[2] == price for row in wide)
+    for item, shown in text_prices:
+        match = next(row for row in wide if row.cells[0] == item and row.cells[1] == shown)
+        assert match.cells[2] == ""
+    for item, shown in way_rows:
+        assert shown
+        assert any(row.cells[0] == item and row.cells[1] == shown for row in wide)
+    for shown in dropped:
+        if shown:
+            assert not any(row.cells[1] == shown for row in wide)
+
+
+def _decimal_of(value):
+    from decimal import Decimal
+
+    from scripts.viztech_day20261210 import _decimal
+
+    if isinstance(value, Decimal):
+        return value
+    return _decimal(value)
+
+
+def test_pack_dropped_note_cells_stay_out_of_the_book():
+    root = _pack_or_skip()
+    import openpyxl
+
+    dropped: dict[str, str] = {}
+
+    def _consider(value: object) -> None:
+        if not isinstance(value, str):
+            return
+        text = value.strip()
+        if len(text) < 28 or text.startswith("="):
+            return
+        if customer_text(text, 2.7):
+            return
+        dropped[hashlib.sha256(text.encode()).hexdigest()] = text
+
+    for path in list(root.glob("*.xlsx")) + list(root.glob("*.xls")):
+        if path.suffix.lower() == ".xls":
+            import xlrd
+
+            book = xlrd.open_workbook(str(path))
+            for index in range(book.nsheets):
+                sheet = book.sheet_by_index(index)
+                for r in range(sheet.nrows):
+                    for c in range(sheet.ncols):
+                        _consider(sheet.cell_value(r, c))
+            continue
+        book = openpyxl.load_workbook(path, data_only=False, read_only=True)
+        try:
+            for name in book.sheetnames:
+                for row in book[name].iter_rows(values_only=True):
+                    for value in row:
+                        _consider(value)
+        finally:
+            book.close()
+    assert dropped
+    for name, filenames in PACK_FILES.items():
+        result = merge_builder_files(
+            [root / filename for filename in filenames],
+            builder_name=name,
+            multiplier=2.7,
+        )
+        blob = _blob(result.rows)
+        for digest, text in dropped.items():
+            assert len(digest) == 64
+            assert text not in blob
 
 
 def test_day_pdfs_have_no_em_or_en_dash():
