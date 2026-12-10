@@ -730,6 +730,36 @@
     "price_list_date": "2026-02-01"
   },
   {
+    "name": "Spring Valley Woodshop",
+    "pdf": "sheets/Spring_Valley_Woodshop.pdf",
+    "updated": "2026-12-09",
+    "price_list_date": "2026-04-01"
+  },
+  {
+    "name": "Star Tech Poly",
+    "pdf": "sheets/Star_Tech_Poly.pdf",
+    "updated": "2026-12-09",
+    "price_list_date": "2026-09-01"
+  },
+  {
+    "name": "Stone River Furniture",
+    "pdf": "sheets/Stone_River_Furniture.pdf",
+    "updated": "2026-12-09",
+    "price_list_date": "2026-08-11"
+  },
+  {
+    "name": "Stoney Acres Furniture",
+    "pdf": "sheets/Stoney_Acres_Furniture.pdf",
+    "updated": "2026-12-09",
+    "price_list_date": "2022-04-01"
+  },
+  {
+    "name": "Sunrise Cabinets",
+    "pdf": "sheets/Sunrise_Cabinets.pdf",
+    "updated": "2026-12-09",
+    "price_list_date": "2026-03-18"
+  },
+  {
     "name": "Townline Furniture",
     "pdf": "sheets/Townline_Furniture.pdf",
     "updated": "2026-11-12",

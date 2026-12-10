@@ -46,8 +46,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 # Re-pinned again for the day20261206 dispatch hook only.
-VIZTECH_BOOK_SHA256 = "81572785118dc7321249fc9ca2dedb3751d3e4673c994554295aebb6998d3131"
-IMPORT_VIZTECH_BATCH_SHA256 = "0a9a40e01547b35637b511ef0ce42ff0e0fda0bfaef7de325e6b9fbc7cdbd30c"
+VIZTECH_BOOK_SHA256 = "25627772872056965cdb6b5b0d53824589ac9c70bfc4a41f3f9422cd2e0de16f"
+IMPORT_VIZTECH_BATCH_SHA256 = "0b02a0af512592c6522715ef7d3e983cf107a04f23847d98baccec46dd21f02d"
 
 # Look-alike wholesale amounts. None of these are vendor cells.
 # Grids store floats, which is what openpyxl yields for numeric cells.
