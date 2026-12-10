@@ -27,9 +27,10 @@ Basis for this pack:
   stays blank when the cache is missing.
 - Timberside Woodworking: the column header says wholesale, and the notes
   say the figures are finished prices. Markup is 1. The stored wood cells
-  are the price. The facing columns round those cells and are the same list,
-  so they are not published again. Percent notes for other woods stay
-  percents.
+  are the price. Wood names come from the visible columns. The hidden copy
+  is not a header and is not a second price. Percent notes for other woods
+  stay percents. Dealer process notes (lead times, rush orders,
+  cancellations) are omitted.
 - Troy Acres: each sheet shows the price twice. The stored column is the
   price. The other column adds the markup cell, which is 0. The visible
   item and description are the ones published. No retail title.
@@ -95,7 +96,8 @@ BASIS_NOTES = {
     "Timberside Woodworking": (
         "Wholesale. Column headers say wholesale and the notes call the "
         "figures finished prices. Markup is 1. Stored wood cells are the "
-        "price. Other woods stay a percent note."
+        "price. Wood names are the visible columns. Other woods stay a "
+        "percent note."
     ),
     "Troy Acres": (
         "Wholesale. The markup cell is 0. The stored price column is the "
@@ -116,6 +118,14 @@ _ROUNDUP_SRC_RE = re.compile(
     re.I,
 )
 _ITEM_LEAD_RE = re.compile(r"^item\s*#?\s*(.*)$", re.I)
+_SKU_TOKEN_RE = re.compile(r"[A-Za-z]{1,8}(?:-[A-Za-z0-9]+)+")
+_TIMBER_PROCESS_RE = re.compile(
+    r"\b(?:cancellations?|lead\s+times?|rush\s+orders?)\b|"
+    r"confirm\s+back\s+to\s+you|"
+    r"\blet\s+us\s+know\b|"
+    r"defects\s+must\s+be\s+reported",
+    re.I,
+)
 _DIM_RE = re.compile(r"\d.*[xX×].*\d")
 _ONE = Decimal("1")
 _CATALOG_NOTE_RE = re.compile(r"\(\s*not\s+in\s+catalog\s*\)", re.I)
@@ -738,6 +748,32 @@ def _join_desc(*parts: str) -> str:
     return ", ".join(found)
 
 
+def _join_wrapped_desc(existing: str, extra: str) -> str:
+    """A period then a lowercase word is one wrapped phrase, not two sentences."""
+    left = (existing or "").rstrip()
+    right = (extra or "").lstrip()
+    if left.endswith(".") and right[:1].islower():
+        return f"{left[:-1].rstrip()} {right}".strip()
+    return _join_desc(existing, extra)
+
+
+def _item_line(value: object) -> tuple[str, str] | None:
+    """An ITEM # cell. A blank code is blank on purpose."""
+    if not _ITEM_LEAD_RE.match(_flat(value)):
+        return None
+    return _parse_item_cell(value)
+
+
+def _sku_token(value: object) -> str:
+    """A side-cell code when the ITEM # line above it was blank."""
+    text = _flat(value)
+    if not text or " " in text or _ITEM_LEAD_RE.match(text):
+        return ""
+    if _SKU_TOKEN_RE.fullmatch(text):
+        return _plain_item(text)
+    return ""
+
+
 # --- SunRise Wood main list -------------------------------------------------
 
 
@@ -779,10 +815,9 @@ def _parse_sunrise_main(path: Path, multiplier: float) -> list[ProcessedRow]:
                 table.set_section(title)
             elif title:
                 name = title
-            code, extra = _parse_item_cell(side)
-            if code:
-                item = code
-                item_note = extra
+            taken = _item_line(side)
+            if taken is not None:
+                item, item_note = taken
             _note_row(table, row, skip_cols=set(_SUNRISE_PRICE_COLS) | {0, 4})
             continue
         if title and not numbers and not labels and title == title.upper() and len(title) > 8:
@@ -791,10 +826,9 @@ def _parse_sunrise_main(path: Path, multiplier: float) -> list[ProcessedRow]:
             _note_row(table, row, skip_cols={0})
             continue
         if not numbers:
-            code, extra = _parse_item_cell(side)
-            if code:
-                item = code
-                item_note = extra
+            taken = _item_line(side)
+            if taken is not None:
+                item, item_note = taken
                 if title:
                     name = title
                 continue
@@ -806,10 +840,16 @@ def _parse_sunrise_main(path: Path, multiplier: float) -> list[ProcessedRow]:
         if labels:
             woods.update(labels)
         row_name = title or name
-        code, extra = _parse_item_cell(side)
-        row_item = code or item
-        finish = "" if code else side
-        note = _join_desc(item_note if not code else extra, finish)
+        taken = _item_line(side)
+        sku = _sku_token(side)
+        if taken is not None:
+            row_item, note = taken
+        elif sku and not item:
+            row_item = sku
+            note = ""
+        else:
+            row_item = item
+            note = _join_desc(item_note, side)
         _emit_priced(table, woods, _SUNRISE_PRICE_COLS, numbers, row_item, _join_desc(row_name, note))
     return table.out
 
@@ -1280,15 +1320,18 @@ def _parse_timber_notes(rows: list[list], table: _Table) -> None:
     table.set_section("Pricing notes")
     for row in rows:
         for cell in row:
-            if isinstance(cell, str) and cell.strip():
-                table.note(cell)
+            if not isinstance(cell, str) or not cell.strip():
+                continue
+            if _TIMBER_PROCESS_RE.search(cell):
+                continue
+            table.note(cell)
 
 
 def _timber_labels(row: list) -> list[str]:
+    """Wood names from the visible columns C:F. The hidden copy is not a header."""
     woods: list[str] = []
-    for col in range(8, 12):
-        label = _wood_label(_at(row, col)) or _wood_label(_at(row, col - 6))
-        woods.append(label or "")
+    for col in range(2, 6):
+        woods.append(_wood_label(_at(row, col)) or "")
     while woods and not woods[-1]:
         woods.pop()
     return [label or "Price" for label in woods]
@@ -1391,7 +1434,7 @@ def _parse_timber_page(rows: list[list], table: _Table, multiplier: float) -> No
             continue
         extra = _as_text(_at(row, 1)) or _as_text(_at(row, 7))
         if current and extra and not _banner(extra):
-            current["desc"] = _join_desc(current["desc"], extra)
+            current["desc"] = _join_wrapped_desc(current["desc"], extra)
             continue
         loose = extra or _as_text(_at(row, 0))
         if loose:
