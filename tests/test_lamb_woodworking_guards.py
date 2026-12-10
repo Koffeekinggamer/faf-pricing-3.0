@@ -49,9 +49,12 @@ def _pack_workbook() -> Path | None:
         Path("/tmp/lamb-pack"),
     ]
     for root in roots:
-        if not root.is_dir():
+        try:
+            if not root.is_dir():
+                continue
+            found = sorted(root.glob("lamb_woodworking*.xlsx"))
+        except OSError:
             continue
-        found = sorted(root.glob("lamb_woodworking*.xlsx"))
         if found:
             return found[0]
     return None
