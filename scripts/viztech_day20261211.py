@@ -20,9 +20,10 @@ Basis for this pack:
   backing store for a labeled column and is not a second price. Hidden
   sheets are not a second list. A cross-wood formula uses its cache or
   stays blank.
-- True Wood Furniture: each price is CEILING of a stored constant times the
-  markup cell. The markup cell is 1. The constant is the price. The ceiling
-  step is not applied. The markup sheet is not a price list.
+- True Wood Furniture: each ceiling price uses the vendor's visible amount.
+  That amount is the constant rounded up to the round-to step (the markup
+  cell is 1). A per-inch rate keeps cents. Worked examples are omitted.
+  The markup sheet is not a price list.
 - TrueHaven Outdoors LLC: visible columns look up the hidden master and
   multiply by the markup cell. The markup cell is 1. The master amount is
   the price. This workbook does not mention a surcharge, so none is added.
@@ -85,8 +86,9 @@ BASIS_NOTES = {
         "A cross-wood formula uses its cache or stays blank."
     ),
     "True Wood Furniture": (
-        "Wholesale. The markup cell is 1. The constant inside each ceiling "
-        "formula is the price. The ceiling step is not applied."
+        "Wholesale. The markup cell is 1. Each ceiling price uses the "
+        "visible amount, already rounded up to the round-to step. A "
+        "per-inch rate keeps cents."
     ),
     "TrueHaven Outdoors LLC": (
         "Wholesale. The markup cell is 1. Master amounts are the price. "
@@ -196,6 +198,33 @@ def _money(amount: Decimal | int | float | str, multiplier: float) -> str:
     return f"${retail:,}"
 
 
+def _money_cents(amount: Decimal | int | float | str, multiplier: float) -> str:
+    """ceil(amount x multiplier) to the next cent. Used for per-inch rates."""
+    product = _decimal(amount) * Decimal(str(multiplier))
+    cents = product.quantize(Decimal("0.01"), rounding=ROUND_UP)
+    if cents <= 0:
+        return ""
+    return f"${cents:,.2f}"
+
+
+def _ceiling_step(amount: Decimal, step: Decimal) -> Decimal:
+    """Excel CEILING to a step. CEILING(13, 5) is 15."""
+    if step <= 0:
+        return amount
+    units = (amount / step).to_integral_value(rounding=ROUND_UP)
+    return units * step
+
+
+def _spec_text(value: object) -> str:
+    """A fractional inch stays an inch. It is not a dollar amount."""
+    if _is_number(value):
+        number = _decimal(value)
+        if number != number.to_integral_value():
+            shown = format(number.normalize(), "f")
+            return f'{shown}"'
+    return _as_text(value)
+
+
 def _is_number(value: object) -> bool:
     return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
 
@@ -295,6 +324,7 @@ def customer_text(text: str, multiplier: float) -> str:
     raw = raw.replace("\u2019", "'").replace("\u2018", "'").replace("\u202f", " ")
     raw = raw.replace("\u201c", '"').replace("\u201d", '"').replace("\u2033", '"')
     raw = raw.replace("~", "/")
+    raw = raw.replace("Cslifornia", "California")
     if raw.startswith("=") or re.search(r"\b(?:MarkupPercent|RoundTo)\b", raw):
         return ""
     raw = re.sub(r"(?<=[A-Za-z0-9])\s*[\u2013\u2014]\s*(?=[A-Za-z0-9])", ", ", raw)
@@ -335,7 +365,11 @@ def customer_text(text: str, multiplier: float) -> str:
             re.I,
         )
         or re.search(r"\b(?:e-?mails?|emailed|fax(?:ed|es)?|phones?)\b", cleaned, re.I)
-        or re.search(r"\b(?:front cover|back cover|see catalog|see inside)\b", cleaned, re.I)
+        or re.search(
+            r"\b(?:front cover|back cover|see catalog|see inside|priced as shown in catalog)\b",
+            cleaned,
+            re.I,
+        )
     ):
         return ""
     cleaned = strip_call_for_contact_phrases(cleaned)
@@ -369,6 +403,9 @@ def customer_text(text: str, multiplier: float) -> str:
 
     cleaned = DOLLAR_RE.sub(_repl, cleaned)
     cleaned = DECIMAL_PRICE_RE.sub(_keep_measurement, cleaned)
+    # A trailing period after a whole-dollar amount is sentence punctuation
+    # added because the note says "only". The amount itself has no cents.
+    cleaned = re.sub(r"(\$\d[\d,]*)\.(?!\d)", r"\1", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/")
     if leading_less and cleaned.startswith("$"):
         cleaned = f"-{cleaned}"
@@ -441,6 +478,10 @@ class _Table:
         if not cleaned:
             return
         key = cleaned.casefold()
+        # A priced note belongs to the section it sits in. The same add-on
+        # line is repeated once per collection and each copy stays.
+        if "$" in cleaned and self.section:
+            key = f"{self.section.casefold()}|{key}"
         if key in self.seen:
             return
         if normalize_builder_name(cleaned).casefold() in {
@@ -704,9 +745,16 @@ def _split_code(text: str) -> tuple[str, str]:
 
 
 def _hidden_indexes(ws) -> set[int]:
+    """0-based indexes. A hidden dimension can span several columns."""
     hidden: set[int] = set()
     for letter, dim in ws.column_dimensions.items():
         if not getattr(dim, "hidden", False):
+            continue
+        start = getattr(dim, "min", None)
+        end = getattr(dim, "max", None)
+        if isinstance(start, int) and isinstance(end, int) and 1 <= start <= end:
+            for index in range(start - 1, end):
+                hidden.add(index)
             continue
         token = str(letter)
         if ":" in token:
@@ -808,6 +856,19 @@ def _style_from_header(block: list[list], style: str, kind: str) -> tuple[str, s
     return style, kind
 
 
+def _continues_header(row: list) -> bool:
+    """A species or subtype row still belongs to the header above it."""
+    if any(_positive(_at(row, col)) for col in range(2, 8)):
+        return False
+    if sum(1 for col in range(2, 8) if _is_species(_at(row, col))) >= 1:
+        return True
+    name = _flat(_at(row, 1))
+    if _GENERIC_HEAD_RE.match(name) or _SUBTYPE_RE.match(name):
+        return True
+    side = _flat(_at(row, 0))
+    return side.casefold() in {"table", "sizes", "size", "bench"}
+
+
 def _parse_troyer_design_grid(rows: list[list], table: _Table) -> None:
     labels = ["", "", "", "", "", ""]
     style = ""
@@ -839,11 +900,13 @@ def _parse_troyer_design_grid(rows: list[list], table: _Table) -> None:
         species = sum(1 for col in range(2, 8) if _is_species(_at(row, col)))
         numbers = [_at(row, col) for col in range(2, 8)]
         priced = any(_positive(value) for value in numbers)
-        if species >= 2 and not priced:
+        # A one-species row between the style line and the prices is still
+        # the same header. Flushing there dropped Brown Maple and Cherry.
+        if header_block and (priced or not _continues_header(row)):
+            _flush_header()
+        if not priced and (species >= 2 or (header_block and _continues_header(row))):
             header_block.append(row)
             continue
-        if header_block:
-            _flush_header()
         size = _as_text(_at(row, 1))
         if not priced:
             if size and not _looks_like_size(size) and not _is_species(size):
@@ -857,7 +920,7 @@ def _parse_troyer_design_grid(rows: list[list], table: _Table) -> None:
                             section = title
                             table.set_section(title)
             note = _as_text(_at(row, 11))
-            if note and (note.startswith("*") or "%" in note):
+            if note and (note.startswith("*") or "%" in note or "$" in note):
                 table.note(note)
             continue
         side = _flat(_at(row, 0))
@@ -868,7 +931,7 @@ def _parse_troyer_design_grid(rows: list[list], table: _Table) -> None:
                 group = side
         bits = [kind, group, size]
         for col in (8, 9, 10):
-            extra = _as_text(_at(row, col))
+            extra = _spec_text(_at(row, col))
             if not extra or extra.casefold() in {"n/a", "na"}:
                 continue
             if extra.startswith("*") or len(extra) > 42:
@@ -878,7 +941,7 @@ def _parse_troyer_design_grid(rows: list[list], table: _Table) -> None:
                 continue
             bits.append(extra)
         spec = _as_text(_at(row, 11))
-        if spec and (spec.startswith("*") or "%" in spec):
+        if spec and (spec.startswith("*") or "%" in spec or "$" in spec):
             table.note(spec)
         desc = customer_text(", ".join(bit for bit in bits if bit), 1.0)
         shown = [label for label in labels if label]
@@ -941,7 +1004,8 @@ def _parse_troyer_design_steel(rows: list[list], table: _Table) -> None:
                 if text.casefold() == "quick ship":
                     desc_bits.append(text)
                 continue
-            desc_bits.append(text)
+            raw = _at(row, index)
+            desc_bits.append(_spec_text(raw) if _is_number(raw) else text)
         if series and series.casefold() not in table.section.casefold():
             table.set_section(f"Steel Bases · {series}")
         table.add([code, customer_text(", ".join(desc_bits), 1.0), _price_text(_decimal(amount), table.multiplier)])
@@ -986,6 +1050,19 @@ def _ridge_amount(ws_f, ws_v, row: int, col: int) -> Decimal | None:
     return None
 
 
+def _wood_label(text: str) -> bool:
+    """A species heading. A zero, a size, or a formula is not one."""
+    if not text or text.startswith("="):
+        return False
+    if _letters(text) in {"finished", "unfinished"}:
+        return False
+    if re.fullmatch(r"[\d.\s]+", text):
+        return False
+    if _DIM_RE.search(text) and not _SPECIES_RE.search(text):
+        return False
+    return bool(_SPECIES_RE.search(text))
+
+
 def _ridge_publish(ws, flag_row: int, hidden: set[int]) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     max_c = min(ws.max_column or 1, 30)
@@ -997,12 +1074,40 @@ def _ridge_publish(ws, flag_row: int, hidden: set[int]) -> list[tuple[int, str]]
         parts: list[str] = []
         for look in range(max(1, flag_row - 6), flag_row):
             text = _as_text(ws.cell(look, col).value)
-            if text and not text.startswith("=") and _letters(text) not in {"finished", "unfinished"}:
+            if _wood_label(text):
                 parts.append(text)
         label = _join_woods(parts)
         if label:
             found.append((col, label))
     return found
+
+
+def _carry_publish(
+    ws, flag_row: int, hidden: set[int], previous: list[tuple[int, str]]
+) -> list[tuple[int, str]]:
+    """Reuse the last species labels when this Finished row has none.
+
+    A later block sometimes shifts the price columns by one. The labels
+    stay in the same left-to-right order.
+    """
+    max_c = min(ws.max_column or 1, 30)
+    finished_cols = [
+        col
+        for col in range(1, max_c + 1)
+        if (col - 1) not in hidden and _letters(ws.cell(flag_row, col).value) == "finished"
+    ]
+    by_col = dict(previous)
+    if finished_cols and all(col in by_col for col in finished_cols):
+        return [(col, by_col[col]) for col in finished_cols]
+    if finished_cols and len(finished_cols) == len(previous):
+        return list(zip(finished_cols, [label for _col, label in previous]))
+    kept = [(col, by_col[col]) for col in finished_cols if col in by_col]
+    used = {col for col, _label in kept}
+    leftover = [label for col, label in previous if col not in used]
+    unlabeled = [col for col in finished_cols if col not in used]
+    kept.extend(zip(unlabeled, leftover))
+    kept.sort()
+    return kept
 
 
 def _parse_ridge_sheet(ws_f, ws_v, table: _Table) -> None:
@@ -1022,13 +1127,23 @@ def _parse_ridge_sheet(ws_f, ws_v, table: _Table) -> None:
                 flags = True
                 break
         if flags:
-            publish = _ridge_publish(ws_f, row, hidden)
+            found = _ridge_publish(ws_f, row, hidden)
+            if found:
+                publish = found
+            elif publish:
+                # A later bed block repeats Finished with no species labels
+                # above it. Keep the labels from the block that had them.
+                # A flag row that only marks hidden columns leaves the
+                # visible labels in place.
+                carried = _carry_publish(ws_f, row, hidden, publish)
+                if carried:
+                    publish = carried
             if publish:
                 table.set_header(["Item", "Description", *[label for _col, label in publish]])
             continue
         amounts = [_ridge_amount(ws_f, ws_v, row, col) for col, _label in publish]
         priced = any(amount is not None for amount in amounts)
-        left = _as_text(ws_f.cell(row, 1).value)
+        left = _as_text(ws_f.cell(row, 1).value).replace("Cslifornia", "California")
         side = _as_text(ws_f.cell(row, 2).value)
         if priced and publish:
             code, name = _split_code(left)
@@ -1116,23 +1231,79 @@ def _parse_ridge(path: Path, multiplier: float) -> list[ProcessedRow]:
 # --- True Wood -------------------------------------------------------------
 
 
-def _truewood_amount(ws, row: int, col: int, depth: int = 0) -> Decimal | None:
-    raw = ws.cell(row, col).value
+_UNIT_INCH_RE = re.compile(r"per\s+(?:square|linear)\s+inch", re.I)
+_EXAMPLE_SPLIT_RE = re.compile(r"\bexample\s*:", re.I)
+
+
+def _truewood_controls(book) -> tuple[Decimal, Decimal]:
+    """Markup factor and round-to step. This pack's file stores 1 and 5."""
+    markup = _ONE
+    step = Decimal("5")
+    if "Mark Up" not in book.sheetnames:
+        return markup, step
+    sheet = book["Mark Up"]
+    factor = sheet["A2"].value
+    round_to = sheet["A3"].value
+    if _is_number(factor) and _decimal(factor) > 0:
+        markup = _decimal(factor)
+    if _positive(round_to):
+        step = _decimal(round_to)
+    return markup, step
+
+
+def _truewood_amount(
+    ws_f,
+    ws_v,
+    row: int,
+    col: int,
+    markup: Decimal,
+    step: Decimal,
+    depth: int = 0,
+) -> Decimal | None:
+    """Visible wholesale. A ceiling price is already rounded up to the step."""
+    raw = ws_f.cell(row, col).value
     if _positive(raw) and not isinstance(raw, str):
         return _decimal(raw)
     if not isinstance(raw, str) or not raw.startswith("=") or depth > 2:
         return None
+    if ws_v is not None:
+        cached = ws_v.cell(row, col).value
+        if _positive(cached) and not isinstance(cached, str):
+            return _decimal(cached)
     text = raw.strip()
     match = _CEILING_RE.match(text)
     if match:
-        return Decimal(match.group(1))
+        return _ceiling_step(Decimal(match.group(1)) * markup, step)
     match = _MARKUP_CONST_RE.match(text)
     if match:
-        return Decimal(match.group(1))
+        return Decimal(match.group(1)) * markup
     match = _CELL_REF_RE.match(text)
     if match:
-        return _truewood_amount(ws, int(match.group(2)), _col_index(match.group(1)) + 1, depth + 1)
+        return _truewood_amount(
+            ws_f,
+            ws_v,
+            int(match.group(2)),
+            _col_index(match.group(1)) + 1,
+            markup,
+            step,
+            depth + 1,
+        )
     return None
+
+
+def _without_worked_example(text: str) -> str:
+    """Drop a worked example. Keep a real instruction that sits above it."""
+    raw = text or ""
+    if re.search(r"calculating\s+custom\s+sizes", raw, re.I):
+        return ""
+    if re.fullmatch(r"order\s+example", raw.strip(), re.I):
+        return ""
+    if _EXAMPLE_SPLIT_RE.search(raw):
+        head = _EXAMPLE_SPLIT_RE.split(raw, maxsplit=1)[0].strip()
+        if re.search(r"custom\s+size", head, re.I):
+            return ""
+        return head
+    return raw
 
 
 def _wood_header(value: object) -> str:
@@ -1200,7 +1371,7 @@ def _upcharge_band(ws, row: int, max_c: int) -> list[tuple[int, str]]:
     return found
 
 
-def _parse_truewood_sheet(ws, table: _Table) -> None:
+def _parse_truewood_sheet(ws, ws_v, table: _Table, markup: Decimal, step: Decimal) -> None:
     base = re.sub(r"\s+", " ", ws.title).strip()
     table.set_section(base)
     max_c = min(ws.max_column or 1, 8)
@@ -1225,8 +1396,17 @@ def _parse_truewood_sheet(ws, table: _Table) -> None:
                 break
         return nearest if seen else []
 
+    skipping_example = False
     for row in range(1, max_r + 1):
-        label = _as_text(ws.cell(row, 1).value)
+        raw_label = _as_text(ws.cell(row, 1).value)
+        if _letters(raw_label) == "orderexample":
+            skipping_example = True
+            continue
+        if skipping_example:
+            if _letters(raw_label) == "total":
+                skipping_example = False
+            continue
+        label = _without_worked_example(raw_label)
         if _letters(label) in {"item", "itemnumber"}:
             woods = _truewood_woods(ws, row, max_c)
             side = _as_text(ws.cell(row, 2).value)
@@ -1235,11 +1415,19 @@ def _parse_truewood_sheet(ws, table: _Table) -> None:
             if woods:
                 table.set_header(["Item", "Description", *[name for _col, name in woods]])
             continue
-        priced = [
-            (col, _truewood_amount(ws, row, col))
-            for col in range(3, max_c + 1)
-            if _truewood_amount(ws, row, col) is not None
-        ]
+        priced = []
+        for col in range(3, max_c + 1):
+            amount = _truewood_amount(ws, ws_v, row, col, markup, step)
+            if amount is not None:
+                priced.append((col, amount))
+        cents = bool(_UNIT_INCH_RE.search(f"{label} { _as_text(ws.cell(row, 2).value)}"))
+
+        def _show(amount: Decimal | None) -> str:
+            if amount is None:
+                return ""
+            if cents:
+                return _money_cents(amount, table.multiplier)
+            return _price_text(amount, table.multiplier)
         if len(priced) >= 2 or (priced and _is_item_code(label)):
             band = _upcharge_band(ws, row, max_c)
             if band and not label and not _as_text(ws.cell(row, 2).value):
@@ -1266,27 +1454,24 @@ def _parse_truewood_sheet(ws, table: _Table) -> None:
                         cells.append("No charge")
                     else:
                         amount = dict(priced).get(col)
-                        cells.append(_price_text(amount, table.multiplier) if amount is not None else "")
+                        cells.append(_show(amount))
                 table.add(cells)
                 continue
             woods = woods_for(row)
             item = label if _is_item_code(label) else ""
-            desc_raw = _scrub_call_for(ws.cell(row, 2).value)
+            desc_raw = _without_worked_example(_scrub_call_for(ws.cell(row, 2).value))
             desc = customer_text(desc_raw, table.multiplier)
             if not item:
-                desc = customer_text(_scrub_call_for(label), table.multiplier) or desc
+                desc = customer_text(_without_worked_example(_scrub_call_for(label)), table.multiplier) or desc
             if not item and not desc:
                 continue
             if not woods:
                 table.set_header(["Item", "Description", "Price"])
-                table.add([item, desc, _price_text(priced[0][1], table.multiplier)])
+                table.add([item, desc, _show(priced[0][1])])
                 continue
             by_col = dict(priced)
             cells = [item, desc]
-            cells.extend(
-                _price_text(by_col[col], table.multiplier) if col in by_col else ""
-                for col, _name in woods
-            )
+            cells.extend(_show(by_col[col]) if col in by_col else "" for col, _name in woods)
             table.set_header(["Item", "Description", *[name for _col, name in woods]])
             table.add(cells)
             continue
@@ -1305,7 +1490,7 @@ def _parse_truewood_sheet(ws, table: _Table) -> None:
                 if bit:
                     option = f"{option}, {bit}"
             table.set_header(["Item", "Description", "Price"])
-            table.add(["", option, _price_text(priced[0][1], table.multiplier)])
+            table.add(["", option, _show(priced[0][1])])
             continue
         percent = ""
         option = ""
@@ -1336,25 +1521,31 @@ def _parse_truewood_sheet(ws, table: _Table) -> None:
                 if isinstance(raw, str) and not raw.startswith("=") and not _upcharge_band(ws, row + 1, max_c):
                     if re.search(r"unfinished", raw, re.I):
                         continue
-                    table.note(raw)
+                    kept = _without_worked_example(raw)
+                    if kept:
+                        table.note(kept)
             continue
         if label and not re.search(r"unfinished", label, re.I):
-            if "%" in label or "$" in label or len(label) > 48 or "\n" in str(ws.cell(row, 1).value or ""):
-                table.note(str(ws.cell(row, 1).value or label))
+            if "%" in label or "$" in label or len(label) > 48 or "\n" in label:
+                table.note(label)
             elif _letters(label) not in {"description", "item", "total"}:
                 table.set_section(label)
 
 
 def _parse_truewood(path: Path, multiplier: float) -> list[ProcessedRow]:
     book = openpyxl.load_workbook(path, data_only=False)
+    cached = openpyxl.load_workbook(path, data_only=True)
     table = _Table(multiplier)
     try:
+        markup, step = _truewood_controls(book)
         for name in book.sheetnames:
             if _letters(name) in {"markup", "dealerinfopages", "bestsellers"}:
                 continue
-            _parse_truewood_sheet(book[name], table)
+            values = cached[name] if name in cached.sheetnames else None
+            _parse_truewood_sheet(book[name], values, table, markup, step)
     finally:
         book.close()
+        cached.close()
     return table.out
 
 
@@ -1408,6 +1599,11 @@ def _parse_truehaven(path: Path, multiplier: float) -> list[ProcessedRow]:
                         table.note(desc)
                     continue
                 if _letters(item) in {"item", "item#"}:
+                    # Column B on the item row is the height label for this block.
+                    if desc and "$" not in desc and len(desc) <= 48:
+                        kind = desc
+                        title = f"{name} · {desc}" if name.casefold() not in desc.casefold() else desc
+                        table.set_section(title)
                     continue
                 if "$" in item or re.search(r"border", item, re.I):
                     table.note(item)
@@ -1553,11 +1749,7 @@ def _parse_trusty(path: Path, multiplier: float) -> list[ProcessedRow]:
                 continue
             token = _letters(name)
             if token in {"readfirst", "frontcover", "vanityindex"}:
-                if token == "frontcover":
-                    for row in ws.iter_rows(values_only=True):
-                        for cell in row:
-                            if isinstance(cell, str):
-                                table.note(cell)
+                # The front cover is an index of catalog page numbers.
                 continue
             _parse_trusty_sheet(ws, values[name], table)
     finally:
