@@ -118,6 +118,9 @@ def build_retail_pdf_processed(
     size_by_longest_line: bool = False,
     description_min_only: bool = False,
     percent_cells_are_values: bool = False,
+    match_cent_prices: bool = False,
+    keep_grouped_headers: bool = False,
+    fit_stacked_header_words: bool = False,
 ) -> int:
     assert_no_approx(builder_name, updated)
     processed = collapse_blank_rows(processed)
@@ -248,6 +251,9 @@ def build_retail_pdf_processed(
             size_by_longest_line=size_by_longest_line,
             description_min_only=description_min_only,
             percent_cells_are_values=percent_cells_are_values,
+            match_cent_prices=match_cent_prices,
+            keep_grouped_headers=keep_grouped_headers,
+            fit_stacked_header_words=fit_stacked_header_words,
         )
         lead = [_p(t, title_style) for t in titles]
         for s in sections[:-1]:
@@ -378,7 +384,10 @@ def build_retail_pdf_processed(
             flush_sku_table()
             cells = [str(c) for c in pr.cells]
             if should_flush_wide_block(
-                wide_buf, cells, percent_cells_are_values=percent_cells_are_values
+                wide_buf,
+                cells,
+                percent_cells_are_values=percent_cells_are_values,
+                match_cent_prices=match_cent_prices,
             ):
                 flush_wide_block()
             wide_buf.append(cells)

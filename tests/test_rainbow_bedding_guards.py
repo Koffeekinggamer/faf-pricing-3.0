@@ -43,7 +43,9 @@ SHARED_SCRIPT_SHA256 = {
     # Both default off, so every other builder's story is unchanged.
     # Re-pinned again once Hogback's document_title / invariant kwargs were
     # on main. Those default off too, so other builders keep their PDF bytes.
-    "pdf_builder.py": "09cb83ee873a847af24118cb32b9ea7df0216a5ee404ae9a5fadcb8811726df0",
+    # Re-pinned for day20261211: build_retail_pdf_processed also forwards the
+    # opt-in cent, grouped-header, and stacked-word flags. Defaults stay off.
+    "pdf_builder.py": "368beafa492ffc6f71b0dc7fb057437ad25566e68a43c4f67017ba9f84c88269",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
@@ -55,11 +57,12 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-# Re-pinned: Woodside column-width and percent-row switches default off,
+    # Re-pinned: Woodside column-width and percent-row switches default off,
     # and PRICE_RE is whole dollars again. Default layout matches main.
-    # Re-pinned for day20261211: a parenthetical or comma-list heading
-    # stays one label. PRICE_RE and the percent switch stay as on main.
-    "pdf_table_layout.py": "1a86dd256953765936231095a4eafc012a56f977697e7bf8c27af467ba9ddedb",
+    # Re-pinned for day20261211: cent prices and grouped headings are
+    # opt-in and default off, so a rebuild of an older builder matches main.
+    # Woodside's percent switch and longest-line widths stay intact.
+    "pdf_table_layout.py": "b030cb3967acdd466bda0bb8b636487bbe11d2227feccc0fc560669c6102a3f1",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of
