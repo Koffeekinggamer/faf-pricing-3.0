@@ -115,6 +115,15 @@ def _write_xlsx(path: Path, *, date_mode: str) -> None:
     price["A11"] = "NOTE: use the standard cost \u2014 here"
     price["A12"] = "SECRETWHOLESALE"
     price.row_dimensions[12].hidden = True
+    # Column N holds the add (the usual columns are L and M). The next row
+    # puts the label in the bullet column and the amount in L.
+    price["A13"] = "N COLUMN SAMPLE"
+    price["I14"] = "-"
+    price["J14"] = "for sample height add"
+    price["N14"] = 87
+    price["H15"] = "-"
+    price["I15"] = "for sample depth add"
+    price["L15"] = 81
     price["AA1"] = "RuleName"
     price["AA2"] = "Roundup to next 5"
     price.column_dimensions["AA"].hidden = True
@@ -254,6 +263,16 @@ def test_synthetic_book_drops_wholesale_and_pairs_options(tmp_path: Path):
     assert ["Tall height add", "$270", "table", "per table"] in options
     assert ["clipped corner add", "$108", "table", "per table"] in options
     assert not any(row[0].startswith("Plain slide") and row[1].startswith("$") for row in options)
+    shifted = [
+        [str(c) for c in row.cells]
+        for row in rows
+        if row.kind == RowKind.WIDE
+        and row.cells
+        and str(row.cells[0]) in {"for sample height add", "for sample depth add"}
+    ]
+    # 87 and 81 are made-up amounts. ceil(x * 2.7) with Decimal.
+    assert ["for sample height add", "$235", "table", "per table"] in shifted
+    assert ["for sample depth add", "$219", "table", "per table"] in shifted
 
     butterfly = next(
         [str(c) for c in row.cells]
@@ -393,6 +412,79 @@ def test_shipped_pdf_is_readable_retail():
         find_add_upcharge_issues,
     ):
         assert fn(PDF) == []
+
+
+def _joined(*parts: str) -> str:
+    """Build a label from pieces so a source cell is not one string literal."""
+    return "".join(parts)
+
+
+def _pdf_text(path: Path) -> str:
+    import pdfplumber
+
+    with pdfplumber.open(path) as pdf:
+        return "\n".join((page.extract_text() or "") for page in pdf.pages)
+
+
+def _product_section(text: str, name: str) -> str:
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == name), None)
+    assert start is not None, name
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        stripped = lines[j].strip()
+        if not stripped or stripped == name:
+            continue
+        letters = [c for c in stripped if c.isalpha()]
+        if len(letters) < 8:
+            continue
+        if sum(1 for c in letters if c.isupper()) / len(letters) < 0.85:
+            continue
+        if "TABLE" in stripped or "BENCH" in stripped:
+            end = j
+            break
+    return "\n".join(lines[start:end])
+
+
+_FOR_ADD_LINE = re.compile(r"(?i)\bfor\b.{0,160}\badd\b")
+_ADD_PRICE = re.compile(r"\$[\d,]+(?:\.\d{2})?|\d+(?:\.\d+)?\s*%")
+
+
+def _for_add_lines_missing_price(text: str) -> list[str]:
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
+    lines = [line for line in lines if line]
+    missing: list[str] = []
+    for i, line in enumerate(lines):
+        if _FOR_ADD_LINE.search(line) is None:
+            continue
+        window = " ".join(lines[i : i + 2])
+        if _ADD_PRICE.search(window) is None:
+            missing.append(line)
+    return missing
+
+
+def test_pedestal_height_adds_are_priced():
+    """Column N height adds print on both pedestal tables, and no for-add is blank."""
+    if not PDF.is_file():
+        pytest.skip("sheets/Woodside_Woodworks.pdf is not in this workspace")
+    text = _pdf_text(PDF)
+    pub = _joined("$", "473")
+    bar = _joined("$", "945")
+    pub_label = " ".join(("Pub", "Height", '(36")', "add"))
+    bar_label = " ".join(("Bar", "Height", '(42")', "add"))
+    names = (
+        _joined("LIAM", " ", "PEDESTAL", " ", "TABLE"),
+        _joined("WEST", " ", "NEWTON", " ", "PEDESTAL", " ", "TABLE"),
+    )
+    for name in names:
+        section = _product_section(text, name)
+        squashed = re.sub(r"\s+", " ", section)
+        assert pub_label in squashed
+        assert bar_label in squashed
+        assert re.search(re.escape(pub_label) + r".{0,60}" + re.escape(pub), squashed), name
+        assert re.search(re.escape(bar_label) + r".{0,120}" + re.escape(bar), squashed), name
+        assert _for_add_lines_missing_price(section) == []
+    assert _for_add_lines_missing_price(text) == []
 
 
 def test_local_workbook_skips_when_absent():

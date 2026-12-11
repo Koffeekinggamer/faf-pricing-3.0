@@ -32,6 +32,9 @@ UNFINISHED_COLS = frozenset(range(3, 8))
 FINISHED_COLS = (8, 9, 10, 11, 12)
 STORAGE_COLS = (13, 14, 15)
 MIRROR_START = 26  # column AA
+# Spec adds are usually L/M. A few pedestal tables put that same add in N.
+# Self-store counts in N start at the width header, so they are not specs.
+_SPEC_PRICE_COLS = (11, 12, 13)
 
 # Options butterfly grid: E–I unfinished, J–N finished.
 OPT_UNFINISHED = frozenset(range(4, 9))
@@ -706,7 +709,7 @@ def _process_product(rows: list[list[Any]], multiplier: float) -> list[Processed
         left_text=1,
         right_bullet=8,
         right_text=9,
-        price_cols=(11, 12),
+        price_cols=_SPEC_PRICE_COLS,
     )
     # Price grid first so the product name is the table title. Specs and
     # priced adds follow the grid; putting them first parks the name under
@@ -806,7 +809,15 @@ def _spec_rows_to_output(
     price_cols: tuple[int, ...],
 ) -> list[ProcessedRow]:
     left = _side_paragraphs(rows, left_bullet, (left_text,), ())
-    right = _side_paragraphs(rows, right_bullet, (right_text,), price_cols)
+    # Most tables bullet the right column and put the label in the next one.
+    # A few put the bullet one column left and the label in the usual bullet
+    # column. Read both, or that row's amount is thrown away with an empty label.
+    right = _side_paragraphs(
+        rows,
+        (right_bullet - 1, right_bullet),
+        (right_bullet, right_text),
+        price_cols,
+    )
     prose: list[str] = []
     options: list[tuple[str, str, str]] = []
     seen: set[str] = set()
@@ -840,10 +851,11 @@ def _spec_rows_to_output(
 
 def _side_paragraphs(
     rows: list[list[Any]],
-    bullet_idx: int,
+    bullet_idx: int | tuple[int, ...],
     text_idxs: tuple[int, ...],
     price_idxs: tuple[int, ...],
 ) -> list[tuple[str, float | None]]:
+    bullet_idxs = (bullet_idx,) if isinstance(bullet_idx, int) else tuple(bullet_idx)
     paras: list[tuple[str, float | None]] = []
     buf: list[str] = []
     price: float | None = None
@@ -857,7 +869,7 @@ def _side_paragraphs(
         price = None
 
     for row in rows:
-        bullet = _text_at(row, bullet_idx)
+        bullets = [_text_at(row, idx) for idx in bullet_idxs]
         parts = []
         for idx in text_idxs:
             if _is_number(_at(row, idx)):
@@ -871,7 +883,7 @@ def _side_paragraphs(
             if num is not None:
                 row_price = num
                 break
-        new_para = bullet in {"-", "•", "*"}
+        new_para = any(bullet in {"-", "•", "*"} for bullet in bullets)
         if new_para and (buf or price is not None):
             flush()
         if parts:
