@@ -1081,3 +1081,130 @@ def test_trusty_pack_drops_front_cover_page_index():
     blob = _blob(result.rows)
     for page in pages:
         assert page not in blob
+
+
+# Sheets the day parser does not publish. Tokens are structural, not workbook sentences.
+_SKIP_SHEET_TOKENS = frozenset(
+    {
+        "dealerinfopages",
+        "markup",
+        "bestsellers",
+        "readfirst",
+        "frontcover",
+        "vanityindex",
+        "pricemultiplier",
+        "insidefrontcover",
+        "insidebackcover",
+        "backcover",
+        "master",
+    }
+)
+
+
+def _sheet_token(name: str) -> str:
+    return re.sub(r"[^a-z]", "", name.casefold())
+
+
+def _published_sheet(name: str) -> bool:
+    if _sheet_token(name) in _SKIP_SHEET_TOKENS:
+        return False
+    folded = name.casefold()
+    return not ("retail" in folded and "wholesale" not in folded)
+
+
+def _drop_plain_price(text: str, *, unfinished_column: bool) -> bool:
+    """Worked examples and an unfinished deduct are not retail option lines."""
+    if re.search(r"calculating\s+custom\s+sizes|\bexample\s*:", text, re.I):
+        return True
+    if unfinished_column and re.search(r"\bdeduct\b", text, re.I):
+        return True
+    return False
+
+
+def _height_add_without_dollar(text: str) -> bool:
+    return bool(
+        "$" not in text
+        and re.search(r"\bheight\b", text, re.I)
+        and re.search(r"\badd\b", text, re.I)
+        and re.search(r"\d+\.\d{2}\b", text)
+    )
+
+
+def _plain_price_phrases(path: Path) -> Counter:
+    """Retail wording of each visible plain-text option price."""
+    expected: Counter = Counter()
+    suffix = path.suffix.lower()
+    if suffix in {".xlsx", ".xlsm"}:
+        import openpyxl
+
+        book = openpyxl.load_workbook(path, data_only=False)
+        try:
+            for name in book.sheetnames:
+                sheet = book[name]
+                if sheet.sheet_state != "visible" or not _published_sheet(name):
+                    continue
+                unfinished: set[int] = set()
+                for row in sheet.iter_rows():
+                    for cell in row:
+                        value = cell.value
+                        if isinstance(value, str) and re.search(r"\bunfinished\b", value, re.I):
+                            unfinished.add(cell.column)
+                for row in sheet.iter_rows():
+                    for cell in row:
+                        value = cell.value
+                        if not isinstance(value, str) or value.startswith("="):
+                            continue
+                        if "$" not in value and not _height_add_without_dollar(value):
+                            continue
+                        if _drop_plain_price(value, unfinished_column=cell.column in unfinished):
+                            continue
+                        rendered = customer_text(value, 2.7)
+                        assert rendered and "$" in rendered, f"{path.name} {name} {cell.coordinate}"
+                        expected[rendered] += 1
+        finally:
+            book.close()
+        return expected
+    import xlrd
+
+    book = xlrd.open_workbook(str(path))
+    for index in range(book.nsheets):
+        sheet = book.sheet_by_index(index)
+        if not _published_sheet(sheet.name):
+            continue
+        unfinished: set[int] = set()
+        texts: list[tuple[int, int, str]] = []
+        for r in range(sheet.nrows):
+            for c in range(sheet.ncols):
+                if sheet.cell_type(r, c) != xlrd.XL_CELL_TEXT:
+                    continue
+                value = str(sheet.cell_value(r, c))
+                texts.append((r, c, value))
+                if re.search(r"\bunfinished\b", value, re.I):
+                    unfinished.add(c)
+        for r, c, value in texts:
+            if "$" not in value and not _height_add_without_dollar(value):
+                continue
+            if _drop_plain_price(value, unfinished_column=c in unfinished):
+                continue
+            rendered = customer_text(value, 2.7)
+            assert rendered and "$" in rendered, f"{path.name} {sheet.name} r{r + 1}c{c + 1}"
+            expected[rendered] += 1
+    return expected
+
+
+def test_plain_text_dollar_cells_publish_retail():
+    """A plain-text option price has to show at retail. Formula cells are a separate guard."""
+    root = _pack_or_skip()
+    for name, filenames in PACK_FILES.items():
+        expected: Counter = Counter()
+        for filename in filenames:
+            expected.update(_plain_price_phrases(root / filename))
+        assert expected
+        result = merge_builder_files(
+            [root / filename for filename in filenames],
+            builder_name=name,
+            multiplier=2.7,
+        )
+        blob = _blob(result.rows)
+        for phrase, count in expected.items():
+            assert blob.count(phrase) >= count, (name, count, blob.count(phrase))

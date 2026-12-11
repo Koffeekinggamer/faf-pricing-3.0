@@ -55,9 +55,11 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-    # Re-pinned: Woodside column-width and percent-row switches default off,
+# Re-pinned: Woodside column-width and percent-row switches default off,
     # and PRICE_RE is whole dollars again. Default layout matches main.
-    "pdf_table_layout.py": "9652bcfdf59a3dc4b76d365b0d135c8df8c456f71c853d55f0405ab48fe2c03c",
+    # Re-pinned for day20261211: a parenthetical or comma-list heading
+    # stays one label. PRICE_RE and the percent switch stay as on main.
+    "pdf_table_layout.py": "1a86dd256953765936231095a4eafc012a56f977697e7bf8c27af467ba9ddedb",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of

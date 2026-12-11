@@ -196,7 +196,14 @@ def _stack_multiword_wood_header(cell: str) -> str:
     t = (cell or "").strip()
     if not t or "\n" in t or " " not in t:
         return t
-    if t.lower() in _PREFIX_HEADER_LABELS or "/" in t:
+    # A comma list or a parenthetical grade is one heading. One word per
+    # line hides a stone name such as "Caledonia (leathered and polished)".
+    if (
+        t.lower() in _PREFIX_HEADER_LABELS
+        or "/" in t
+        or t.count(",") >= 2
+        or "(" in t
+    ):
         return t
     return "\n".join(t.split())
 
