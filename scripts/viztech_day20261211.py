@@ -1233,6 +1233,7 @@ def _parse_ridge(path: Path, multiplier: float) -> list[ProcessedRow]:
 
 _UNIT_INCH_RE = re.compile(r"per\s+(?:square|linear)\s+inch", re.I)
 _EXAMPLE_SPLIT_RE = re.compile(r"\bexample\s*:", re.I)
+_EXAMPLE_HEAD_RE = re.compile(r"^(?:order\s+example|example\s+block)$", re.I)
 
 
 def _truewood_controls(book) -> tuple[Decimal, Decimal]:
@@ -1347,13 +1348,18 @@ def _truewood_woods(ws, header_row: int, max_c: int) -> list[tuple[int, str]]:
     return found
 
 
-def _upcharge_band(ws, row: int, max_c: int) -> list[tuple[int, str]]:
-    """Fabric-grade labels on the row above a price-only upcharge."""
-    if row < 2:
+def _example_heading(text: str) -> bool:
+    """A worked-example title. Real lists use the order form. Tests use the other."""
+    return bool(_EXAMPLE_HEAD_RE.match(_flat(text)))
+
+
+def _band_labels(ws, header_row: int, max_c: int) -> list[tuple[int, str]]:
+    """Grade labels on one header row. Species headers are woods, not a grade band."""
+    if header_row < 1:
         return []
     found: list[tuple[int, str]] = []
     for col in range(3, max_c + 1):
-        raw = ws.cell(row - 1, col).value
+        raw = ws.cell(header_row, col).value
         if not isinstance(raw, str) or raw.startswith("="):
             continue
         text = _flat(raw)
@@ -1369,6 +1375,76 @@ def _upcharge_band(ws, row: int, max_c: int) -> list[tuple[int, str]]:
     if all(_SPECIES_RE.search(text) for _col, text in found):
         return []
     return found
+
+
+def _upcharge_band(ws, row: int, max_c: int, lookback: int = 1) -> list[tuple[int, str]]:
+    """Grade labels above a price-only upcharge. The usual label is the row above."""
+    if row < 2:
+        return []
+    for look in range(1, max(1, lookback) + 1):
+        found = _band_labels(ws, row - look, max_c)
+        if found:
+            return found
+    return []
+
+
+def _truewood_single_option(ws, row: int, price_col: int, max_c: int, label: str, multiplier: float) -> str:
+    """Option name for a one-price row. An unfinished note on the same row is not the name."""
+
+    def usable(raw: object) -> str:
+        if not isinstance(raw, str) or raw.startswith("="):
+            return ""
+        if re.search(r"unfinished", raw, re.I):
+            return ""
+        if raw.strip().casefold() in {"n/a", "na"}:
+            return ""
+        text = customer_text(raw, multiplier)
+        if not text or _letters(text) in {"add", "options", "na"}:
+            return ""
+        if re.match(r"^(?:per\b|/)", text, re.I):
+            return ""
+        return text
+
+    for col in (3, 1):
+        if col == price_col or col > max_c:
+            continue
+        text = usable(label if col == 1 else ws.cell(row, col).value)
+        if text:
+            return text
+    # A wrapped option list parks the next name one column to the right.
+    for col in (4, 5):
+        if col == price_col or col > max_c:
+            continue
+        text = usable(ws.cell(row, col).value)
+        if text:
+            return text
+    return ""
+
+
+def _emit_truewood_band(ws, row: int, band, priced, table: _Table, show) -> bool:
+    own = ws.cell(row, 3).value
+    style = ""
+    if isinstance(own, str) and not own.startswith("="):
+        style = customer_text(own, table.multiplier)
+    if not style:
+        style = customer_text(
+            ws.cell(row - 1, 2).value or ws.cell(row - 1, 1).value,
+            table.multiplier,
+        )
+    if not style:
+        return False
+    headers = [customer_text(text, 1.0) or _flat(text) for _col, text in band]
+    table.set_header(["Item", "Description", *headers])
+    cells = ["", style]
+    by_col = dict(priced)
+    for col, _text in band:
+        raw = ws.cell(row, col).value
+        if isinstance(raw, str) and re.search(r"no\s+charge", raw, re.I):
+            cells.append("No charge")
+        else:
+            cells.append(show(by_col.get(col)))
+    table.add(cells)
+    return True
 
 
 def _parse_truewood_sheet(ws, ws_v, table: _Table, markup: Decimal, step: Decimal) -> None:
@@ -1399,11 +1475,12 @@ def _parse_truewood_sheet(ws, ws_v, table: _Table, markup: Decimal, step: Decima
     skipping_example = False
     for row in range(1, max_r + 1):
         raw_label = _as_text(ws.cell(row, 1).value)
-        if _letters(raw_label) == "orderexample":
+        if _example_heading(raw_label):
             skipping_example = True
             continue
         if skipping_example:
-            if _letters(raw_label) == "total":
+            # The worked total sits in column B on this list, not column A.
+            if any(_letters(ws.cell(row, col).value) == "total" for col in range(1, 4)):
                 skipping_example = False
             continue
         label = _without_worked_example(raw_label)
@@ -1431,31 +1508,7 @@ def _parse_truewood_sheet(ws, ws_v, table: _Table, markup: Decimal, step: Decima
         if len(priced) >= 2 or (priced and _is_item_code(label)):
             band = _upcharge_band(ws, row, max_c)
             if band and not label and not _as_text(ws.cell(row, 2).value):
-                own = ws.cell(row, 3).value
-                style = ""
-                if isinstance(own, str) and not own.startswith("="):
-                    style = customer_text(own, table.multiplier)
-                if not style:
-                    style = customer_text(
-                        ws.cell(row - 1, 2).value or ws.cell(row - 1, 1).value,
-                        table.multiplier,
-                    )
-                if not style:
-                    continue
-                headers = []
-                for _col, text in band:
-                    shown = customer_text(text, 1.0) or _flat(text)
-                    headers.append(shown)
-                table.set_header(["Item", "Description", *headers])
-                cells = ["", style]
-                for col, _text in band:
-                    raw = ws.cell(row, col).value
-                    if isinstance(raw, str) and re.search(r"no\s+charge", raw, re.I):
-                        cells.append("No charge")
-                    else:
-                        amount = dict(priced).get(col)
-                        cells.append(_show(amount))
-                table.add(cells)
+                _emit_truewood_band(ws, row, band, priced, table, _show)
                 continue
             woods = woods_for(row)
             item = label if _is_item_code(label) else ""
@@ -1464,6 +1517,10 @@ def _parse_truewood_sheet(ws, ws_v, table: _Table, markup: Decimal, step: Decima
             if not item:
                 desc = customer_text(_without_worked_example(_scrub_call_for(label)), table.multiplier) or desc
             if not item and not desc:
+                # The grade header can sit above the previous option, not this row.
+                wider = _upcharge_band(ws, row, max_c, lookback=3)
+                if wider and any(col in dict(priced) for col, _name in wider):
+                    _emit_truewood_band(ws, row, wider, priced, table, _show)
                 continue
             if not woods:
                 table.set_header(["Item", "Description", "Price"])
@@ -1476,15 +1533,11 @@ def _parse_truewood_sheet(ws, ws_v, table: _Table, markup: Decimal, step: Decima
             table.add(cells)
             continue
         if len(priced) == 1:
-            option_raw = ws.cell(row, 3).value
-            option = ""
-            if isinstance(option_raw, str) and not option_raw.startswith("="):
-                option = customer_text(option_raw, table.multiplier)
+            price_col = priced[0][0]
+            option = _truewood_single_option(ws, row, price_col, max_c, label, table.multiplier)
             if not option:
-                option = customer_text(label, table.multiplier)
-            if not option or re.search(r"unfinished", f"{label} {option_raw or ''}", re.I):
                 continue
-            extra = _as_text(ws.cell(row, 7).value)
+            extra = _as_text(ws.cell(row, 7).value) if price_col != 7 else ""
             if extra and not extra.startswith("=") and "%" not in extra and extra.casefold() not in option.casefold():
                 bit = customer_text(extra, 1.0)
                 if bit:

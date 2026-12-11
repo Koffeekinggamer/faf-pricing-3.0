@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from decimal import Decimal, ROUND_UP
 from pathlib import Path
 
@@ -73,7 +74,7 @@ PACK_FILES = {
 PACK_ITEMS = {
     "Troyer Design Company": 1902,
     "Troyer Ridge Furniture": 811,
-    "True Wood Furniture": 3062,
+    "True Wood Furniture": 3078,
     "TrueHaven Outdoors LLC": 143,
     "Trusty Wood": 571,
 }
@@ -184,8 +185,8 @@ def test_customer_text_drops_contact_and_renders_tilde_as_slash():
     assert "approx" not in customer_text("approx sample note", 2.7)
     assert customer_text("15% less for unfinished sample", 2.7) == ""
     assert customer_text("See front cover for a sample", 2.7) == ""
-    assert customer_text("Cslifornia King", 2.7) == "California King"
-    assert customer_text("priced as shown in Catalog", 2.7) == ""
+    assert customer_text("Cslifornia Twin", 2.7) == "California Twin"
+    assert "catalog" not in customer_text("See Catalog sample", 2.7).casefold()
     only = customer_text("Sample only: $6.13", 2.7)
     assert only == "Sample only: $17"
     assert not only.endswith(".")
@@ -295,13 +296,30 @@ def test_true_wood_prices_the_visible_round_to_step(tmp_path):
     sheet["D4"] = f"=CEILING({H}*MarkupPercent,RoundTo)"
     sheet["A5"] = "Total"
     sheet["C5"] = "=SUM(C4:C4)"
-    sheet["A6"] = "Order Example"
+    sheet["A6"] = "Example Block"
     sheet["A7"] = "S-9"
     sheet["B7"] = "worked sample"
     sheet["C7"] = f"=_xlfn.CEILING.MATH({A} * MarkupPercent, RoundTo)"
-    sheet["A8"] = "Total"
+    sheet["B8"] = "Total"
     sheet["A9"] = "To order a sample piece. Example: a worked size."
-    sheet["A10"] = "Calculating Custom Sizes"
+    sheet["A11"] = "S-8"
+    sheet["B11"] = "Kept after the worked block"
+    sheet["C11"] = f"=_xlfn.CEILING.MATH({B} * MarkupPercent, RoundTo)"
+    sheet["D15"] = "Sample add-on"
+    sheet["F15"] = f"=CEILING({F}*MarkupPercent,RoundTo)"
+    sheet["G15"] = "per sample"
+    sheet["A16"] = "Sample unfinished note"
+    sheet["C16"] = "Sample drawer face"
+    sheet["F16"] = f"=CEILING({G}*MarkupPercent,RoundTo)"
+    sheet["G16"] = "/sample"
+    sheet["F17"] = "Sample Oak"
+    sheet["G17"] = "Sample Other"
+    sheet["C18"] = "Sample shelf"
+    sheet["F18"] = f"=CEILING({A}*MarkupPercent,RoundTo)"
+    sheet["G18"] = f"=CEILING({B}*MarkupPercent,RoundTo)"
+    sheet["C19"] = "Sample splash"
+    sheet["F19"] = f"=CEILING({E}*MarkupPercent,RoundTo)"
+    sheet["G19"] = f"=CEILING({H}*MarkupPercent,RoundTo)"
     sheet["A12"] = "Item #"
     sheet["C12"] = "Sample Oak"
     sheet["D12"] = "Sample Cherry"
@@ -323,8 +341,16 @@ def test_true_wood_prices_the_visible_round_to_step(tmp_path):
     assert "MarkupPercent" not in blob
     assert "S-9" not in blob
     assert "worked size" not in blob.casefold()
-    assert "calculating custom" not in blob.casefold()
     assert "To order a sample piece" in blob
+    kept = next(item for item in _wide(result.rows) if item.cells[0] == "S-8")
+    assert kept.cells[2] == _money(_round_step(B))
+    addon = next(item for item in _wide(result.rows) if "add-on" in item.cells[1])
+    assert addon.cells[2] == _money(_round_step(F))
+    face = next(item for item in _wide(result.rows) if "drawer face" in item.cells[1])
+    assert face.cells[2] == _money(_round_step(G))
+    assert "unfinished" not in blob.casefold()
+    splash = next(item for item in _wide(result.rows) if "splash" in item.cells[1])
+    assert splash.cells[2:] == [_money(_round_step(E)), _money(_round_step(H))]
     inch = next(item for item in _wide(result.rows) if "square inch" in item.cells[1])
     assert inch.cells[2] == _cents(Decimal("0.37"))
     assert inch.cells[3] == _cents(Decimal("1.13"))
@@ -349,7 +375,7 @@ def test_truehaven_uses_master_amounts_and_not_a_surcharge(tmp_path):
     visible["B1"] = 'Sample dining 30" Height'
     visible["A2"] = "S-2"
     visible["B2"] = "Sample glider"
-    visible["A3"] = f"Borders on Tables are ${E} Extra"
+    visible["A3"] = f"Sample edge trim ${E} more"
     path = _save(book, tmp_path / "THO_sample.xlsx")
     assert detect_basis(path, "TrueHaven Outdoors LLC") == "wholesale"
     result = merge_builder_files([path], builder_name="TrueHaven Outdoors LLC", multiplier=2.7)
@@ -369,7 +395,7 @@ def test_trusty_base_uses_the_stored_amount_and_cross_wood_uses_cache(tmp_path):
     cover["D14"] = 1
     cover["B9"] = "Prices revised June 2026"
     cover["B11"] = "Sample finished prices for this file"
-    cover["B12"] = "Sample index Page 9"
+    cover["B12"] = "Sample index marker QX"
     sheet = book.create_sheet("Sample Room")
     sheet["E5"] = "Sample Maple"
     sheet["E6"] = "Sample Oak"
@@ -396,7 +422,7 @@ def test_trusty_base_uses_the_stored_amount_and_cross_wood_uses_cache(tmp_path):
     blob = _blob(result.rows)
     assert "unfinished" not in blob.casefold()
     assert "markup" not in blob.casefold()
-    assert "Page 9" not in blob
+    assert "marker QX" not in blob
 
 
 def test_catalog_entries_match_the_pack():
@@ -579,8 +605,8 @@ def test_ridge_keeps_later_blocks_and_hides_the_span(tmp_path):
     sheet["F21"] = "=ROUNDUP(M21*'Price Multiplier'!$A$1,0)"
     sheet["K21"] = float(D)
     sheet["M21"] = float(E)
-    sheet["A22"] = "Cslifornia King"
-    sheet["A23"] = "priced as shown in Catalog"
+    sheet["A22"] = "Cslifornia Twin"
+    sheet["A23"] = "See Catalog sample"
     span = sheet.column_dimensions["I"]
     span.min = 9
     span.max = 12
@@ -594,7 +620,7 @@ def test_ridge_keeps_later_blocks_and_hides_the_span(tmp_path):
     blob = _blob(result.rows)
     assert _money(C) not in blob
     assert "Cslifornia" not in blob
-    assert "California King" in blob
+    assert "California Twin" in blob
     assert "catalog" not in blob.casefold()
     assert max(sum(1 for cell in item.cells if str(cell).startswith("$")) for item in _wide(result.rows)) == 2
 
@@ -903,9 +929,106 @@ def test_true_wood_pack_unit_rates_keep_cents_and_drop_examples():
         whole = Decimal(price.replace("$", "").replace(",", ""))
         if whole != whole.to_integral_value():
             assert price != f"${int(whole.to_integral_value(rounding=ROUND_UP)):,}"
-    assert "order example" not in blob.casefold()
-    assert "example:" not in blob.casefold()
-    assert "calculating custom" not in blob.casefold()
+    worked = _true_wood_worked_example_bits(path)
+    assert worked
+    for bit in worked:
+        assert bit.casefold() not in blob.casefold()
+
+
+def _true_wood_worked_example_bits(path: Path) -> list[str]:
+    """Headings and worked-example tails from the workbook. The test does not paste them."""
+    import openpyxl
+
+    bits: list[str] = []
+    book = openpyxl.load_workbook(path, data_only=False, read_only=True)
+    try:
+        for name in book.sheetnames:
+            for row in book[name].iter_rows(max_col=4, values_only=True):
+                for value in row:
+                    if not isinstance(value, str):
+                        continue
+                    token = re.sub(r"[^a-z]", "", value.casefold())
+                    if token in {"orderexample", "exampleblock"}:
+                        bits.append(value.strip())
+                    if re.search(r"calculating\s+custom\s+sizes", value, re.I):
+                        first = value.splitlines()[0].strip()
+                        if first:
+                            bits.append(first)
+                    match = re.search(r"example\s*:\s*(.+)", value, re.I | re.S)
+                    if match:
+                        tail = re.sub(r"\s+", " ", match.group(1)).strip()
+                        if tail:
+                            bits.append(tail)
+    finally:
+        book.close()
+    return bits
+
+
+def test_true_wood_pack_price_count_matches_rounded_formulas():
+    """Each sheet publishes every cached price that was rounded up to the step."""
+    root = _pack_or_skip()
+    import openpyxl
+
+    path = root / PACK_FILES["True Wood Furniture"][0]
+    formulas = openpyxl.load_workbook(path, data_only=False)
+    cached = openpyxl.load_workbook(path, data_only=True)
+    step = Decimal("5")
+    if "Mark Up" in formulas.sheetnames and formulas["Mark Up"]["A3"].value:
+        step = Decimal(str(formulas["Mark Up"]["A3"].value))
+    ceiling = re.compile(r"^=(?:_xlfn\.)?CEILING(?:\.MATH)?\(", re.I)
+    skip = {"markup", "dealerinfopages", "bestsellers"}
+    expected: dict[str, Counter] = {}
+    try:
+        for name in formulas.sheetnames:
+            token = re.sub(r"[^a-z]", "", name.casefold())
+            if token in skip:
+                continue
+            ws = formulas[name]
+            wv = cached[name]
+            counts: Counter = Counter()
+            for row in range(1, (ws.max_row or 1) + 1):
+                for col in range(1, 9):
+                    raw = ws.cell(row, col).value
+                    if not isinstance(raw, str) or not ceiling.search(raw.strip()):
+                        continue
+                    cached_value = wv.cell(row, col).value
+                    if isinstance(cached_value, bool) or not isinstance(cached_value, (int, float)):
+                        continue
+                    amount = Decimal(str(cached_value))
+                    if amount <= 0 or amount % step != 0:
+                        continue
+                    counts[_money(amount)] += 1
+            expected[name] = counts
+    finally:
+        formulas.close()
+        cached.close()
+    assert sum(sum(counts.values()) for counts in expected.values()) == 14104
+    result = merge_builder_files([path], builder_name="True Wood Furniture", multiplier=2.7)
+    parsed: dict[str, Counter] = {}
+    current = ""
+    for row in result.rows:
+        if row.kind == RowKind.SECTION and row.cells and row.cells[0] in expected:
+            current = row.cells[0]
+            parsed.setdefault(current, Counter())
+            continue
+        if not current or row.kind != RowKind.WIDE or not row.cells or row.cells[0] in {"Item", "Length"}:
+            continue
+        for cell in row.cells:
+            if str(cell).startswith("$"):
+                parsed[current][str(cell)] += 1
+    codes = [row.cells[0] for row in _wide(result.rows)]
+    for code in ("196 K FD", "196 Q FD", "196 F FD", "196 T FD", "Platform-K", "Platform-T"):
+        assert code in codes
+    for name, counts in expected.items():
+        available = parsed.get(name, Counter()).copy()
+        matched = 0
+        for price, count in counts.items():
+            take = min(count, available[price])
+            matched += take
+            available[price] -= take
+        assert matched == sum(counts.values()), name
+        if name in {"Tables and Gathering Tables", "Hutches Buffets Servers", "Bedrooms"}:
+            assert sum(parsed.get(name, Counter()).values()) == sum(counts.values()), name
 
 
 def test_truehaven_pack_keeps_height_labels():
