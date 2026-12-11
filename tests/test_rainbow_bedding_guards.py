@@ -207,8 +207,9 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when sheets/Woodside_Woodworks.pdf was regenerated as a readable
 # finished-only retail book, and again when the custom-size add prints as a
 # percentage (30% / 20% / 15%) instead of a per-inch dollar rate.
+# Re-pinned when pedestal height adds that sit in column N print as retail.
 # Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "e4051fa8e2e45485a0754fb9b1ec41c393e833974ca0d0540fe28675ddb2d83d"
+OTHER_PDFS_SHA256 = "cd2eb958bf084e92d4fc8a4039e698a1b03216bf8a3407724d8f78ba6415e38c"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
