@@ -198,7 +198,11 @@ def build_retail_pdf_processed(
         pending_lead.clear()
         intro = list(pending_intro)
         pending_intro = []
-        flow = sku_table_flowables(table_buf, body_style=body)
+        flow = sku_table_flowables(
+            table_buf,
+            body_style=body,
+            empty_as_dash=empty_table_cells_as_dash,
+        )
         lead = [_p(t, title_style) for t in titles] + [
             _p(s, section_style) for s in sections
         ] + intro

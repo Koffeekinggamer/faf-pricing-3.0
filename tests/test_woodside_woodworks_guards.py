@@ -1,0 +1,421 @@
+"""Guards for the Woodside Woodworks retail book.
+
+Synthetic grids only. Nothing here is a vendor sentence, a phone number, or
+a wholesale figure from the source workbook. A test that reads a local
+workbook skips when that file is not on disk.
+"""
+
+from __future__ import annotations
+
+import re
+import zipfile
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from scripts.dealer_book import RowKind
+from scripts.multipliers_data import load_multipliers
+from scripts.builders_data import load_builders
+from scripts.pdf_quality_check import (
+    find_add_upcharge_issues,
+    find_call_for_contact_wording,
+    find_customer_contact_in_pdf,
+    find_dealer_terms_in_pdf,
+    find_pdf_markup_artifacts,
+    find_text_past_right_margin,
+)
+from scripts.pdf_table_layout import _row_looks_like_header
+from scripts.woodside_book import (
+    BUILDER,
+    is_woodside_workbook,
+    process_woodside_workbook,
+    woodside_forbidden_text,
+    woodside_price_list_date,
+    write_woodside_retail_pdf,
+)
+
+REPO = Path(__file__).resolve().parents[1]
+PDF = REPO / "sheets" / "Woodside_Woodworks.pdf"
+PRICE_CELL = re.compile(r"^\$[\d,]+(?:\.\d{2})?$")
+FORBIDDEN = re.compile(
+    r"wholesale|dealer|markup|multiplier|approx|call\s+for|\bcosts?\b|unfinished|"
+    r"\brulename\b|\broundup\b",
+    re.I,
+)
+
+
+def _local_workbook() -> Path | None:
+    roots = [
+        Path("/home/ubuntu/.cursor/projects/agent-repos-faf-pricing-3-0/uploads"),
+        REPO / "uploads",
+    ]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        found = sorted(root.glob("Woodside_clean*.xlsx"))
+        if found:
+            return found[0]
+    return None
+
+
+def _flat(rows) -> str:
+    return "\n".join(" | ".join(str(c) for c in row.cells) for row in rows)
+
+
+def _write_xlsx(path: Path, *, date_mode: str) -> None:
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    price = wb.active
+    price.title = "2026 price list"
+    price["A1"] = "SAMPLE TRESTLE"
+    price["A2"] = "-"
+    price["B2"] = "Plain slide hardware"
+    price["I3"] = "-"
+    price["J3"] = "Tall height add"
+    price["M3"] = 100
+    price["D4"] = "Unfinished"
+    price["I4"] = "Standard Finished"
+    price["B5"] = "Width"
+    price["C5"] = "Length"
+    price["D5"] = "Secret Wood"
+    price["I5"] = "Oak group"
+    price["N5"] = "Total Number of Leaves able to Self Store Without Skirts"
+    price["O5"] = "Total Number of Leaves able to Self Store With Skirts"
+    price["P5"] = "Total Number of Leaves able to Self Store with Magnetic Skirts"
+    # Unfinished 17.5 must not print. Finished 19 / 21 / 23 are the retail source.
+    price["B6"] = "42 x"
+    price["C6"] = 60
+    price["D6"] = 17.5
+    price["I6"] = 19
+    price["A7"] = "Solid"
+    price["B7"] = "42 x"
+    price["C7"] = 72
+    price["D7"] = 17.5
+    price["I7"] = 19
+    price["A8"] = "Top"
+    price["B8"] = "48 x"
+    price["C8"] = 60
+    price["D8"] = 17.5
+    price["I8"] = 21
+    price["N8"] = 2
+    price["O8"] = 0
+    price["P8"] = 4
+    price["A9"] = 2
+    price["B9"] = "42 x"
+    price["C9"] = 60
+    price["D9"] = 17.5
+    price["I9"] = 23
+    price["A10"] = "Leaf"
+    price["B10"] = "48 x"
+    price["C10"] = 60
+    price["D10"] = 17.5
+    price["I10"] = 23
+    price["A11"] = "NOTE: use the standard cost \u2014 here"
+    price["A12"] = "SECRETWHOLESALE"
+    price.row_dimensions[12].hidden = True
+    price["AA1"] = "RuleName"
+    price["AA2"] = "Roundup to next 5"
+    price.column_dimensions["AA"].hidden = True
+
+    options = wb.create_sheet("Options")
+    options["J1"] = "Oak test"
+    options["K1"] = "Maple test"
+    options["L1"] = "Walnut test"
+    options["A2"] = "Sample single leaf"
+    options["E2"] = 4
+    options["J2"] = 10
+    options["K2"] = 12
+    options["L2"] = 14
+    options["A3"] = "NOTES"
+    options["A4"] = "-"
+    options["B4"] = "There is no charge except clipped corner add"
+    options["E4"] = 40
+    options["A5"] = "CUSTOM SIZED TABLES"
+    options["K6"] = "Oak test"
+    options["L6"] = "Maple test"
+    options["M6"] = "Walnut test"
+    options["K7"] = 0.41
+    options["L7"] = 0.20
+    options["M7"] = 0.15
+    options["A8"] = "Worked example uses $745 and must not print"
+    options["T8"] = 0.11
+    options.column_dimensions["T"].hidden = True
+
+    pcl = wb.create_sheet("PCL Color List")
+    pcl["A1"] = "STAIN COLORS"
+    pcl["A2"] = "Sample Red - Cat. 1"
+    pcl["G2"] = "Sample Green - Cat. 1"
+    pcl["A3"] = "Sample Blue - Cat. 1"
+    pcl["A4"] = "Category 1 finishing"
+    pcl["A5"] = "10 x 10"
+    pcl["E5"] = 999
+    pcl["F5"] = 10
+    pcl["G5"] = "Cat 2"
+    pcl["H5"] = 20
+    pcl["I5"] = 15
+    pcl["J5"] = "Cat 2"
+    pcl["K5"] = 16
+    pcl["L5"] = 8
+    pcl["G6"] = "Cat 3"
+    pcl["H6"] = 30
+    pcl["J6"] = "Cat 3"
+    pcl["K6"] = 18
+    pcl.column_dimensions["E"].hidden = True
+
+    paper = wb.create_sheet("Paper Version")
+    if date_mode == "same":
+        paper["A1"] = "Effective March 17, 2026"
+    elif date_mode == "next":
+        paper["A1"] = "Effective"
+        paper["B1"] = "March 17, 2026"
+    paper["C1"] = "2026"
+    wb.save(path)
+
+
+def test_catalog_date_and_multiplier_stay_put():
+    builders = load_builders(REPO / "data" / "builders.json")
+    woodside = next(b for b in builders if b["name"] == BUILDER)
+    assert woodside["price_list_date"] == "2026-03-17"
+    assert woodside["updated"] == "2026-11-12"
+    assert load_multipliers(REPO / "data" / "multipliers.json")[BUILDER] == 2.7
+
+
+def test_same_cell_and_next_cell_effective_date(tmp_path: Path):
+    same = tmp_path / "same.xlsx"
+    nxt = tmp_path / "next.xlsx"
+    _write_xlsx(same, date_mode="same")
+    _write_xlsx(nxt, date_mode="next")
+    assert is_woodside_workbook(same)
+    assert woodside_price_list_date(same) == date(2026, 3, 17)
+    assert woodside_price_list_date(nxt) == date(2026, 3, 17)
+    rows = process_woodside_workbook(same, multiplier=2.7)
+    assert rows[0].kind == RowKind.TITLE
+    assert rows[0].cells == ["Woodside Woodworks Retail Price List · Effective March 17, 2026"]
+
+
+def test_synthetic_book_drops_wholesale_and_pairs_options(tmp_path: Path):
+    path = tmp_path / "sample.xlsx"
+    _write_xlsx(path, date_mode="same")
+    rows = process_woodside_workbook(path, multiplier=2.7)
+    assert woodside_forbidden_text(rows) == []
+    text = _flat(rows)
+    assert "\u2014" not in text and "\u2013" not in text
+    assert "RuleName" not in text and "Roundup" not in text
+    assert "Secret Wood" not in text
+    assert "SECRETWHOLESALE" not in text
+    assert "17.5" not in text
+    assert "$48" not in text  # ceil(17.5 x 2.7) would be the unfinished retail
+    assert "$11" not in text  # ceil(4 x 2.7) from the hidden unfinished option
+    assert "999" not in text
+    assert "$2,698" not in text
+    assert "$745" not in text
+    assert "standard price" in text
+    assert not FORBIDDEN.search(text)
+
+    tables: list[list[list[str]]] = []
+    buf: list[list[str]] = []
+    for row in rows:
+        if row.kind == RowKind.WIDE:
+            buf.append([str(c) for c in row.cells])
+        elif buf:
+            tables.append(buf)
+            buf = []
+    if buf:
+        tables.append(buf)
+    assert tables
+    for table in tables:
+        assert _row_looks_like_header(table[0]), table[0]
+
+    price_rows = [
+        [str(c) for c in row.cells]
+        for row in rows
+        if row.kind == RowKind.WIDE and row.cells and row.cells[0] in {"Solid Top", "2 Leaf"}
+    ]
+    assert ["Solid Top", "42 x", "60", "$52", "", "", ""] in price_rows
+    assert ["Solid Top", "48 x", "60", "$57", "2", "0", "4"] in price_rows
+    assert ["2 Leaf", "42 x", "60", "$63", "", "", ""] in price_rows
+    assert all(cell != "2.0 Leaf" and not str(cell).endswith(".0") for row in price_rows for cell in row)
+    for row in price_rows:
+        for cell in row[4:]:
+            assert not str(cell).startswith("$")
+
+    options = [
+        [str(c) for c in row.cells]
+        for row in rows
+        if row.kind == RowKind.WIDE and row.cells and row.cells[0] in {"Tall height add", "clipped corner add"}
+    ]
+    assert ["Tall height add", "$270", "table", "per table"] in options
+    assert ["clipped corner add", "$108", "table", "per table"] in options
+    assert not any(row[0].startswith("Plain slide") and row[1].startswith("$") for row in options)
+
+    butterfly = next(
+        [str(c) for c in row.cells]
+        for row in rows
+        if row.kind == RowKind.WIDE and row.cells and row.cells[0] == "Sample single leaf"
+    )
+    assert butterfly[1:4] == ["$27", "$33", "$38"]
+
+    per_inch = next(
+        [str(c) for c in row.cells]
+        for row in rows
+        if row.kind == RowKind.WIDE and row.cells and row.cells[0] == "Add"
+    )
+    assert per_inch[1:] == ["$1.11", "$0.54", "$0.41"]
+    assert "$1" not in per_inch and "$1.00" not in per_inch
+    assert not _row_looks_like_header(per_inch)
+    assert _row_looks_like_header(["Per inch", "Oak test", "Maple test", "Walnut test"])
+
+    finish = next(
+        [str(c) for c in row.cells]
+        for row in rows
+        if row.kind == RowKind.WIDE and row.cells and row.cells[0] == "10 x 10"
+    )
+    assert finish == ["10 x 10", "$27", "$54", "$81", "$41", "$44", "$49", "$22"]
+
+    sku = [[str(c) for c in row.cells] for row in rows if row.kind == RowKind.SKU]
+    assert sku[0] == ["Color", "Color 2", "Color 3"]
+    blob = " | ".join(cell for row in sku for cell in row)
+    assert "Sample Red - Cat. 1" in blob
+    assert "Sample Blue - Cat. 1" in blob
+    assert "Sample Green - Cat. 1" in blob
+
+
+def test_zip_of_xlsx_reads(tmp_path: Path):
+    xlsx = tmp_path / "inner.xlsx"
+    _write_xlsx(xlsx, date_mode="same")
+    zpath = tmp_path / "pack.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.write(xlsx, "inner.xlsx")
+    assert is_woodside_workbook(zpath)
+    rows = process_woodside_workbook(zpath, multiplier=2.7)
+    assert any(row.cells and row.cells[0] == "Solid Top" for row in rows)
+
+
+def test_legacy_xls_drops_unfinished_and_mirror(tmp_path: Path):
+    xlwt = pytest.importorskip("xlwt")
+    path = tmp_path / "legacy.xls"
+    book = xlwt.Workbook()
+    sheet = book.add_sheet("2026 price list")
+    sheet.write(0, 0, "SAMPLE TRESTLE")
+    sheet.write(1, 1, "Width")
+    sheet.write(1, 2, "Length")
+    sheet.write(1, 8, "Oak group")
+    sheet.write(2, 0, "Solid Top")
+    sheet.write(2, 1, "42 x")
+    sheet.write(2, 2, 60)
+    sheet.write(2, 3, 17.5)
+    sheet.write(2, 8, 19)
+    sheet.write(0, 26, "RuleName")
+    paper = book.add_sheet("Paper Version")
+    paper.write(0, 0, "Effective March 17, 2026")
+    book.save(str(path))
+
+    assert is_woodside_workbook(path)
+    assert woodside_price_list_date(path) == date(2026, 3, 17)
+    rows = process_woodside_workbook(path, multiplier=2.7)
+    text = _flat(rows)
+    assert "$52" in text
+    assert "17.5" not in text
+    assert "RuleName" not in text
+    assert woodside_forbidden_text(rows) == []
+
+
+def test_retail_pdf_repeats_and_has_no_dashes(tmp_path: Path):
+    path = tmp_path / "sample.xlsx"
+    _write_xlsx(path, date_mode="same")
+    rows = process_woodside_workbook(path, multiplier=2.7)
+    first = tmp_path / "a.pdf"
+    second = tmp_path / "b.pdf"
+    write_woodside_retail_pdf(rows, first, updated="2026-11-12")
+    write_woodside_retail_pdf(rows, second, updated="2026-11-12")
+    assert first.read_bytes() == second.read_bytes()
+
+    import pdfplumber
+
+    with pdfplumber.open(first) as pdf:
+        text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+    assert "\u2014" not in text and "\u2013" not in text
+    assert "$52" in text and "$1.11" in text
+    assert "RuleName" not in text
+    assert not FORBIDDEN.search(text)
+
+
+def test_shipped_pdf_is_readable_retail():
+    if not PDF.is_file():
+        pytest.skip("sheets/Woodside_Woodworks.pdf is not in this workspace")
+    import pdfplumber
+
+    with pdfplumber.open(PDF) as pdf:
+        assert len(pdf.pages) == 119
+        text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+    assert "Effective March 17, 2026" in text
+    assert "\u2014" not in text and "\u2013" not in text
+    assert "RuleName" not in text and "Roundup" not in text
+    assert not FORBIDDEN.search(text)
+    # Per-inch rates are cents, never a whole-dollar $1.
+    assert "$0.81" in text and "$0.54" in text and "$0.41" in text
+    assert not re.search(r"(?m)^Add\s+\$1$", text)
+    for fn in (
+        find_pdf_markup_artifacts,
+        find_text_past_right_margin,
+        find_dealer_terms_in_pdf,
+        find_customer_contact_in_pdf,
+        find_call_for_contact_wording,
+        find_add_upcharge_issues,
+    ):
+        assert fn(PDF) == []
+
+
+def test_local_workbook_skips_when_absent():
+    path = _local_workbook()
+    if path is None:
+        pytest.skip("local Woodside workbook is not in this workspace")
+    rows = process_woodside_workbook(path, multiplier=2.7, catalog_date=date(2026, 3, 17))
+    assert woodside_forbidden_text(rows) == []
+    text = _flat(rows)
+    assert "\u2014" not in text and "\u2013" not in text
+    assert "RuleName" not in text
+    assert not FORBIDDEN.search(text)
+    assert rows[0].cells[0].endswith("Effective March 17, 2026")
+
+    buf: list[list[str]] = []
+    blocks = 0
+    for row in rows:
+        if row.kind != RowKind.WIDE:
+            if buf:
+                assert _row_looks_like_header(buf[0])
+                blocks += 1
+                buf = []
+            continue
+        cells = [str(c) for c in row.cells]
+        if buf and _row_looks_like_header(cells):
+            assert _row_looks_like_header(buf[0])
+            blocks += 1
+            buf = [cells]
+        else:
+            buf.append(cells)
+    if buf:
+        assert _row_looks_like_header(buf[0])
+        blocks += 1
+    assert blocks > 10
+
+    sku_headers = [
+        [str(c) for c in row.cells]
+        for row in rows
+        if row.kind == RowKind.SKU and row.cells and row.cells[0] == "Color"
+    ]
+    assert sku_headers
+    assert all(header[:3] == ["Color", "Color 2", "Color 3"] for header in sku_headers)
+    cents = [
+        str(c)
+        for row in rows
+        if row.kind == RowKind.WIDE and row.cells and row.cells[0] == "Add"
+        for c in row.cells[1:]
+        if str(c).startswith("$")
+    ]
+    assert cents
+    assert all(re.fullmatch(r"\$\d+\.\d{2}", c) for c in cents)
+    assert "$1" not in cents and "$1.00" not in cents
+    assert all(not (PRICE_CELL.match(str(c)) and str(c) in {"$0", "$0.00"}) for row in rows for c in row.cells)
