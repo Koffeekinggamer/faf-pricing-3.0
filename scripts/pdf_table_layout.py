@@ -26,7 +26,9 @@ PORTRAIT_USABLE = 7.4 * inch
 LANDSCAPE_USABLE = 10.0 * inch
 # A leading minus is still a price (PonVue discount rows). Without it,
 # the row has no price token and is treated as a repeated header.
+# Cent amounts match only when a builder opts in (per-inch rates).
 PRICE_RE = re.compile(r"^-?\$[\d,]+$")
+PRICE_CENTS_RE = re.compile(r"^-?\$[\d,]+(?:\.\d{1,2})?$")
 CAT_ROW_RE = re.compile(r"^Cat\.\s*\d", re.I)
 
 FAF_MOSS = colors.HexColor("#454C4B")
@@ -57,9 +59,16 @@ def prune_empty_columns(rows: list[list[str]]) -> list[list[str]]:
     return [[padded[i][j] for j in keep] for i in range(len(padded))]
 
 
-def _prefix_column_count(rows: list[list[str]]) -> int:
+def _price_re(*, match_cent_prices: bool) -> re.Pattern[str]:
+    return PRICE_CENTS_RE if match_cent_prices else PRICE_RE
+
+
+def _prefix_column_count(
+    rows: list[list[str]], *, match_cent_prices: bool = False
+) -> int:
     if not rows:
         return 1
+    price_re = _price_re(match_cent_prices=match_cent_prices)
     ncol = max(len(r) for r in rows)
     if ncol <= 3:
         return 1
@@ -78,26 +87,41 @@ def _prefix_column_count(rows: list[list[str]]) -> int:
         return 2
     second_labels = {r[1].strip() for r in rows if len(r) > 1 and r[1].strip()}
     if second_labels and all(
-        len(s) <= 12 and not PRICE_RE.match(s) for s in second_labels
+        len(s) <= 12 and not price_re.match(s) for s in second_labels
     ):
         return 2
     return 1
 
 
 def _natural_col_widths(
-    rows: list[list[str]], font_name: str, font_size: float
+    rows: list[list[str]],
+    font_name: str,
+    font_size: float,
+    *,
+    match_cent_prices: bool = False,
+    fit_stacked_header_words: bool = False,
 ) -> list[float]:
+    price_re = _price_re(match_cent_prices=match_cent_prices)
     ncol = max(len(r) for r in rows)
     widths = [0.42 * inch] * ncol
     for row in rows:
         for j, cell in enumerate(row):
             text = (cell or "").strip() or " "
-            # Width from first line only so multi-line wood headers don't inflate columns
-            first_line = text.split("\n", 1)[0]
-            # Match the paragraph: missing glyphs are drawn from DejaVu, not
-            # the WinAnsi black-box width.
-            w = pdf_string_width(first_line, font_name, font_size) + 8
-            if PRICE_RE.match(text):
+            # Width from first line only so multi-line wood headers don't inflate columns.
+            # Opt-in: a stacked header is at least as wide as its longest word, in the
+            # bold face the header is drawn with, so "POLISHED" is not clipped.
+            if fit_stacked_header_words and "\n" in text:
+                lines = [line for line in text.split("\n") if line] or [" "]
+                w = (
+                    max(pdf_string_width(line, "Helvetica-Bold", font_size) for line in lines)
+                    + 10
+                )
+            else:
+                first_line = text.split("\n", 1)[0]
+                # Match the paragraph: missing glyphs are drawn from DejaVu, not
+                # the WinAnsi black-box width.
+                w = pdf_string_width(first_line, font_name, font_size) + 8
+            if price_re.match(text):
                 w = max(w, 0.55 * inch)
             elif j == 0:
                 w = max(w, 0.9 * inch)
@@ -167,12 +191,19 @@ _PREFIX_HEADER_LABELS = frozenset(
 )
 
 
-def _stack_multiword_wood_header(cell: str) -> str:
+def _stack_multiword_wood_header(
+    cell: str, *, keep_grouped_headers: bool = False
+) -> str:
     """Prefer wrapping wood names at spaces (RUSTIC\\nWALNUT), not mid-word."""
     t = (cell or "").strip()
     if not t or "\n" in t or " " not in t:
         return t
+    # A comma list or a parenthetical grade stays one heading only when a
+    # builder opts in. One word per line hides "Caledonia (leathered and polished)".
+    # The default still stacks those, matching every builder already on main.
     if t.lower() in _PREFIX_HEADER_LABELS or "/" in t:
+        return t
+    if keep_grouped_headers and (t.count(",") >= 2 or "(" in t):
         return t
     return "\n".join(t.split())
 
@@ -203,13 +234,16 @@ def _table_style(header_rows: int, font_size: float) -> TableStyle:
     return TableStyle(rules)
 
 
-def _row_looks_like_header(row: list[str]) -> bool:
+def _row_looks_like_header(
+    row: list[str], *, match_cent_prices: bool = False
+) -> bool:
     if not row:
         return False
+    price_re = _price_re(match_cent_prices=match_cent_prices)
     prices = sum(
         1
         for c in row
-        if PRICE_RE.match((c or "").strip()) or (c or "").strip().casefold() == "quote"
+        if price_re.match((c or "").strip()) or (c or "").strip().casefold() == "quote"
     )
     nonempty = sum(1 for c in row if (c or "").strip() and not dash_or_empty(c))
     return nonempty >= 3 and prices == 0
@@ -280,10 +314,15 @@ def assert_split_headers_unique(
             seen.add(key)
 
 
-def should_flush_wide_block(buf: list[list[str]], new_row: list[str]) -> bool:
+def should_flush_wide_block(
+    buf: list[list[str]],
+    new_row: list[str],
+    *,
+    match_cent_prices: bool = False,
+) -> bool:
     if not buf:
         return False
-    if _row_looks_like_header(new_row):
+    if _row_looks_like_header(new_row, match_cent_prices=match_cent_prices):
         return True
     if len(buf[-1]) > 1 and CAT_ROW_RE.match((buf[-1][1] or "").strip()):
         if len(new_row) > 1 and CAT_ROW_RE.match((new_row[1] or "").strip()):
@@ -294,6 +333,52 @@ def should_flush_wide_block(buf: list[list[str]], new_row: list[str]) -> bool:
     return False
 
 
+def _fit_stacked_header_widths(
+    widths: list[float],
+    header: list[str],
+    *,
+    font_size: float,
+    prefix: int,
+    usable: float,
+) -> list[float]:
+    """Widen a stacked header until its longest word fits, when the page allows it."""
+    widened = list(widths)
+    floors = [0.0] * len(widened)
+    for j in range(prefix, min(len(header), len(widened))):
+        cell = header[j] or ""
+        if "\n" not in cell:
+            continue
+        lines = [line for line in cell.split("\n") if line]
+        if not lines:
+            continue
+        floors[j] = (
+            max(pdf_string_width(line, "Helvetica-Bold", font_size) for line in lines) + 10
+        )
+        if widened[j] < floors[j]:
+            widened[j] = floors[j]
+    overflow = sum(widened) - usable
+    if overflow <= 0.01:
+        return widened
+    donors = [
+        j
+        for j in range(prefix, len(widened))
+        if floors[j] <= 0 and widened[j] > 0.48 * inch
+    ]
+    donors.sort(key=lambda j: widened[j], reverse=True)
+    for j in donors:
+        if overflow <= 0.01:
+            break
+        spare = widened[j] - 0.48 * inch
+        take = min(spare, overflow)
+        if take <= 0:
+            continue
+        widened[j] -= take
+        overflow -= take
+    if overflow > 0.01:
+        return list(widths)
+    return widened
+
+
 def wide_table_flowables(
     raw_rows: list[list[str]],
     *,
@@ -302,6 +387,9 @@ def wide_table_flowables(
     lock_landscape: bool = False,
     empty_as_dash: bool = True,
     trailing_spacer: bool = True,
+    match_cent_prices: bool = False,
+    keep_grouped_headers: bool = False,
+    fit_stacked_header_words: bool = False,
 ) -> list:
     rows = prune_empty_columns([[str(c) for c in r] for r in raw_rows])
     rows = [
@@ -312,7 +400,11 @@ def wide_table_flowables(
     if not rows:
         return []
 
-    col_header_rows = 1 if _row_looks_like_header(rows[0]) else 0
+    col_header_rows = (
+        1
+        if _row_looks_like_header(rows[0], match_cent_prices=match_cent_prices)
+        else 0
+    )
     # Optional collection title row that repeats with column headers on every page
     title_rows = 0
     if section_title and section_title.strip():
@@ -322,7 +414,10 @@ def wide_table_flowables(
         title_rows = 1
     header_rows = title_rows + col_header_rows
 
-    prefix = _prefix_column_count(rows[title_rows:] if title_rows else rows)
+    prefix = _prefix_column_count(
+        rows[title_rows:] if title_rows else rows,
+        match_cent_prices=match_cent_prices,
+    )
     font_size = DEFAULT_FONT_PT
     font_name = body_style.fontName
 
@@ -354,7 +449,9 @@ def wide_table_flowables(
         hdr_i = title_rows
         hdr = list(rows[hdr_i])
         for j in range(prefix, len(hdr)):
-            hdr[j] = _stack_multiword_wood_header(hdr[j])
+            hdr[j] = _stack_multiword_wood_header(
+                hdr[j], keep_grouped_headers=keep_grouped_headers
+            )
         rows[hdr_i] = hdr
 
     # Never break header words mid-glyph when a column is tight
@@ -362,7 +459,17 @@ def wide_table_flowables(
 
     # Measure widths from column-header + body (ignore title row)
     measure_rows = rows[title_rows:] if title_rows else rows
-    widths = _natural_col_widths(measure_rows, font_name, font_size)
+
+    def _measure() -> list[float]:
+        return _natural_col_widths(
+            measure_rows,
+            font_name,
+            font_size,
+            match_cent_prices=match_cent_prices,
+            fit_stacked_header_words=fit_stacked_header_words,
+        )
+
+    widths = _measure()
     total = sum(widths)
     ncol = max(len(r) for r in rows)
     if lock_landscape:
@@ -376,7 +483,7 @@ def wide_table_flowables(
             header_cell_style.leading = font_size + 1.5
             title_cell_style.fontSize = font_size + 1
             title_cell_style.leading = font_size + 2.5
-            widths = _natural_col_widths(measure_rows, font_name, font_size)
+            widths = _measure()
             total = sum(widths)
     else:
         usable = PORTRAIT_USABLE
@@ -391,7 +498,7 @@ def wide_table_flowables(
                 header_cell_style.leading = font_size + 1.5
                 title_cell_style.fontSize = font_size + 1
                 title_cell_style.leading = font_size + 2.5
-                widths = _natural_col_widths(measure_rows, font_name, font_size)
+                widths = _measure()
                 total = sum(widths)
 
     flow: list = []
@@ -435,6 +542,14 @@ def wide_table_flowables(
     total_scaled = sum(scaled)
 
     if total_scaled <= usable + 0.01:
+        if fit_stacked_header_words and col_header_rows:
+            scaled = _fit_stacked_header_widths(
+                scaled,
+                rows[title_rows],
+                font_size=font_size,
+                prefix=prefix,
+                usable=usable,
+            )
         if need_landscape:
             flow.append(NextPageTemplate("landscape"))
             flow.append(PageBreak())
@@ -468,6 +583,14 @@ def wide_table_flowables(
             floor=0.35 * inch,
             protect=min(prefix, 2),
         )
+        if fit_stacked_header_words and col_header_rows:
+            sub_widths = _fit_stacked_header_widths(
+                sub_widths,
+                sub_rows[title_rows],
+                font_size=font_size,
+                prefix=prefix,
+                usable=usable,
+            )
         append_table(sub_rows, sub_widths)
 
     if trailing_spacer or lock_landscape:

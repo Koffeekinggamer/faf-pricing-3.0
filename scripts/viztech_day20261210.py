@@ -1168,7 +1168,7 @@ def _parse_superior(path: Path, multiplier: float) -> list[ProcessedRow]:
     for row in rows[:header_at]:
         for cell in row:
             if isinstance(cell, str):
-                table.note(cell)
+                table.note(cell.replace("~", "/"))
     table.set_header(["Item", "Description", "Wood", "Price"])
     for row in rows[header_at + 1 :]:
         finished = _at(row, 4)
@@ -1177,10 +1177,24 @@ def _parse_superior(path: Path, multiplier: float) -> list[ProcessedRow]:
         if not _positive(finished):
             continue
         item = _code_text(_at(row, 0))
-        desc = customer_text(_as_text(_at(row, 1)), multiplier)
+        desc = _superior_description(_at(row, 1), multiplier)
         wood = _wood_label(_at(row, 2)) or _clean_heading(_as_text(_at(row, 2)))
         table.add([item, desc, wood, _price_text(_decimal(finished), multiplier)])
     return table.out
+
+
+def _superior_description(value: object, multiplier: float) -> str:
+    """A tilde between options reads as an estimate. Render it as a slash.
+
+    ``-$95~Leather+$135`` stays a less/more pair. The leading minus is a
+    discount, and each dollar amount is still priced once.
+    """
+    raw = _as_text(value).replace("~", "/")
+    leading_less = bool(re.match(r"\s*-\s*\$", raw))
+    shown = customer_text(raw, multiplier)
+    if leading_less and shown.startswith("$"):
+        shown = f"-{shown}"
+    return shown
 
 
 # --- TH Woodcraft ----------------------------------------------------------
