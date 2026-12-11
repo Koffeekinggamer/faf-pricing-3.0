@@ -136,9 +136,14 @@ def _write_xlsx(path: Path, *, date_mode: str) -> None:
     options["K6"] = "Oak test"
     options["L6"] = "Maple test"
     options["M6"] = "Walnut test"
-    options["K7"] = 0.41
-    options["L7"] = 0.20
-    options["M7"] = 0.15
+    options["N6"] = "Cherry test"
+    options["O6"] = "Hickory test"
+    options["B7"] = "-multiply the inch price by the desired length of table"
+    options["K7"] = 0.30
+    options["L7"] = 0.30
+    options["M7"] = 0.30
+    options["N7"] = 0.20
+    options["O7"] = 0.15
     options["A8"] = "Worked example uses $745 and must not print"
     options["T8"] = 0.11
     options.column_dimensions["T"].hidden = True
@@ -257,15 +262,29 @@ def test_synthetic_book_drops_wholesale_and_pairs_options(tmp_path: Path):
     )
     assert butterfly[1:4] == ["$27", "$33", "$38"]
 
-    per_inch = next(
+    custom_header = next(
         [str(c) for c in row.cells]
         for row in rows
-        if row.kind == RowKind.WIDE and row.cells and row.cells[0] == "Add"
+        if row.kind == RowKind.WIDE and row.cells and row.cells[0] == "Add for custom size"
     )
-    assert per_inch[1:] == ["$1.11", "$0.54", "$0.41"]
-    assert "$1" not in per_inch and "$1.00" not in per_inch
-    assert not _row_looks_like_header(per_inch)
-    assert _row_looks_like_header(["Per inch", "Oak test", "Maple test", "Walnut test"])
+    assert custom_header[1:] == [
+        "Oak test",
+        "Maple test",
+        "Walnut test",
+        "Cherry test",
+        "Hickory test",
+    ]
+    percents = next(
+        [str(c) for c in row.cells]
+        for row in rows
+        if row.kind == RowKind.WIDE and row.cells and "30%" in row.cells
+    )
+    assert percents == ["", "30%", "30%", "30%", "20%", "15%"]
+    assert "$0.81" not in text and "$0.54" not in text and "$0.41" not in text
+    assert "$1.11" not in text
+    assert "multiply the inch price by the desired length of table" in text
+    assert not _row_looks_like_header(percents, percent_cells_are_values=True)
+    assert _row_looks_like_header(custom_header)
 
     finish = next(
         [str(c) for c in row.cells]
@@ -337,7 +356,9 @@ def test_retail_pdf_repeats_and_has_no_dashes(tmp_path: Path):
     with pdfplumber.open(first) as pdf:
         text = "\n".join((page.extract_text() or "") for page in pdf.pages)
     assert "\u2014" not in text and "\u2013" not in text
-    assert "$52" in text and "$1.11" in text
+    assert "$52" in text and "30%" in text and "15%" in text
+    assert "$0.81" not in text
+    assert "multiply the inch price by the desired length of table" in text
     assert "RuleName" not in text
     assert not FORBIDDEN.search(text)
 
@@ -354,9 +375,15 @@ def test_shipped_pdf_is_readable_retail():
     assert "\u2014" not in text and "\u2013" not in text
     assert "RuleName" not in text and "Roundup" not in text
     assert not FORBIDDEN.search(text)
-    # Per-inch rates are cents, never a whole-dollar $1.
-    assert "$0.81" in text and "$0.54" in text and "$0.41" in text
-    assert not re.search(r"(?m)^Add\s+\$1$", text)
+    # Custom-size adds are the sheet percentages, never a per-inch dollar rate.
+    # The header wraps, so pdfplumber reads "Add for custom" before the wood
+    # names and "size" on the next line. The full label is checked on the rows.
+    squashed = re.sub(r"\s+", " ", text)
+    assert "30%" in squashed and "20%" in squashed and "15%" in squashed
+    assert "Add for custom" in squashed
+    assert "Per inch" not in squashed
+    assert "multiply the inch price by the desired length of table" in squashed
+    assert "$0.81" not in text and "$0.54" not in text and "$0.41" not in text
     for fn in (
         find_pdf_markup_artifacts,
         find_text_past_right_margin,
@@ -379,6 +406,11 @@ def test_local_workbook_skips_when_absent():
     assert "RuleName" not in text
     assert not FORBIDDEN.search(text)
     assert rows[0].cells[0].endswith("Effective March 17, 2026")
+    squashed = re.sub(r"\s+", " ", text)
+    assert "30%" in squashed and "20%" in squashed and "15%" in squashed
+    assert "Add for custom size" in squashed
+    assert "multiply the inch price by the desired length of table" in squashed
+    assert "$0.81" not in text and "$0.54" not in text and "$0.41" not in text
 
     buf: list[list[str]] = []
     blocks = 0
@@ -408,14 +440,15 @@ def test_local_workbook_skips_when_absent():
     ]
     assert sku_headers
     assert all(header[:3] == ["Color", "Color 2", "Color 3"] for header in sku_headers)
-    cents = [
-        str(c)
+    percents = next(
+        [str(c) for c in row.cells]
         for row in rows
-        if row.kind == RowKind.WIDE and row.cells and row.cells[0] == "Add"
-        for c in row.cells[1:]
-        if str(c).startswith("$")
-    ]
-    assert cents
-    assert all(re.fullmatch(r"\$\d+\.\d{2}", c) for c in cents)
-    assert "$1" not in cents and "$1.00" not in cents
-    assert all(not (PRICE_CELL.match(str(c)) and str(c) in {"$0", "$0.00"}) for row in rows for c in row.cells)
+        if row.kind == RowKind.WIDE and row.cells and "30%" in row.cells
+    )
+    assert percents[1:] == ["30%", "30%", "30%", "20%", "15%"]
+    assert not _row_looks_like_header(percents, percent_cells_are_values=True)
+    assert all(
+        not (PRICE_CELL.match(str(c)) and str(c) in {"$0", "$0.00"})
+        for row in rows
+        for c in row.cells
+    )
