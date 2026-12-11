@@ -33,6 +33,7 @@ from scripts import viztech_day20261207 as day_pack_1207
 from scripts import viztech_day20261208 as day_pack_1208
 from scripts import viztech_day20261209 as day_pack_1209
 from scripts import viztech_day20261210 as day_pack_1210
+from scripts.hogback_book import is_hogback_builder, pdf_build_options as hogback_pdf_options
 from scripts.viztech_book import (
     merge_builder_files,
     normalize_builder_name,
@@ -138,6 +139,8 @@ def main() -> int:
             day_pdf = day_pack_1207.pdf_build_options(builder_name)
         elif day_pack_1209.is_day_pack_builder(builder_name):
             day_pdf = day_pack_1209.pdf_build_options(builder_name)
+        if is_hogback_builder(builder_name):
+            day_pdf = {**day_pdf, **hogback_pdf_options(builder_name)}
         pages = build_retail_pdf_processed(
             res.rows,
             builder_name=builder_name,

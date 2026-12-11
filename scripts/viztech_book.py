@@ -2783,6 +2783,10 @@ def process_viztech_workbook(
     multiplier: float = MULTIPLIER_DEFAULT,
     builder_name: str | None = None,
 ) -> ViztechBuildResult:
+    from scripts.hogback_book import is_hogback_builder, process_hogback_workbook
+
+    if builder_name and is_hogback_builder(builder_name):
+        return process_hogback_workbook(path, multiplier=multiplier)
     if re.search(r"markup-calculator", path.name, re.I):
         return process_countryside_rustic_workbook(path, multiplier=multiplier)
     sheets = load_workbook_sheets(path)
@@ -2876,6 +2880,12 @@ def merge_builder_files(
     from scripts import viztech_day20261209 as day_pack_1209
     from scripts import viztech_day20261210 as day_pack_1210
 
+    # Hogback reads its visible Pricing sheet in hogback_book. Other builders
+    # never take this branch.
+    from scripts.hogback_book import is_hogback_builder, process_hogback_workbook
+
+    if is_hogback_builder(builder_name) and paths:
+        return process_hogback_workbook(paths[0], multiplier=multiplier)
     if day_pack_1210.is_day_pack_builder(builder_name):
         return day_pack_1210.merge_builder_files(
             paths, builder_name=builder_name, multiplier=multiplier
