@@ -175,9 +175,11 @@ DAY20261210_PDFS = (
 # as of the Viztech day20261202 merge (Nisley Cabinet LLC added upstream of
 # this branch), before Rainbow Bedding existed.
 # Re-pinned when Lamb Woodworking's stored dates moved to the 2027 list.
+# Re-pinned when Smith Brothers' stored dates moved to the Fall 2026 list
+# (price_list_date 2026-09-16, updated 2026-12-11).
 # Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "6a4482fae94db6adaf0ee3db5414236fad5ee3fe34b15b678b82fcfbf89d4d33"
+    "8d22fdc08d7b12ce72add251d554cc4d33a283b843b958f6911bda6c0c34157c"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
@@ -193,8 +195,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when sheets/Lamb_Woodworking.pdf was replaced from the 2027 list,
 # again when that PDF was regenerated (shared option pages, pinned logo name),
 # and again when em dashes and en dashes were removed from its text.
+# Re-pinned when sheets/Smith_Brothers.pdf was replaced with the Fall 2026
+# retail book (Foothills cover only; pricing pages unchanged).
 # Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "dd353c39f3d45aacd01ad08c2a96a76984bfb428383b4a923de711db6de89e6f"
+OTHER_PDFS_SHA256 = "5783855af4f984ba9f7adbcd186777c5012f02d635a92502d1ffbfb1fa1de935"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
