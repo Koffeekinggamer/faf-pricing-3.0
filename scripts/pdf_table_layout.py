@@ -26,7 +26,8 @@ PORTRAIT_USABLE = 7.4 * inch
 LANDSCAPE_USABLE = 10.0 * inch
 # A leading minus is still a price (PonVue discount rows). Without it,
 # the row has no price token and is treated as a repeated header.
-PRICE_RE = re.compile(r"^-?\$[\d,]+$")
+# Optional cents ($0.81) stay prices, so a per-inch row is not a header.
+PRICE_RE = re.compile(r"^-?\$[\d,]+(?:\.\d{2})?$")
 CAT_ROW_RE = re.compile(r"^Cat\.\s*\d", re.I)
 
 FAF_MOSS = colors.HexColor("#454C4B")
@@ -84,6 +85,12 @@ def _prefix_column_count(rows: list[list[str]]) -> int:
     return 1
 
 
+def _column_is_description(rows: list[list[str]], index: int) -> bool:
+    if not rows or len(rows[0]) <= index:
+        return False
+    return "description" in (rows[0][index] or "").strip().lower()
+
+
 def _natural_col_widths(
     rows: list[list[str]], font_name: str, font_size: float
 ) -> list[float]:
@@ -92,16 +99,17 @@ def _natural_col_widths(
     for row in rows:
         for j, cell in enumerate(row):
             text = (cell or "").strip() or " "
-            # Width from first line only so multi-line wood headers don't inflate columns
-            first_line = text.split("\n", 1)[0]
+            # Longest stacked line, so a header word such as "Rough-Sawn"
+            # is not clipped by a column sized to the short first line.
+            lines = [ln for ln in text.split("\n") if ln] or [" "]
             # Match the paragraph: missing glyphs are drawn from DejaVu, not
             # the WinAnsi black-box width.
-            w = pdf_string_width(first_line, font_name, font_size) + 8
+            w = max(pdf_string_width(ln, font_name, font_size) for ln in lines) + 8
             if PRICE_RE.match(text):
                 w = max(w, 0.55 * inch)
             elif j == 0:
                 w = max(w, 0.9 * inch)
-            elif j < 2:
+            elif j < 2 and _column_is_description(rows, j):
                 # Keep "Description" readable (never clip to Descriptio/n)
                 w = max(w, stringWidth("Description", font_name, font_size) + 10)
                 w = max(w, 0.95 * inch)
@@ -417,8 +425,11 @@ def wide_table_flowables(
         flow.append(tbl)
 
     scaled = _scale_widths(widths, usable, floor=0.35 * inch, protect=min(prefix, 2))
-    # Never clip the Description header (Descriptio/n) — measure bold + cell padding
-    if prefix >= 2 and len(scaled) > 1:
+    # Never clip the Description header (Descriptio/n) — measure bold + cell padding.
+    # Only that header. A Width / Length column must not steal space from the
+    # wood-group columns beside it.
+    hdr_i = title_rows if title_rows < len(rows) else 0
+    if prefix >= 2 and len(scaled) > 1 and _column_is_description(rows[hdr_i:], 1):
         desc_min = (
             stringWidth("Description", "Helvetica-Bold", max(font_size, DEFAULT_FONT_PT))
             + 20
@@ -481,6 +492,7 @@ def sku_table_flowables(
     table_buf: list[list[str]],
     *,
     body_style: ParagraphStyle,
+    empty_as_dash: bool = True,
 ) -> list:
     if not table_buf:
         return []
@@ -507,7 +519,7 @@ def sku_table_flowables(
     data = []
     for ri, row in enumerate(table_buf):
         st = header_style if ri == 0 else cell_style
-        data.append([_cell_para(str(c), st) for c in row])
+        data.append([_cell_para(str(c), st, empty_as_dash=empty_as_dash) for c in row])
     tbl = Table(data, colWidths=widths, repeatRows=1)
     tbl.setStyle(_table_style(1, DEFAULT_FONT_PT))
     return [tbl, Spacer(1, 4)]

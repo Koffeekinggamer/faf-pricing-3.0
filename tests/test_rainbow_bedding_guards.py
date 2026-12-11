@@ -33,11 +33,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # a git ref at test time (CI's checkout is shallow/single-ref, so there is
 # no local `origin/main` to diff against).
 SHARED_SCRIPT_SHA256 = {
-    # Re-pinned: body paragraphs pass bold into the shared glyph fallback so a
-    # fraction in a bold style is drawn from DejaVu Sans Bold.
     # Re-pinned for Hogback: optional document_title / invariant kwargs.
     # Defaults stay unset, so other builders keep the previous PDF bytes.
-    "pdf_builder.py": "bc3a28bd72d44a808fc0c189666b958ca537136dfbc9a1e7086df2bba0876fd1",
+    # Re-pinned: body paragraphs pass bold into the shared glyph fallback so a
+    # fraction in a bold style is drawn from DejaVu Sans Bold.
+    # Re-pinned again: SKU tables honor empty_table_cells_as_dash so a color
+    # grid can leave a short last row blank.
+    "pdf_builder.py": "5ae49b5a338ce49262976146e6e065ca69e66eff3458e6a4a5b0752673eb96a8",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
@@ -49,7 +51,9 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-    "pdf_table_layout.py": "ce590630afd4aa5271171e9802d511ac4f3eb068d3386fa9bf8d824f7741693e",
+    # Re-pinned again: cent prices stay prices, a Description minimum applies
+    # only to a Description column, and header width uses the longest stacked line.
+    "pdf_table_layout.py": "98b8c55c676f4e4247feebff4d0e32f1cd17a872032d4b5e4ff4d5fc97214a1a",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of
@@ -181,13 +185,14 @@ DAY20261210_PDFS = (
 # Re-pinned when Lamb Woodworking's stored dates moved to the 2027 list.
 # Re-pinned when Smith Brothers' stored dates moved to the Fall 2026 list
 # (price_list_date 2026-09-16, updated 2026-12-11).
+# Re-pinned when Woodside Woodworks gained price_list_date 2026-03-17.
 # Every other pre-Rainbow entry is still in this hash.
 # Re-pinned when Hogback Design And Finishing price_list_date moved to
 # 2026-04-01. Every other pre-Rainbow entry is still in this hash.
 # Re-pinned when Hogback Design And Finishing updated moved to 2026-12-11.
 # Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "3e8324ac583c34244b23a8cb5d4eb2c89e6664bd119a5d7199351abc8fa9785f"
+    "c15ef89f5e4064ead35681da30a2d694008605770ccbde6979d624bf3c51cb06"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
@@ -200,17 +205,19 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned after Maple Lane Woodshop was regenerated so eighths fractions
 # are drawn from DejaVu instead of a ZapfDingbats box. Later day-pack PDFs
 # stay outside this hash.
+# Re-pinned when sheets/Hogback_Design_And_Finishing.pdf was rebuilt from
+# the visible Pricing sheet, and again when that PDF was regenerated so the
+# page banner reads Updated Dec 11, 2026. Every other pre-Rainbow PDF is
+# still in this hash.
 # Re-pinned when sheets/Lamb_Woodworking.pdf was replaced from the 2027 list,
 # again when that PDF was regenerated (shared option pages, pinned logo name),
 # and again when em dashes and en dashes were removed from its text.
 # Re-pinned when sheets/Smith_Brothers.pdf was replaced with the Fall 2026
 # retail book (Foothills cover only; pricing pages unchanged).
+# Re-pinned when sheets/Woodside_Woodworks.pdf was regenerated as a readable
+# finished-only retail book.
 # Every other pre-Rainbow PDF is still in this hash.
-# Re-pinned when sheets/Hogback_Design_And_Finishing.pdf was rebuilt from
-# the visible Pricing sheet, and again when that PDF was regenerated so the
-# page banner reads Updated Dec 11, 2026. Every other pre-Rainbow PDF is
-# still in this hash.
-OTHER_PDFS_SHA256 = "2befdef54fa068ccb401d277d289ffbcdbe8bceeb5ac815fba4d6ecaeaebece8"
+OTHER_PDFS_SHA256 = "3b40f61a74d3180a4b07204f3c70561502612f6f9efa96a73fda431b3880ecf8"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
