@@ -37,7 +37,9 @@ SHARED_SCRIPT_SHA256 = {
     # fraction in a bold style is drawn from DejaVu Sans Bold.
     # Re-pinned again: SKU tables honor empty_table_cells_as_dash so a color
     # grid can leave a short last row blank.
-    "pdf_builder.py": "5ae49b5a338ce49262976146e6e065ca69e66eff3458e6a4a5b0752673eb96a8",
+    # Re-pinned: Woodside opts into stacked-header widths and percent values.
+    # Both default off, so every other builder's story is unchanged.
+    "pdf_builder.py": "691866bd62179d8a532dbff2ea6e153d9fd3538e3fdba696d8202b6d2a36285a",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
@@ -49,9 +51,9 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-    # Re-pinned again: cent prices stay prices, a Description minimum applies
-    # only to a Description column, and header width uses the longest stacked line.
-    "pdf_table_layout.py": "98b8c55c676f4e4247feebff4d0e32f1cd17a872032d4b5e4ff4d5fc97214a1a",
+    # Re-pinned: Woodside column-width and percent-row switches default off,
+    # and PRICE_RE is whole dollars again. Default layout matches main.
+    "pdf_table_layout.py": "9652bcfdf59a3dc4b76d365b0d135c8df8c456f71c853d55f0405ab48fe2c03c",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of
@@ -203,9 +205,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when sheets/Smith_Brothers.pdf was replaced with the Fall 2026
 # retail book (Foothills cover only; pricing pages unchanged).
 # Re-pinned when sheets/Woodside_Woodworks.pdf was regenerated as a readable
-# finished-only retail book.
+# finished-only retail book, and again when the custom-size add prints as a
+# percentage (30% / 20% / 15%) instead of a per-inch dollar rate.
 # Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "3b40f61a74d3180a4b07204f3c70561502612f6f9efa96a73fda431b3880ecf8"
+OTHER_PDFS_SHA256 = "e4051fa8e2e45485a0754fb9b1ec41c393e833974ca0d0540fe28675ddb2d83d"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():

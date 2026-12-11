@@ -113,6 +113,9 @@ def build_retail_pdf_processed(
     compact_first_page: bool = False,
     trailing_spacer: bool = True,
     fresh_narrow_page: bool = True,
+    size_by_longest_line: bool = False,
+    description_min_only: bool = False,
+    percent_cells_are_values: bool = False,
 ) -> int:
     assert_no_approx(builder_name, updated)
     processed = collapse_blank_rows(processed)
@@ -202,6 +205,8 @@ def build_retail_pdf_processed(
             table_buf,
             body_style=body,
             empty_as_dash=empty_table_cells_as_dash,
+            size_by_longest_line=size_by_longest_line,
+            description_min_only=description_min_only,
         )
         lead = [_p(t, title_style) for t in titles] + [
             _p(s, section_style) for s in sections
@@ -238,6 +243,9 @@ def build_retail_pdf_processed(
             lock_landscape=all_landscape,
             empty_as_dash=empty_table_cells_as_dash,
             trailing_spacer=trailing_spacer,
+            size_by_longest_line=size_by_longest_line,
+            description_min_only=description_min_only,
+            percent_cells_are_values=percent_cells_are_values,
         )
         lead = [_p(t, title_style) for t in titles]
         for s in sections[:-1]:
@@ -358,7 +366,9 @@ def build_retail_pdf_processed(
         if pr.kind == RowKind.WIDE:
             flush_sku_table()
             cells = [str(c) for c in pr.cells]
-            if should_flush_wide_block(wide_buf, cells):
+            if should_flush_wide_block(
+                wide_buf, cells, percent_cells_are_values=percent_cells_are_values
+            ):
                 flush_wide_block()
             wide_buf.append(cells)
             continue

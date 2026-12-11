@@ -3,8 +3,8 @@
 Reads .xlsx (openpyxl) and legacy .xls (xlrd), including a zip that contains
 either. Unfinished wholesale columns, hidden columns, and the hidden mirror
 from column AA onward are never printed. Finished prices are
-``ceil(wholesale × multiplier)`` in Decimal whole dollars. Per-inch rates
-ceil to the cent.
+``ceil(wholesale × multiplier)`` in Decimal whole dollars. The custom-size
+table is a percentage add (``0.3`` prints as ``30%``), not a per-inch rate.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from typing import Any
 from scripts.dealer_book import ProcessedRow, RowKind, collapse_blank_rows
 from scripts.price_list_date import parse_price_list_phrase
 from scripts.pricing_lib import retail_whole_dollar
-from scripts.retail_text import sanitize_retail_text
+from scripts.retail_text import excel_percent_to_display, sanitize_retail_text
 
 BUILDER = "Woodside Woodworks"
 DOC_TITLE = "Woodside Woodworks Retail Price List"
@@ -168,6 +168,12 @@ def write_woodside_retail_pdf(
             output_path=output_path,
             empty_table_cells_as_dash=False,
             trailing_spacer=False,
+            # These three switches are off for every other builder. They keep
+            # Woodside's stacked wood headers from clipping, and they keep a
+            # percentage row in the same table as its header.
+            size_by_longest_line=True,
+            description_min_only=True,
+            percent_cells_are_values=True,
         )
     finally:
         pdf_builder.LOGO_PATH = prev_logo
@@ -412,6 +418,14 @@ def _whole_retail(value: Any, multiplier: float) -> str:
     if num is None:
         return ""
     return f"${retail_whole_dollar(num, multiplier):,}"
+
+
+def _percent_add(value: Any) -> str:
+    """Excel percent fraction (0.3) as ``30%``. The multiplier does not apply."""
+    num = _number(value)
+    if num is None:
+        return ""
+    return excel_percent_to_display(num)
 
 
 def _cent_retail(value: Any, multiplier: float) -> str:
@@ -1022,6 +1036,7 @@ def _paragraphs_to_rows(
 
 
 def _custom_size(rows: list[list[Any]], multiplier: float) -> list[ProcessedRow]:
+    del multiplier  # K61:O61 are percentages, not dollar rates
     out: list[ProcessedRow] = [ProcessedRow(RowKind.SUBHEAD, ["Custom sizes"])]
     woods: list[str] | None = None
     wood_cols: list[int] | None = None
@@ -1035,21 +1050,25 @@ def _custom_size(rows: list[list[Any]], multiplier: float) -> list[ProcessedRow]
             for j in range(10, min(len(row), 19))
             if (_number(_at(row, j)) or 0) < 2 and _is_number(_at(row, j))
         ]
-        if len(rate_cols) >= 3 and all(
+        is_rate = len(rate_cols) >= 3 and all(
             (_number(_at(row, j)) or 0) < 2 for j in rate_cols
-        ):
+        )
+        if is_rate:
             rate_row = row
             if wood_cols is None:
                 wood_cols = rate_cols
-            continue
-        headerish = [
-            j
-            for j in range(10, min(len(row), 19))
-            if _text_at(row, j) and not _is_number(_at(row, j)) and len(_text_at(row, j)) > 3
-        ]
-        if len(headerish) >= 3 and woods is None:
-            woods = [_scrub(_text_at(row, j)) or "Wood" for j in headerish]
-            wood_cols = headerish
+        else:
+            headerish = [
+                j
+                for j in range(10, min(len(row), 19))
+                if _text_at(row, j)
+                and not _is_number(_at(row, j))
+                and len(_text_at(row, j)) > 3
+            ]
+            if len(headerish) >= 3 and woods is None:
+                woods = [_scrub(_text_at(row, j)) or "Wood" for j in headerish]
+                wood_cols = headerish
+        # The rate row also carries an instruction in column B. Keep it.
         for idx in (0, 1, 4):
             raw = _text_at(row, idx)
             if not raw or "$" in raw:
@@ -1062,9 +1081,9 @@ def _custom_size(rows: list[list[Any]], multiplier: float) -> list[ProcessedRow]
             seen.add(cleaned.casefold())
             out.append(ProcessedRow(RowKind.PROSE, [cleaned]))
     if woods and wood_cols and rate_row is not None:
-        header = ["Per inch", *woods[: len(wood_cols)]]
-        values = ["Add"]
-        values.extend(_cent_retail(_at(rate_row, j), multiplier) for j in wood_cols)
+        header = ["Add for custom size", *woods[: len(wood_cols)]]
+        values = [""]
+        values.extend(_percent_add(_at(rate_row, j)) for j in wood_cols)
         out.append(ProcessedRow(RowKind.WIDE, header))
         out.append(ProcessedRow(RowKind.WIDE, values))
     return out
