@@ -179,10 +179,24 @@ def uses_compact_first_page(builder_name: str) -> bool:
 
 
 def pdf_build_options(builder_name: str) -> dict:
-    """Empty price cells stay blank. The shared table would paint an em dash."""
+    """Empty price cells stay blank. The shared table would paint an em dash.
+
+    Cent prices and grouped stone headings stay off unless this builder's
+    sheet needs them. Every other builder keeps the shared layout.
+    """
     if not is_day_pack_builder(builder_name):
         return {}
-    return {"empty_table_cells_as_dash": False}
+    options: dict = {"empty_table_cells_as_dash": False}
+    key = normalize_builder_name(builder_name).casefold()
+    if key == "true wood furniture":
+        # Per-inch rates are cents. Without this they read as a new header.
+        options["match_cent_prices"] = True
+    elif key == "trusty wood":
+        # "Caledonia (leathered and polished)" stays one heading, and a
+        # stacked name such as "WHITE GALAXY POLISHED" is wide enough to draw.
+        options["keep_grouped_headers"] = True
+        options["fit_stacked_header_words"] = True
+    return options
 
 
 def retail_from_amount(amount: Decimal | int | float | str, multiplier: float) -> int:
@@ -316,6 +330,20 @@ def _real_street(text: str) -> bool:
     return True
 
 
+_HEIGHT_ADD_RE = re.compile(
+    r'^(?:for\s+)?(\d+)"\s+height\s+add\s+(\$[\d,]+)$',
+    re.I,
+)
+
+
+def _canonical_height_add(text: str) -> str:
+    """Match the Farmhouse line to the other ``For 36" Height Add`` notes."""
+    match = _HEIGHT_ADD_RE.match((text or "").strip())
+    if not match:
+        return text
+    return f'For {match.group(1)}" Height Add {match.group(2)}'
+
+
 def customer_text(text: str, multiplier: float) -> str:
     """Retail wording. Drops dealer, contact, and process language."""
     if not text or not str(text).strip():
@@ -407,6 +435,7 @@ def customer_text(text: str, multiplier: float) -> str:
     # added because the note says "only". The amount itself has no cents.
     cleaned = re.sub(r"(\$\d[\d,]*)\.(?!\d)", r"\1", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/")
+    cleaned = _canonical_height_add(cleaned)
     if leading_less and cleaned.startswith("$"):
         cleaned = f"-{cleaned}"
     if not cleaned:

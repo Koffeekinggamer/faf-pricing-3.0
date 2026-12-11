@@ -35,7 +35,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SHARED_SCRIPT_SHA256 = {
     # Re-pinned: body paragraphs pass bold into the shared glyph fallback so a
     # fraction in a bold style is drawn from DejaVu Sans Bold.
-    "pdf_builder.py": "a49a6234bf177e4da03da425584f07b993df369a4c9b56f42ce4e11ff3807006",
+    # Re-pinned for day20261211: build_retail_pdf_processed forwards the
+    # opt-in table flags. Defaults leave every other builder unchanged.
+    "pdf_builder.py": "557dd201339e14e1a72f00e546f6bcb9ba97dcab6ae90d1d9b8fda8f43e16838",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
@@ -47,10 +49,9 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-    # Re-pinned for day20261211: a cent amount is still a price, so a
-    # per-inch rate stays in its price column, and a parenthetical or
-    # comma-list heading wraps as one label.
-    "pdf_table_layout.py": "b1fd206d30d8ccca9e57b7da529eae5bd01947300b52ec2fdf4572b52eb7a86f",
+    # Re-pinned for day20261211: cent prices and grouped headings are
+    # opt-in and default off, so a rebuild of an older builder matches main.
+    "pdf_table_layout.py": "d767ce2d8b912339186fd7ddf1017b7c51bf8deca03199952da9e7b46d221860",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of

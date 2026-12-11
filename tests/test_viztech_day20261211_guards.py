@@ -71,6 +71,20 @@ PACK_FILES = {
     "TrueHaven Outdoors LLC": ("truehaven-outdoors__THO_2026_Pricelist_1026.xlsx",),
     "Trusty Wood": ("trusty-wood__TWB_2026_Pricelist_0426.xlsx",),
 }
+_PDF_BUILD_OPTIONS = {
+    "Troyer Design Company": {"empty_table_cells_as_dash": False},
+    "Troyer Ridge Furniture": {"empty_table_cells_as_dash": False},
+    "True Wood Furniture": {
+        "empty_table_cells_as_dash": False,
+        "match_cent_prices": True,
+    },
+    "TrueHaven Outdoors LLC": {"empty_table_cells_as_dash": False},
+    "Trusty Wood": {
+        "empty_table_cells_as_dash": False,
+        "keep_grouped_headers": True,
+        "fit_stacked_header_words": True,
+    },
+}
 PACK_ITEMS = {
     "Troyer Design Company": 1902,
     "Troyer Ridge Furniture": 811,
@@ -165,7 +179,7 @@ def test_day_profile_names_are_exact():
         assert is_day_pack_builder("@" + name)
         assert not uses_compact_first_page(name)
         assert normalize_builder_name("@" + name) == name
-        assert pdf_build_options(name) == {"empty_table_cells_as_dash": False}
+        assert pdf_build_options(name) == _PDF_BUILD_OPTIONS[name]
     assert not is_day_pack_builder("J. Troyer and Co.")
     assert not is_day_pack_builder("Sunrise Cabinets")
     assert not is_day_pack_builder("Troy Acres")
@@ -186,6 +200,8 @@ def test_customer_text_drops_contact_and_renders_tilde_as_slash():
     assert customer_text("15% less for unfinished sample", 2.7) == ""
     assert customer_text("See front cover for a sample", 2.7) == ""
     assert customer_text("Cslifornia Twin", 2.7) == "California Twin"
+    assert customer_text('36" height add 75.00', 2.7) == 'For 36" Height Add $203'
+    assert customer_text('For 36" Height Add $120', 2.7) == 'For 36" Height Add $324'
     assert "catalog" not in customer_text("See Catalog sample", 2.7).casefold()
     only = customer_text("Sample only: $6.13", 2.7)
     assert only == "Sample only: $17"
