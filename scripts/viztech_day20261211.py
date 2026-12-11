@@ -856,6 +856,20 @@ def _style_from_header(block: list[list], style: str, kind: str) -> tuple[str, s
     return style, kind
 
 
+def _grid_note(text: str) -> bool:
+    """A spec note that carries a price. A height add may omit the dollar sign."""
+    raw = _as_text(text)
+    if not raw:
+        return False
+    if raw.startswith("*") or "%" in raw or "$" in raw:
+        return True
+    return bool(
+        re.search(r"\bheight\b", raw, re.I)
+        and re.search(r"\badd\b", raw, re.I)
+        and re.search(r"\d+\.\d{2}\b", raw)
+    )
+
+
 def _continues_header(row: list) -> bool:
     """A species or subtype row still belongs to the header above it."""
     if any(_positive(_at(row, col)) for col in range(2, 8)):
@@ -920,7 +934,7 @@ def _parse_troyer_design_grid(rows: list[list], table: _Table) -> None:
                             section = title
                             table.set_section(title)
             note = _as_text(_at(row, 11))
-            if note and (note.startswith("*") or "%" in note or "$" in note):
+            if _grid_note(note):
                 table.note(note)
             continue
         side = _flat(_at(row, 0))
@@ -941,7 +955,7 @@ def _parse_troyer_design_grid(rows: list[list], table: _Table) -> None:
                 continue
             bits.append(extra)
         spec = _as_text(_at(row, 11))
-        if spec and (spec.startswith("*") or "%" in spec or "$" in spec):
+        if _grid_note(spec):
             table.note(spec)
         desc = customer_text(", ".join(bit for bit in bits if bit), 1.0)
         shown = [label for label in labels if label]
@@ -1158,6 +1172,14 @@ def _parse_ridge_sheet(ws_f, ws_v, table: _Table) -> None:
             cells.extend(_price_text(amount, table.multiplier) if amount is not None else "" for amount in amounts)
             table.add(cells)
             continue
+        # An option price can sit beside the size, including a hidden backing column.
+        for col in range(1, max_c + 1):
+            extra = _as_text(ws_f.cell(row, col).value)
+            if not extra or extra.startswith("=") or "$" not in extra:
+                continue
+            if re.search(r"\bunfinished\b|\bdeduct\b", extra, re.I):
+                continue
+            table.note(extra)
         if left and _DIM_RE.search(left) and not side:
             table.append_desc(left)
             continue
@@ -1786,9 +1808,117 @@ def _parse_trusty_sheet(ws_f, ws_v, table: _Table) -> None:
             cells.extend(_price_text(amount, table.multiplier) if amount is not None else "" for amount in amounts)
             table.add(cells)
             continue
-        if item and not desc_bits and len(item) <= 40 and not _DIM_RE.search(item):
-            if _letters(item) not in {"item", "size", "descriptions"}:
+        plain = [bit for bit in ([item] if item and not item.startswith("=") else []) if not bit.startswith("=")]
+        plain.extend(bit for bit in desc_bits if not bit.startswith("="))
+        joined = " ".join(plain)
+        if "$" in joined:
+            # Door-style adds live in the description, not a wood column.
+            table.note(joined)
+            continue
+        noted_formula = False
+        for col in desc_cols:
+            if col in price_cols or col == item_col:
+                continue
+            amount = _trusty_amount(ws_f, ws_v, row, col)
+            if amount is None or not item:
+                continue
+            # The description column stores the wholesale amount. Note it once.
+            table.note(f"{item} ${format(amount.normalize(), 'f')}")
+            noted_formula = True
+            break
+        if noted_formula:
+            continue
+        if item and not desc_bits and not _DIM_RE.search(item):
+            if _letters(item) in {"item", "size", "descriptions"}:
+                continue
+            if re.search(r"standard pricing|unfinished", item, re.I):
+                continue
+            if len(item) <= 80:
                 table.note(item)
+
+
+def _parse_trusty_countertops(ws_f, ws_v, table: _Table) -> None:
+    """Each stone family is its own table. One shared header mislabels the prices."""
+    hidden = _hidden_indexes(ws_f)
+    price_cols = _trusty_price_cols(ws_f, hidden)
+    if not price_cols:
+        return
+    max_r = ws_f.max_row or 1
+    max_c = min(ws_f.max_column or 1, 16)
+    runs: list[list[tuple[int, list]]] = []
+    run: list[tuple[int, list]] = []
+    for row in range(1, max_r + 1):
+        amounts = [_trusty_amount(ws_f, ws_v, row, col) for col in price_cols]
+        if any(amount is not None for amount in amounts):
+            run.append((row, amounts))
+        elif run:
+            runs.append(run)
+            run = []
+    if run:
+        runs.append(run)
+    table.set_section(re.sub(r"\s+", " ", ws_f.title).strip())
+    priced_rows = {row for group in runs for row, _amounts in group}
+    for group in runs:
+        first = group[0][0]
+        header_row = first - 1
+        for look in range(first - 1, max(0, first - 4), -1):
+            if any(_as_text(ws_f.cell(look, col).value) for col in price_cols):
+                header_row = look
+                break
+        active = [
+            index
+            for index in range(len(price_cols))
+            if any(amounts[index] is not None for _row, amounts in group)
+        ]
+        labels = []
+        for index in active:
+            text = _as_text(ws_f.cell(header_row, price_cols[index]).value)
+            labels.append(text or "Price")
+        title = ""
+        for look in range(header_row - 1, 0, -1):
+            text = _as_text(ws_f.cell(look, 2).value)
+            if text and re.search(r"countertop", text, re.I):
+                title = text
+                break
+        if title:
+            table.set_section(title)
+        table.set_header(["Item", "Description", *labels])
+        for row, amounts in group:
+            item = _code_text(ws_f.cell(row, 2).value)
+            cells = [item, ""]
+            cells.extend(
+                _price_text(amounts[index], table.multiplier) if amounts[index] is not None else ""
+                for index in active
+            )
+            table.add(cells)
+    for row in range(1, max_r + 1):
+        for col in range(1, max_c + 1):
+            if (col - 1) in hidden or col in price_cols:
+                continue
+            text = _as_text(ws_f.cell(row, col).value)
+            if not text or text.startswith("=") or "$" not in text:
+                continue
+            previous = _as_text(ws_f.cell(row - 1, col).value) if row > 1 else ""
+            if (
+                previous
+                and "$" not in previous
+                and not previous.startswith("=")
+                and len(previous) <= 48
+                and not re.search(r"countertop", previous, re.I)
+                and not re.fullmatch(r"\d+\s*\"?", previous.strip())
+            ):
+                text = f"{previous} {text}"
+            table.note(text)
+        if row in priced_rows:
+            continue
+        for col in range(1, max_c + 1):
+            if (col - 1) in hidden or col in price_cols:
+                continue
+            text = _as_text(ws_f.cell(row, col).value)
+            if not text or text.startswith("=") or "$" in text:
+                continue
+            if len(text) > 24 and not re.search(r"countertop", text, re.I):
+                table.note(text)
 
 
 def _parse_trusty(path: Path, multiplier: float) -> list[ProcessedRow]:
@@ -1803,6 +1933,9 @@ def _parse_trusty(path: Path, multiplier: float) -> list[ProcessedRow]:
             token = _letters(name)
             if token in {"readfirst", "frontcover", "vanityindex"}:
                 # The front cover is an index of catalog page numbers.
+                continue
+            if token == "countertops":
+                _parse_trusty_countertops(ws, values[name], table)
                 continue
             _parse_trusty_sheet(ws, values[name], table)
     finally:

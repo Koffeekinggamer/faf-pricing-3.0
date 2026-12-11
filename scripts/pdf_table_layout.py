@@ -24,9 +24,9 @@ MIN_FONT_PT = 7.0
 DEFAULT_FONT_PT = 8.0
 PORTRAIT_USABLE = 7.4 * inch
 LANDSCAPE_USABLE = 10.0 * inch
-# A leading minus is still a price (PonVue discount rows). Without it,
-# the row has no price token and is treated as a repeated header.
-PRICE_RE = re.compile(r"^-?\$[\d,]+$")
+# A leading minus is still a price (PonVue discount rows). A per-inch
+# rate keeps cents. Without either token, the row is treated as a header.
+PRICE_RE = re.compile(r"^-?\$[\d,]+(?:\.\d{1,2})?$")
 CAT_ROW_RE = re.compile(r"^Cat\.\s*\d", re.I)
 
 FAF_MOSS = colors.HexColor("#454C4B")
@@ -172,7 +172,14 @@ def _stack_multiword_wood_header(cell: str) -> str:
     t = (cell or "").strip()
     if not t or "\n" in t or " " not in t:
         return t
-    if t.lower() in _PREFIX_HEADER_LABELS or "/" in t:
+    # A comma list or a parenthetical grade is one heading. One word per
+    # line hides a stone name such as "Caledonia (leathered and polished)".
+    if (
+        t.lower() in _PREFIX_HEADER_LABELS
+        or "/" in t
+        or t.count(",") >= 2
+        or "(" in t
+    ):
         return t
     return "\n".join(t.split())
 

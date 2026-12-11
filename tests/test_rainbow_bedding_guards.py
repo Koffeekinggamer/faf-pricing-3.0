@@ -47,7 +47,10 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-    "pdf_table_layout.py": "ce590630afd4aa5271171e9802d511ac4f3eb068d3386fa9bf8d824f7741693e",
+    # Re-pinned for day20261211: a cent amount is still a price, so a
+    # per-inch rate stays in its price column, and a parenthetical or
+    # comma-list heading wraps as one label.
+    "pdf_table_layout.py": "b1fd206d30d8ccca9e57b7da529eae5bd01947300b52ec2fdf4572b52eb7a86f",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of
