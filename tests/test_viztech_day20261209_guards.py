@@ -41,10 +41,11 @@ _COST_ALLOW = (SUNRISE_OF_FINISHING_COST, SUNRISE_FINISH_HEADER)
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
-# Re-pinned for the Hogback Pricing-sheet dispatch hook only.
-VIZTECH_BOOK_SHA256 = "af820fe75c66f9020076042cee0d030ab96449437388c821182a9ef2930892e2"
+# Re-pinned for the Hogback Pricing-sheet dispatch hook, then the
+# day20261211 dispatch hook only.
+VIZTECH_BOOK_SHA256 = "247aa265df91f1c9229e673ab7cfd9084f8e0fcf9056facdf19d8d32d6d64907"
 # Re-pinned for the day20261209 blank price-cell hook, then the day20261210 dispatch hook.
-IMPORT_VIZTECH_BATCH_SHA256 = "c2fb95bf7ebb2bd45a51253227c212993354c1eb1af0ab81493905b7ac4de708"
+IMPORT_VIZTECH_BATCH_SHA256 = "83060f5330770434a9410416315461414a5d2f6653ae4ca51e5b0a3b5c091efb"
 
 # Look-alike amounts. None of these are vendor cells.
 A = Decimal("41.27")
