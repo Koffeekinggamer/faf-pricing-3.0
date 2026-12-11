@@ -36,8 +36,8 @@ from scripts.viztech_day20261210 import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
-VIZTECH_BOOK_SHA256 = "4c4b9a908c9ee92a5790dbab9c8d4f500108cb460ac7c2c84827595880021e1f"
-IMPORT_VIZTECH_BATCH_SHA256 = "8f1a41c6815d42de9c7e24e2e05136ed73ce26da3a29f3afbd1dfe39bc85be6b"
+VIZTECH_BOOK_SHA256 = "6b0ef0c95e58db134fd862dc0385814a0e5a779dc62ff7b9d8eee26fd1235c0b"
+IMPORT_VIZTECH_BATCH_SHA256 = "87c6cf7204f5b0cbdcc209ce3a9b9f280e7b0f084cff059665d86d589133d9e5"
 
 # Look-alike amounts. None of these are vendor cells.
 A = Decimal("41.27")
@@ -339,6 +339,29 @@ def test_superior_publishes_finished_not_the_retail_column(tmp_path):
     assert "net 30" not in blob.casefold()
     assert "#VALUE!" not in blob
     assert "unfinished" not in blob.casefold()
+
+
+def test_superior_tilde_between_options_is_a_slash(tmp_path):
+    """A tilde in an option pair must not read as an estimate."""
+    wb = Workbook()
+    sheet = wb.active
+    sheet.title = "Price List"
+    sheet["A2"] = "Sample wholesale list"
+    sheet["A22"] = "ITEM #"
+    sheet["B22"] = "DESCRIPTION"
+    sheet["C22"] = "WOOD SPECIES"
+    sheet["D22"] = "UNFINISHED"
+    sheet["E22"] = "FINISHED"
+    sheet["A23"] = "S-2"
+    sheet["B23"] = f"-${H}~Sample+${E}"
+    sheet["C23"] = "Sample Oak"
+    sheet["E23"] = float(A)
+    path = _save(wb, tmp_path / "SWC_tilde.xlsx")
+    result = merge_builder_files([path], builder_name="Superior Woodcrafts", multiplier=2.7)
+    row = next(item for item in _wide(result.rows) if item.cells[0] == "S-2")
+    assert "~" not in row.cells[1]
+    assert row.cells[1] == f"-{_money(H)}/Sample+{_money(E)}"
+    assert row.cells[3] == _money(A)
 
 
 def test_th_finished_source_and_cross_wood_cache(tmp_path):
