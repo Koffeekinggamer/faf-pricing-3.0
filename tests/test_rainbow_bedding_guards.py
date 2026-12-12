@@ -35,7 +35,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SHARED_SCRIPT_SHA256 = {
     # Re-pinned: body paragraphs pass bold into the shared glyph fallback so a
     # fraction in a bold style is drawn from DejaVu Sans Bold.
-    "pdf_builder.py": "a49a6234bf177e4da03da425584f07b993df369a4c9b56f42ce4e11ff3807006",
+    # Re-pinned again: SKU tables honor empty_table_cells_as_dash so a color
+    # grid can leave a short last row blank.
+    # Re-pinned: Woodside opts into stacked-header widths and percent values.
+    # Both default off, so every other builder's story is unchanged.
+    "pdf_builder.py": "691866bd62179d8a532dbff2ea6e153d9fd3538e3fdba696d8202b6d2a36285a",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
@@ -47,7 +51,9 @@ SHARED_SCRIPT_SHA256 = {
     # a price, so a discount row stays in its price column.
     # Re-pinned: column widths use the embedded fallback face for glyphs
     # Helvetica cannot draw, so those cells are not measured as a black box.
-    "pdf_table_layout.py": "ce590630afd4aa5271171e9802d511ac4f3eb068d3386fa9bf8d824f7741693e",
+    # Re-pinned: Woodside column-width and percent-row switches default off,
+    # and PRICE_RE is whole dollars again. Default layout matches main.
+    "pdf_table_layout.py": "9652bcfdf59a3dc4b76d365b0d135c8df8c456f71c853d55f0405ab48fe2c03c",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of
@@ -177,9 +183,10 @@ DAY20261210_PDFS = (
 # Re-pinned when Lamb Woodworking's stored dates moved to the 2027 list.
 # Re-pinned when Smith Brothers' stored dates moved to the Fall 2026 list
 # (price_list_date 2026-09-16, updated 2026-12-11).
+# Re-pinned when Woodside Woodworks gained price_list_date 2026-03-17.
 # Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "8d22fdc08d7b12ce72add251d554cc4d33a283b843b958f6911bda6c0c34157c"
+    "c15ef89f5e4064ead35681da30a2d694008605770ccbde6979d624bf3c51cb06"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
@@ -197,8 +204,12 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # and again when em dashes and en dashes were removed from its text.
 # Re-pinned when sheets/Smith_Brothers.pdf was replaced with the Fall 2026
 # retail book (Foothills cover only; pricing pages unchanged).
+# Re-pinned when sheets/Woodside_Woodworks.pdf was regenerated as a readable
+# finished-only retail book, and again when the custom-size add prints as a
+# percentage (30% / 20% / 15%) instead of a per-inch dollar rate.
+# Re-pinned when pedestal height adds that sit in column N print as retail.
 # Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "5783855af4f984ba9f7adbcd186777c5012f02d635a92502d1ffbfb1fa1de935"
+OTHER_PDFS_SHA256 = "cd2eb958bf084e92d4fc8a4039e698a1b03216bf8a3407724d8f78ba6415e38c"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():

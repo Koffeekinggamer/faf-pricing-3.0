@@ -92,6 +92,7 @@ from scripts.woodside_book import (
     is_woodside_workbook,
     process_woodside_workbook,
     woodside_forbidden_text,
+    write_woodside_retail_pdf,
 )
 from scripts.country_view_oak_book import (
     country_view_oak_forbidden,
@@ -321,7 +322,9 @@ def main() -> int:
         )
         print(f"Wrote {pages}-page retail PDF", file=sys.stderr)
     elif is_woodside_workbook(source):
-        processed = process_woodside_workbook(source, multiplier=multiplier)
+        processed = process_woodside_workbook(
+            source, multiplier=multiplier, catalog_date=incoming_pld
+        )
         bad = woodside_forbidden_text(processed)
         if bad:
             print(
@@ -330,11 +333,11 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        pages = build_retail_pdf_processed(
+        pages = write_woodside_retail_pdf(
             processed,
-            builder_name=builder_name,
+            pdf_path,
             updated=updated,
-            output_path=pdf_path,
+            builder_name=builder_name,
         )
         print(f"Wrote {pages}-page retail PDF", file=sys.stderr)
     elif is_townline_workbook(source):

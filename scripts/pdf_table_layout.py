@@ -27,6 +27,9 @@ LANDSCAPE_USABLE = 10.0 * inch
 # A leading minus is still a price (PonVue discount rows). Without it,
 # the row has no price token and is treated as a repeated header.
 PRICE_RE = re.compile(r"^-?\$[\d,]+$")
+# Opt-in only. A cell that is just "30%" is a value, same as a price, so a
+# custom-size add row is not treated as another header.
+_PERCENT_CELL_RE = re.compile(r"^\d+(?:\.\d+)?%$")
 CAT_ROW_RE = re.compile(r"^Cat\.\s*\d", re.I)
 
 FAF_MOSS = colors.HexColor("#454C4B")
@@ -84,24 +87,45 @@ def _prefix_column_count(rows: list[list[str]]) -> int:
     return 1
 
 
+def _column_is_description(rows: list[list[str]], index: int) -> bool:
+    if not rows or len(rows[0]) <= index:
+        return False
+    return "description" in (rows[0][index] or "").strip().lower()
+
+
 def _natural_col_widths(
-    rows: list[list[str]], font_name: str, font_size: float
+    rows: list[list[str]],
+    font_name: str,
+    font_size: float,
+    *,
+    size_by_longest_line: bool = False,
+    description_min_only: bool = False,
 ) -> list[float]:
     ncol = max(len(r) for r in rows)
     widths = [0.42 * inch] * ncol
     for row in rows:
         for j, cell in enumerate(row):
             text = (cell or "").strip() or " "
-            # Width from first line only so multi-line wood headers don't inflate columns
-            first_line = text.split("\n", 1)[0]
+            if size_by_longest_line:
+                # Longest stacked line, so a header word such as "Rough-Sawn"
+                # is not clipped by a column sized to the short first line.
+                lines = [ln for ln in text.split("\n") if ln] or [" "]
+                measured = max(
+                    pdf_string_width(ln, font_name, font_size) for ln in lines
+                )
+            else:
+                # Width from first line only so multi-line wood headers don't inflate columns
+                measured = pdf_string_width(text.split("\n", 1)[0], font_name, font_size)
             # Match the paragraph: missing glyphs are drawn from DejaVu, not
             # the WinAnsi black-box width.
-            w = pdf_string_width(first_line, font_name, font_size) + 8
+            w = measured + 8
             if PRICE_RE.match(text):
                 w = max(w, 0.55 * inch)
             elif j == 0:
                 w = max(w, 0.9 * inch)
-            elif j < 2:
+            elif j < 2 and (
+                not description_min_only or _column_is_description(rows, j)
+            ):
                 # Keep "Description" readable (never clip to Descriptio/n)
                 w = max(w, stringWidth("Description", font_name, font_size) + 10)
                 w = max(w, 0.95 * inch)
@@ -203,14 +227,19 @@ def _table_style(header_rows: int, font_size: float) -> TableStyle:
     return TableStyle(rules)
 
 
-def _row_looks_like_header(row: list[str]) -> bool:
+def _row_looks_like_header(
+    row: list[str], *, percent_cells_are_values: bool = False
+) -> bool:
     if not row:
         return False
-    prices = sum(
-        1
-        for c in row
-        if PRICE_RE.match((c or "").strip()) or (c or "").strip().casefold() == "quote"
-    )
+
+    def _is_value(cell: str) -> bool:
+        s = (cell or "").strip()
+        if PRICE_RE.match(s) or s.casefold() == "quote":
+            return True
+        return percent_cells_are_values and bool(_PERCENT_CELL_RE.fullmatch(s))
+
+    prices = sum(1 for c in row if _is_value(c))
     nonempty = sum(1 for c in row if (c or "").strip() and not dash_or_empty(c))
     return nonempty >= 3 and prices == 0
 
@@ -280,10 +309,17 @@ def assert_split_headers_unique(
             seen.add(key)
 
 
-def should_flush_wide_block(buf: list[list[str]], new_row: list[str]) -> bool:
+def should_flush_wide_block(
+    buf: list[list[str]],
+    new_row: list[str],
+    *,
+    percent_cells_are_values: bool = False,
+) -> bool:
     if not buf:
         return False
-    if _row_looks_like_header(new_row):
+    if _row_looks_like_header(
+        new_row, percent_cells_are_values=percent_cells_are_values
+    ):
         return True
     if len(buf[-1]) > 1 and CAT_ROW_RE.match((buf[-1][1] or "").strip()):
         if len(new_row) > 1 and CAT_ROW_RE.match((new_row[1] or "").strip()):
@@ -302,6 +338,9 @@ def wide_table_flowables(
     lock_landscape: bool = False,
     empty_as_dash: bool = True,
     trailing_spacer: bool = True,
+    size_by_longest_line: bool = False,
+    description_min_only: bool = False,
+    percent_cells_are_values: bool = False,
 ) -> list:
     rows = prune_empty_columns([[str(c) for c in r] for r in raw_rows])
     rows = [
@@ -312,7 +351,13 @@ def wide_table_flowables(
     if not rows:
         return []
 
-    col_header_rows = 1 if _row_looks_like_header(rows[0]) else 0
+    col_header_rows = (
+        1
+        if _row_looks_like_header(
+            rows[0], percent_cells_are_values=percent_cells_are_values
+        )
+        else 0
+    )
     # Optional collection title row that repeats with column headers on every page
     title_rows = 0
     if section_title and section_title.strip():
@@ -362,7 +407,17 @@ def wide_table_flowables(
 
     # Measure widths from column-header + body (ignore title row)
     measure_rows = rows[title_rows:] if title_rows else rows
-    widths = _natural_col_widths(measure_rows, font_name, font_size)
+
+    def _measure() -> list[float]:
+        return _natural_col_widths(
+            measure_rows,
+            font_name,
+            font_size,
+            size_by_longest_line=size_by_longest_line,
+            description_min_only=description_min_only,
+        )
+
+    widths = _measure()
     total = sum(widths)
     ncol = max(len(r) for r in rows)
     if lock_landscape:
@@ -376,7 +431,7 @@ def wide_table_flowables(
             header_cell_style.leading = font_size + 1.5
             title_cell_style.fontSize = font_size + 1
             title_cell_style.leading = font_size + 2.5
-            widths = _natural_col_widths(measure_rows, font_name, font_size)
+            widths = _measure()
             total = sum(widths)
     else:
         usable = PORTRAIT_USABLE
@@ -391,7 +446,7 @@ def wide_table_flowables(
                 header_cell_style.leading = font_size + 1.5
                 title_cell_style.fontSize = font_size + 1
                 title_cell_style.leading = font_size + 2.5
-                widths = _natural_col_widths(measure_rows, font_name, font_size)
+                widths = _measure()
                 total = sum(widths)
 
     flow: list = []
@@ -417,8 +472,15 @@ def wide_table_flowables(
         flow.append(tbl)
 
     scaled = _scale_widths(widths, usable, floor=0.35 * inch, protect=min(prefix, 2))
-    # Never clip the Description header (Descriptio/n) — measure bold + cell padding
-    if prefix >= 2 and len(scaled) > 1:
+    # Never clip the Description header (Descriptio/n) — measure bold + cell padding.
+    # description_min_only limits that floor to a real Description column, so a
+    # Width / Length column does not steal space from the wood groups beside it.
+    if prefix >= 2 and len(scaled) > 1 and (
+        not description_min_only
+        or _column_is_description(
+            rows[(title_rows if title_rows < len(rows) else 0) :], 1
+        )
+    ):
         desc_min = (
             stringWidth("Description", "Helvetica-Bold", max(font_size, DEFAULT_FONT_PT))
             + 20
@@ -481,6 +543,9 @@ def sku_table_flowables(
     table_buf: list[list[str]],
     *,
     body_style: ParagraphStyle,
+    empty_as_dash: bool = True,
+    size_by_longest_line: bool = False,
+    description_min_only: bool = False,
 ) -> list:
     if not table_buf:
         return []
@@ -488,7 +553,13 @@ def sku_table_flowables(
         widths = [2.35 * inch, 1.15 * inch, 1.0 * inch, 1.0 * inch]
     else:
         widths = _scale_widths(
-            _natural_col_widths(table_buf, "Helvetica", DEFAULT_FONT_PT),
+            _natural_col_widths(
+                table_buf,
+                "Helvetica",
+                DEFAULT_FONT_PT,
+                size_by_longest_line=size_by_longest_line,
+                description_min_only=description_min_only,
+            ),
             PORTRAIT_USABLE,
             floor=0.35 * inch,
         )
@@ -507,7 +578,7 @@ def sku_table_flowables(
     data = []
     for ri, row in enumerate(table_buf):
         st = header_style if ri == 0 else cell_style
-        data.append([_cell_para(str(c), st) for c in row])
+        data.append([_cell_para(str(c), st, empty_as_dash=empty_as_dash) for c in row])
     tbl = Table(data, colWidths=widths, repeatRows=1)
     tbl.setStyle(_table_style(1, DEFAULT_FONT_PT))
     return [tbl, Spacer(1, 4)]
