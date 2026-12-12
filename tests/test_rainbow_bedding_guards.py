@@ -197,8 +197,10 @@ DAY20261210_PDFS = (
 # Re-pinned when Woodside Woodworks updated moved to 2026-12-12.
 # price_list_date stays 2026-03-17. Every other pre-Rainbow entry is still
 # in this hash.
+# Re-pinned when 200 Woodcraft gained price_list_date 2026-04-06 and
+# updated 2026-12-12. Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "9463ead3b01346b1da5cf506f481ea061791b84098093b104c807e7cf324a201"
+    "d5cd050ac58b96a0adccbdb673118165d57d21875a83b7671355426264272ea3"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
@@ -228,7 +230,9 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # reads Updated Dec 12, 2026 and unpriced size rows are not emitted.
 # Hogback and Smith Brothers PDFs are the copies from main.
 # Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "4869a21e599230c41ec49f35f0244994b0989103472f7b276eb92883fc908b6b"
+# Re-pinned when sheets/200_Woodcraft.pdf was rebuilt from the April 6, 2026
+# list. Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "0fa0e2fabf6814db1b7389b1db508eb1f452c464d130ab8e54a567b0faffb972"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
