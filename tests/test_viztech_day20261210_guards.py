@@ -36,9 +36,10 @@ from scripts.viztech_day20261210 import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
-# Re-pinned for the Hogback Pricing-sheet dispatch hook only.
-VIZTECH_BOOK_SHA256 = "af820fe75c66f9020076042cee0d030ab96449437388c821182a9ef2930892e2"
-IMPORT_VIZTECH_BATCH_SHA256 = "c2fb95bf7ebb2bd45a51253227c212993354c1eb1af0ab81493905b7ac4de708"
+# Re-pinned for the Hogback Pricing-sheet dispatch hook, then the
+# day20261211 dispatch hook only.
+VIZTECH_BOOK_SHA256 = "247aa265df91f1c9229e673ab7cfd9084f8e0fcf9056facdf19d8d32d6d64907"
+IMPORT_VIZTECH_BATCH_SHA256 = "83060f5330770434a9410416315461414a5d2f6653ae4ca51e5b0a3b5c091efb"
 
 # Look-alike amounts. None of these are vendor cells.
 A = Decimal("41.27")
@@ -340,6 +341,29 @@ def test_superior_publishes_finished_not_the_retail_column(tmp_path):
     assert "net 30" not in blob.casefold()
     assert "#VALUE!" not in blob
     assert "unfinished" not in blob.casefold()
+
+
+def test_superior_tilde_between_options_is_a_slash(tmp_path):
+    """A tilde in an option pair must not read as an estimate."""
+    wb = Workbook()
+    sheet = wb.active
+    sheet.title = "Price List"
+    sheet["A2"] = "Sample wholesale list"
+    sheet["A22"] = "ITEM #"
+    sheet["B22"] = "DESCRIPTION"
+    sheet["C22"] = "WOOD SPECIES"
+    sheet["D22"] = "UNFINISHED"
+    sheet["E22"] = "FINISHED"
+    sheet["A23"] = "S-2"
+    sheet["B23"] = f"-${H}~Sample+${E}"
+    sheet["C23"] = "Sample Oak"
+    sheet["E23"] = float(A)
+    path = _save(wb, tmp_path / "SWC_tilde.xlsx")
+    result = merge_builder_files([path], builder_name="Superior Woodcrafts", multiplier=2.7)
+    row = next(item for item in _wide(result.rows) if item.cells[0] == "S-2")
+    assert "~" not in row.cells[1]
+    assert row.cells[1] == f"-{_money(H)}/Sample+{_money(E)}"
+    assert row.cells[3] == _money(A)
 
 
 def test_th_finished_source_and_cross_wood_cache(tmp_path):

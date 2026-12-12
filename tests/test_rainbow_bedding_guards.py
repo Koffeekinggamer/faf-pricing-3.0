@@ -43,7 +43,9 @@ SHARED_SCRIPT_SHA256 = {
     # Both default off, so every other builder's story is unchanged.
     # Re-pinned again once Hogback's document_title / invariant kwargs were
     # on main. Those default off too, so other builders keep their PDF bytes.
-    "pdf_builder.py": "09cb83ee873a847af24118cb32b9ea7df0216a5ee404ae9a5fadcb8811726df0",
+    # Re-pinned for day20261211: build_retail_pdf_processed also forwards the
+    # opt-in cent, grouped-header, and stacked-word flags. Defaults stay off.
+    "pdf_builder.py": "368beafa492ffc6f71b0dc7fb057437ad25566e68a43c4f67017ba9f84c88269",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
@@ -57,7 +59,10 @@ SHARED_SCRIPT_SHA256 = {
     # Helvetica cannot draw, so those cells are not measured as a black box.
     # Re-pinned: Woodside column-width and percent-row switches default off,
     # and PRICE_RE is whole dollars again. Default layout matches main.
-    "pdf_table_layout.py": "9652bcfdf59a3dc4b76d365b0d135c8df8c456f71c853d55f0405ab48fe2c03c",
+    # Re-pinned for day20261211: cent prices and grouped headings are
+    # opt-in and default off, so a rebuild of an older builder matches main.
+    # Woodside's percent switch and longest-line widths stay intact.
+    "pdf_table_layout.py": "b030cb3967acdd466bda0bb8b636487bbe11d2227feccc0fc560669c6102a3f1",
     "pricing_lib.py": "efb713ec76faf102e88edbfb2b867f4ddacd3b26c58637a9f051ffd3cd3de454",
     # Updated when main merged the Viztech day20261202 builder (Nisley
     # Cabinet LLC), which legitimately touched viztech_book.py upstream of
@@ -70,7 +75,8 @@ SHARED_SCRIPT_SHA256 = {
     # day20261210 dispatch hooks only.
     # Re-pinned for Hogback: Pricing-sheet dispatch only. Other builders
     # still take the existing Viztech path.
-    "viztech_book.py": "af820fe75c66f9020076042cee0d030ab96449437388c821182a9ef2930892e2",
+    # Re-pinned again for the day20261211 dispatch hook on top of Hogback.
+    "viztech_book.py": "247aa265df91f1c9229e673ab7cfd9084f8e0fcf9056facdf19d8d32d6d64907",
 }
 
 # Builders added after Rainbow Bedding. Stripped alongside Rainbow so the
@@ -181,6 +187,20 @@ DAY20261210_PDFS = (
     "Timberside_Woodworking.pdf",
     "Troy_Acres.pdf",
 )
+DAY20261211_BUILDERS = (
+    "Troyer Design Company",
+    "Troyer Ridge Furniture",
+    "True Wood Furniture",
+    "TrueHaven Outdoors LLC",
+    "Trusty Wood",
+)
+DAY20261211_PDFS = (
+    "Troyer_Design_Company.pdf",
+    "Troyer_Ridge_Furniture.pdf",
+    "True_Wood_Furniture.pdf",
+    "TrueHaven_Outdoors_LLC.pdf",
+    "Trusty_Wood.pdf",
+)
 
 # data/builders.json and data/multipliers.json with the Rainbow Bedding
 # entry removed, re-serialized via the shared save_* helpers — i.e. `main`
@@ -259,6 +279,8 @@ def test_builders_json_adds_only_rainbow_bedding():
         assert names.count(name) == 1
     for name in DAY20261210_BUILDERS:
         assert names.count(name) == 1
+    for name in DAY20261211_BUILDERS:
+        assert names.count(name) == 1
     added = {
         BUILDER_NAME,
         *DAY20261203_BUILDERS,
@@ -269,6 +291,7 @@ def test_builders_json_adds_only_rainbow_bedding():
         *DAY20261208_BUILDERS,
         *DAY20261209_BUILDERS,
         *DAY20261210_BUILDERS,
+        *DAY20261211_BUILDERS,
     }
     without = [b for b in builders if b["name"] not in added]
 
@@ -302,6 +325,8 @@ def test_multipliers_json_adds_only_rainbow_bedding():
         assert multipliers.get(name) == 2.7
     for name in DAY20261210_BUILDERS:
         assert multipliers.get(name) == 2.7
+    for name in DAY20261211_BUILDERS:
+        assert multipliers.get(name) == 2.7
     added = {
         BUILDER_NAME,
         *DAY20261203_BUILDERS,
@@ -312,6 +337,7 @@ def test_multipliers_json_adds_only_rainbow_bedding():
         *DAY20261208_BUILDERS,
         *DAY20261209_BUILDERS,
         *DAY20261210_BUILDERS,
+        *DAY20261211_BUILDERS,
     }
     without = {k: v for k, v in multipliers.items() if k not in added}
 
@@ -348,6 +374,8 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
         assert (sheets_dir / name).is_file(), name
     for name in DAY20261210_PDFS:
         assert (sheets_dir / name).is_file(), name
+    for name in DAY20261211_PDFS:
+        assert (sheets_dir / name).is_file(), name
     excluded = {
         "Rainbow_Bedding.pdf",
         *DAY20261203_PDFS,
@@ -358,6 +386,7 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
         *DAY20261208_PDFS,
         *DAY20261209_PDFS,
         *DAY20261210_PDFS,
+        *DAY20261211_PDFS,
     }
     others = sorted(p for p in sheets_dir.glob("*.pdf") if p.name not in excluded)
     h = hashlib.sha256()
