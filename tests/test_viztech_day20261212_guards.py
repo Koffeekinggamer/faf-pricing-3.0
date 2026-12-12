@@ -70,11 +70,11 @@ PACK_FILES = {
     ],
 }
 ITEM_COUNTS = {
-    "unique-creations__UC_2026_Pricelist_0326.xls": 30,
+    "unique-creations__UC_2026_Pricelist_0326.xls": 29,
     "veraluxe__VF_2026_Bedroom_Pricelist_051126.xlsx": 414,
     "veraluxe__VF_2026_Dining_Pricelist_040126.xlsx": 130,
     "walnut-lane-poly__WLP_2027_Pricelist_1126.xlsx": 176,
-    "wengerd-wood-products__WWP_2026_Pricelist_0426.xlsx": 3549,
+    "wengerd-wood-products__WWP_2026_Pricelist_0426.xlsx": 3550,
     "wengerd-wood-products__WWP_2026_QuickShip_Pricing_0426.xlsx": 29,
 }
 PRICE_LIST_DATES = {
@@ -146,6 +146,19 @@ def test_customer_text_drops_dealer_contact_and_keeps_percents():
     assert "walnut" in kept.casefold()
     assert "unfinished" not in kept.casefold()
     assert customer_text("Fabric Seat & Back , add", 2.7) == "Fabric Seat & Back"
+    assert customer_text("Yardage: 1.75 yds per chair", 2.7) == "Yardage: 1.75 yds per chair"
+    assert customer_text("Enter Mark Up Percentage", 2.7) == ""
+    assert customer_text("Enter $ Amount to add to Mark Up", 2.7) == ""
+    assert customer_text("Please contact us for pricing on all custom products", 2.7) == ""
+    assert customer_text("Please", 2.7) == ""
+    assert (
+        customer_text("Birch Wood Now Available. Ask for availability, Use Brown Maple Prices", 2.7)
+        == "Birch Wood Now Available, Use Brown Maple Prices"
+    )
+    assert (
+        customer_text("Welcome to The _________ (choose last name), add $20", 2.7)
+        == "Welcome to The _________ (choose last name), add $54"
+    )
 
 
 def test_unique_rows_use_the_price_column_not_markup():
@@ -395,6 +408,70 @@ def test_day_pdfs_are_whole_dollars_without_dashes():
         assert cents.search(text) is None
         assert "wholesale" not in text.casefold()
         assert "dealer" not in text.casefold()
+
+
+def _blank_add_deduct_lines(rows) -> list[str]:
+    """An add/deduct line with neither $ nor % lost the amount in the next cell."""
+    blank: list[str] = []
+    for row in rows:
+        text = " ".join(str(cell) for cell in row.cells)
+        if re.search(r"\b(?:add|deduct)\b", text, re.I) and "$" not in text and "%" not in text:
+            blank.append(text)
+    return blank
+
+
+def test_wengerd_add_deduct_lines_keep_a_price_or_percent():
+    root = _pack_or_skip()
+    paths = [root / name for name in PACK_FILES["Wengerd Wood Products"]]
+    result = merge_builder_files(paths, builder_name="Wengerd Wood Products", multiplier=2.7)
+    blank = _blank_add_deduct_lines(result.rows)
+    assert blank == []
+
+
+def test_spotcheck_prices_headers_and_margins():
+    import pdfplumber
+
+    from scripts.pdf_quality_check import find_text_past_right_margin
+
+    wengerd = REPO_ROOT / "sheets" / "Wengerd_Wood_Products.pdf"
+    unique = REPO_ROOT / "sheets" / "Unique_Creations.pdf"
+    walnut = REPO_ROOT / "sheets" / "Walnut_Lane_Poly.pdf"
+    with pdfplumber.open(wengerd) as pdf:
+        wengerd_text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+    side = next(line for line in wengerd_text.splitlines() if "3101" in line)
+    assert "$449" in side and "$476" in side and "$589" in side
+    assert "1.75 yds per chair" in wengerd_text
+    assert "Yardage: $5" not in wengerd_text
+    assert "Enter Mark Up" not in wengerd_text
+    assert "Enter $ Amount" not in wengerd_text
+    assert "Birch Wood Now Available, Use Brown Maple Prices" in wengerd_text
+    assert "C.O.M - Deduct $54" in wengerd_text
+    assert "For Customer Own Material - deduct $27" in wengerd_text
+    # A wrapped description keeps the price on the line above. A line that
+    # stands alone with add/deduct and no amount is the blank-price defect.
+    lines = [line.strip() for line in wengerd_text.splitlines() if line.strip()]
+    for index, line in enumerate(lines):
+        if not re.search(r"\b(?:add|deduct)\b", line, re.I):
+            continue
+        if "$" in line or "%" in line:
+            continue
+        previous = lines[index - 1] if index else ""
+        assert "$" in previous or "%" in previous, line
+
+    with pdfplumber.open(unique) as pdf:
+        unique_text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+    assert not any(re.fullmatch(r"please", line.strip(), re.I) for line in unique_text.splitlines())
+    assert "Welcome to The _________ (choose last name), add $54" in unique_text
+    assert "\u2014" not in unique_text
+
+    with pdfplumber.open(walnut) as pdf:
+        walnut_text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+    assert "STANDARDSTANDARD" not in walnut_text
+    assert "TROPICALTROPICAL" not in walnut_text
+    assert "2 TONE STANDARD" in walnut_text
+
+    for path in (wengerd, unique, walnut):
+        assert find_text_past_right_margin(path) == []
 
 
 def test_committed_pdf_text_matches_parser_regen(tmp_path):

@@ -94,8 +94,17 @@ _MMYY_SUFFIX_RE = re.compile(r"_(\d{2})(\d{2})\.(?:xlsx|xls)$", re.I)
 _DISCLAIMER_RE = re.compile(r"subject\s+to\s+change|without\s+notice", re.I)
 _MEASURE_BEFORE_RE = re.compile(r"[xX×]\s*$")
 _MEASURE_AFTER_RE = re.compile(
-    r"""^\s*(?:["″”']|[WDHLTwdhlt]\b|in(?:ch(?:es)?)?\b|ft\b|mm\b|cm\b)"""
+    r"""^\s*(?:["″”']|[WDHLTwdhlt]\b|in(?:ch(?:es)?)?\b|ft\b|mm\b|cm\b|yds?\b|yards?\b)"""
 )
+_YARDAGE_RE = re.compile(r"\b(?:yardage|yards?|yds?)\b", re.I)
+_MARKUP_LINE_RE = re.compile(r"\bmark[\s-]*up\b", re.I)
+_OPTION_RE = re.compile(r"\b(?:add|deduct)\b", re.I)
+_BARE_OPTION_RE = re.compile(
+    r"^(?:add|deduct)"
+    r"(?:\s+to\s+finished\s+prices?|\s+per\s+(?:leaf|table))?$",
+    re.I,
+)
+_PLAIN_NUM_RE = re.compile(r"^\$?\d+(?:\.\d+)?$")
 _SKU_RE = re.compile(r"^[A-Z]{1,8}(?:-[A-Z0-9]+)*\d[\w./-]*$", re.I)
 _PROCESS_RE = re.compile(
     r"\b(?:cancellations?|lead\s+times?|rush\s+orders?|past\s+due|accounts\s+past)\b",
@@ -161,7 +170,7 @@ def _decimal(value: object) -> Decimal:
     return Decimal(str(value))
 
 
-def _as_text(value: object) -> str:
+def _as_text(value: object, *, keep_breaks: bool = False) -> str:
     if value is None or isinstance(value, bool):
         return ""
     if isinstance(value, (datetime, date)):
@@ -174,7 +183,11 @@ def _as_text(value: object) -> str:
     text = text.replace("\u2019", "'").replace("\u2018", "'")
     text = text.replace("\u201c", '"').replace("\u201d", '"')
     text = text.replace("\u2013", ", ").replace("\u2014", ", ")
-    text = text.replace("\n", " ")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if not keep_breaks:
+        text = text.replace("\n", " ")
+    else:
+        text = re.sub(r"[ \t]*\n[ \t]*", "\n", text)
     return re.sub(r"[ \t]+", " ", text).strip()
 
 
@@ -277,6 +290,8 @@ def customer_text(text: str, multiplier: float) -> str:
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
     if not cleaned:
         return ""
+    if re.search(r"\bplease\s+contact\b", raw, re.I):
+        return ""
     if (
         is_dealer_terms_text(cleaned)
         or is_builder_contact_text(cleaned)
@@ -285,7 +300,7 @@ def customer_text(text: str, multiplier: float) -> str:
         or PHONE_NUMBER_RE.search(cleaned)
         or _real_street(cleaned)
         or re.search(
-            r"\b(?:viztech|password|https?://|www\.|markup|mark-up|portal|website)\b",
+            r"\b(?:viztech|password|https?://|www\.|mark[\s-]*up|portal|website)\b",
             cleaned,
             re.I,
         )
@@ -303,7 +318,18 @@ def customer_text(text: str, multiplier: float) -> str:
     if re.search(r"\b(?:net\s+\d+\b|terms\s+of\s+payment|payment\s+terms)\b", cleaned, re.I):
         return ""
     cleaned = re.sub(r"(?<=net)\s+(?=\d)", ", ", cleaned, flags=re.I)
-    if re.search(r"\b(?:view\s+colors|see\s+their\s+website|ask\s+for\s+availability)\b", cleaned, re.I):
+    cleaned = re.sub(
+        r"(?:\s*[-,]\s*)?\bask\s+for\s+availability\b(?:\s*\([^)]*\))?",
+        "",
+        cleaned,
+        flags=re.I,
+    )
+    cleaned = re.sub(r"^[•·]\s*", "", cleaned)
+    cleaned = re.sub(r"\.\s*,", ",", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-.")
+    if not cleaned:
+        return ""
+    if re.search(r"\b(?:view\s+colors|see\s+their\s+website)\b", cleaned, re.I):
         return ""
     if re.fullmatch(
         r"(?:item\s*#?|description|model|wood(?:\s+species)?|retail(?:\s+price)?|"
@@ -333,8 +359,13 @@ def customer_text(text: str, multiplier: float) -> str:
         return _repl(match)
 
     cleaned = DOLLAR_RE.sub(_repl, cleaned)
-    cleaned = DECIMAL_PRICE_RE.sub(_keep_measurement, cleaned)
+    # Fabric yardage is a quantity. 1.75 yds stays 1.75, never ceil(x * 2.7).
+    if not _YARDAGE_RE.search(cleaned):
+        cleaned = DECIMAL_PRICE_RE.sub(_keep_measurement, cleaned)
+    cleaned = re.sub(r"\s+,", ",", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
+    if re.fullmatch(r"please", cleaned, re.I):
+        return ""
     if TRAILING_ADD_RE.search(cleaned) or re.search(r",\s*add\s*$", cleaned, re.I):
         cleaned = re.sub(r",?\s*\badd\s*$", "", cleaned, flags=re.I).strip(" ,;/-")
     if not cleaned:
@@ -350,6 +381,39 @@ def _priced_cell(cell: str) -> bool:
     if text.endswith("%") and any(ch.isdigit() for ch in text):
         return True
     return bool(re.search(r"\$\s*\d", text))
+
+
+def _wholesale_token(amount: Decimal) -> str:
+    if amount == amount.to_integral_value():
+        return str(int(amount))
+    return format(amount.quantize(Decimal("0.01")), "f")
+
+
+def _plain_amount(text: str) -> Decimal | None:
+    raw = (text or "").replace(",", "").strip()
+    if not _PLAIN_NUM_RE.match(raw):
+        return None
+    if raw.startswith("$"):
+        raw = raw[1:]
+    value = Decimal(raw)
+    if value <= 0:
+        return None
+    return value
+
+
+def _paired_use_price(texts: dict[int, str]) -> str:
+    """Keep a species label on the same line as its 'Use ... Prices' note."""
+    use = ""
+    label = ""
+    for col in sorted(texts):
+        text = texts[col]
+        if re.search(r"\buse\b.+\bprices?\b", text, re.I):
+            use = text
+        elif not label and col <= 2 and text:
+            label = text
+    if use and label:
+        return f"{label}, {use}"
+    return ""
 
 
 def _price_text(amount: Decimal | None, multiplier: float) -> str:
@@ -628,16 +692,107 @@ def _stored_amount(raw: object, cached: object, *, formula_only: bool) -> Decima
 def _stored_text(raw: object, cached: object) -> str:
     if isinstance(raw, str) and raw.startswith("="):
         if isinstance(cached, str):
-            return _flat(cached)
+            return _as_text(cached, keep_breaks=True)
         return ""
     if _is_number(raw):
         return ""
-    return _flat(raw)
+    # Wood headers already wrap in the sheet. Keep those breaks so a short
+    # first word is not what sizes the column.
+    return _as_text(raw, keep_breaks=True)
+
+
+def _header_width(text: str) -> float:
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    return stringWidth(text, "Helvetica", 8)
+
+
+_HEADER_BREAK_WORDS = frozenset({"&", "+", "R."})
+
+
+def _reflow_header_words(words: list[str], cap: float) -> list[str]:
+    lines: list[str] = []
+    buf: list[str] = []
+    for word in words:
+        if buf and word in _HEADER_BREAK_WORDS:
+            lines.append(" ".join(buf))
+            buf = [word]
+            continue
+        trial = " ".join(buf + [word])
+        if buf and _header_width(trial) > cap:
+            lines.append(" ".join(buf))
+            buf = [word]
+        else:
+            buf.append(word)
+    if buf:
+        lines.append(" ".join(buf))
+    return lines
+
+
+def _wrap_header(text: str) -> str:
+    """Break a wood header so the first line is the widest line.
+
+    The shared table sizes a column from its first line only, then stacks
+    every word when the cell has no newline. A short first word (``R.`` or
+    ``2``) lets ``WALNUT`` and ``STANDARD`` paint into the next column or
+    the page margin. Source cells that already wrap stay wrapped.
+    """
+    raw_lines = [line.strip() for line in re.split(r"[\r\n]+", text) if line.strip()]
+    if not raw_lines:
+        return ""
+    lines = [
+        " ".join(word.strip(" ,") for word in line.split() if word.strip(" ,"))
+        for line in raw_lines
+    ]
+    lines = [line for line in lines if line]
+    if not lines:
+        return ""
+    if len(lines) == 1:
+        words = lines[0].split()
+        if len(words) <= 1:
+            return words[0]
+        packed = _reflow_header_words(words, 82)
+        # Pull words onto line 1 until it is at least as wide as every later word.
+        rest = [word for line in packed[1:] for word in line.split()]
+        first = packed[0]
+        while rest and _header_width(first) + 0.5 < max(_header_width(word) for word in rest):
+            if rest[0] in _HEADER_BREAK_WORDS:
+                break
+            first = f"{first} {rest.pop(0)}"
+        lines = [first, *_reflow_header_words(rest, _header_width(first))]
+        if len(lines) == 1 and _header_width(words[0]) + 0.5 < max(
+            _header_width(word) for word in words
+        ):
+            # A non-breaking space keeps the stacker from isolating "R.".
+            # Paragraph escape turns it back into a space after the column is measured.
+            return "\u00a0".join(words)
+        return "\n".join(line for line in lines if line)
+    while len(lines) > 1 and _header_width(lines[0]) + 0.5 < max(
+        _header_width(line) for line in lines[1:]
+    ):
+        nxt = lines[1].split()
+        if not nxt or nxt[0] in _HEADER_BREAK_WORDS:
+            break
+        lines[0] = f"{lines[0]} {nxt[0]}"
+        rest = " ".join(nxt[1:])
+        if rest:
+            lines[1] = rest
+        else:
+            del lines[1]
+    cap = _header_width(lines[0])
+    out = [lines[0]]
+    for line in lines[1:]:
+        if _header_width(line) <= cap + 0.5:
+            out.append(line)
+        else:
+            out.extend(_reflow_header_words(line.split(), cap))
+    return "\n".join(line for line in out if line)
 
 
 def _column_label(text: str) -> str:
-    raw = _flat(text)
-    if not raw or raw.startswith("="):
+    raw = _as_text(text, keep_breaks=True)
+    flat = re.sub(r"\s+", " ", raw).strip(" ,")
+    if not flat or flat.startswith("="):
         return ""
     token = _letters(raw)
     if token in {
@@ -677,9 +832,22 @@ def _column_label(text: str) -> str:
         re.I,
     ):
         return ""
-    raw = re.sub(r"\b(?:wholesale|unfinished|retail|dealers?)\b", "", raw, flags=re.I)
-    raw = re.sub(r"\s+", " ", raw).strip(" ,./-")
-    return raw
+    # A note in a price column is not a wood header. It was replacing the
+    # CONESTOGA columns with one sentence, so 3101-3112 lost their prices.
+    if re.search(r"\b(?:shown\s+with|be\s+sure|specify\s+design)\b", raw, re.I):
+        return ""
+    # "C.O.M - Deduct" is an option, not a wood species.
+    if _OPTION_RE.search(flat):
+        return ""
+    kept: list[str] = []
+    for line in raw.split("\n"):
+        line = re.sub(r"\b(?:wholesale|unfinished|retail|dealers?)\b", "", line, flags=re.I)
+        line = re.sub(r"\s+", " ", line).strip(" ,./-")
+        if line:
+            kept.append(line)
+    if not kept:
+        return ""
+    return _wrap_header("\n".join(kept))
 
 
 def _looks_like_code(text: str) -> bool:
@@ -780,6 +948,7 @@ class _Grid:
         for row in range(1, max_row + 1):
             texts: dict[int, str] = {}
             amounts: dict[int, Decimal] = {}
+            plain: dict[int, Decimal] = {}
             for col in range(1, max_col + 1):
                 if col in hidden:
                     continue
@@ -799,9 +968,23 @@ class _Grid:
                     amounts[col] = amount
                     seen.setdefault(col, []).append(amount)
                     continue
+                # A typed option amount (C.O.M deduct 20) is not a formula.
+                # Keep it only on an add/deduct row so base costs stay hidden.
+                if (
+                    self.formula_only
+                    and _positive(raw)
+                    and not (isinstance(raw, str) and str(raw).startswith("="))
+                ):
+                    plain[col] = _decimal(raw)
+                    continue
                 text = _stored_text(raw, cached)
                 if text:
                     texts[col] = text
+            if plain and any(_OPTION_RE.search(text) for text in texts.values()):
+                if not any(_MARKUP_LINE_RE.search(text) for text in texts.values()):
+                    for col, value in plain.items():
+                        amounts.setdefault(col, value)
+                        seen.setdefault(col, []).append(value)
             parsed.append((texts, amounts))
         # A column whose only numbers are page-index integers is not a price.
         self.amount_cols = {
@@ -855,15 +1038,132 @@ class _Grid:
                     break
             return
         item, amounts = self._split_item(texts, amounts)
+        # An add/deduct amount in the next cell is often outside the finished
+        # wood columns. Price every adjacent figure, not only the one column
+        # the wood header would keep.
+        if self._option_amount_off_price_cols(texts, amounts) and self._emit_option(
+            texts, amounts
+        ):
+            return
         if self._emit(item, texts, amounts):
+            return
+        if self._emit_option(texts, amounts):
             return
         # A category banner can sit in a long description cell (Walnut Lane pages).
         banner = texts.get(2, "") if _letters(texts.get(1, "")) in {"item", "itemno"} else ""
         if banner:
             self.table.heading(banner)
             return
+        paired = _paired_use_price(texts)
+        if paired:
+            self.table.note(paired)
+            return
         for text in texts.values():
             self.table.note(text)
+
+    def _option_amount_off_price_cols(
+        self, texts: dict[int, str], amounts: dict[int, Decimal]
+    ) -> bool:
+        if any(_MARKUP_LINE_RE.search(text) for text in texts.values()):
+            return False
+        if not any(_OPTION_RE.search(text) for text in texts.values()):
+            return False
+        if _looks_like_code(texts.get(1, "")):
+            return False
+        show = set(self._price_cols(amounts))
+        # Two or more finished prices is a catalog row. Acorn's $4 sits in
+        # the unfinished column beside one finished price, so that still
+        # comes through here.
+        if sum(1 for col in amounts if col in show) >= 2:
+            return False
+        if any(col not in show for col in amounts):
+            return True
+        return any(
+            _plain_amount(text) is not None and col not in show for col, text in texts.items()
+        )
+
+    def _emit_option(self, texts: dict[int, str], amounts: dict[int, Decimal]) -> bool:
+        """Price an add/deduct line from the amount in the next source cell.
+
+        The figure is often in the unfinished column beside the phrase, or it
+        is a small integer the product path treats as a page number.
+        """
+        if any(_MARKUP_LINE_RE.search(text) for text in texts.values()):
+            return False
+        if not any(_OPTION_RE.search(text) for text in texts.values()):
+            return False
+        item = texts.get(1, "")
+        if _looks_like_code(item) and sum(1 for col in amounts if col >= 3) >= 2:
+            return False
+        nums = dict(amounts)
+        numeric_cols: set[int] = set()
+        for col, text in texts.items():
+            value = _plain_amount(text)
+            if value is None or col in nums:
+                continue
+            nums[col] = value
+            numeric_cols.add(col)
+        option_cols = [
+            col
+            for col in sorted(texts)
+            if col not in numeric_cols and _OPTION_RE.search(texts[col])
+        ]
+        if not option_cols:
+            return False
+
+        def _next_amount(start: int, stop: int) -> Decimal | None:
+            for col in sorted(nums):
+                if start < col < stop:
+                    return nums[col]
+            return None
+
+        parts: list[str] = []
+        consumed = set(numeric_cols)
+        attached = False
+        for index, col in enumerate(option_cols):
+            stop = option_cols[index + 1] if index + 1 < len(option_cols) else 10**6
+            phrase = texts[col].strip(" .:-")
+            amount = _next_amount(col, stop)
+            bare = bool(_BARE_OPTION_RE.match(phrase)) or _letters(phrase) in {
+                "add",
+                "deduct",
+            }
+            if bare:
+                desc = ""
+                desc_col = None
+                for left in sorted(texts):
+                    if left >= col or left in numeric_cols:
+                        continue
+                    left_text = texts[left]
+                    if _OPTION_RE.search(left_text) or _plain_amount(left_text) is not None:
+                        continue
+                    desc = left_text
+                    desc_col = left
+                if desc:
+                    phrase = f"{desc}, {phrase}"
+                    if desc_col is not None:
+                        consumed.add(desc_col)
+            consumed.add(col)
+            if amount is not None:
+                attached = True
+                if not re.search(r"\$\s*\d", phrase):
+                    phrase = f"{phrase} ${_wholesale_token(amount)}"
+            elif not re.search(r"\$\s*\d|\d+\s*%", phrase):
+                continue
+            parts.append(phrase)
+        if not attached or not parts:
+            return False
+        self.table.note(", ".join(parts))
+        for col in sorted(texts):
+            if col in consumed:
+                continue
+            text = texts[col]
+            if _plain_amount(text) is not None:
+                continue
+            if _letters(text) in {"add", "deduct", "na", "n"}:
+                continue
+            self.table.note(text)
+        return True
 
     def _split_item(
         self, texts: dict[int, str], amounts: dict[int, Decimal]
@@ -1006,6 +1306,14 @@ def _parse_unique_rows(rows: list[list], multiplier: float) -> list[ProcessedRow
         raw = row[price_at] if price_at < len(row) else None
         desc = ", ".join(part for part in (name, dims) if part)
         if _positive(raw):
+            # The welcome line has a price and a blank item code. A priced
+            # row with an item (UC-1) stays in the table.
+            if not str(item).strip():
+                phrase = desc
+                if not re.search(r"\$\s*\d", phrase):
+                    phrase = f"{phrase} ${_wholesale_token(_decimal(raw))}"
+                table.note(phrase)
+                continue
             table.add([item, customer_text(desc, multiplier), _price_text(_decimal(raw), multiplier)])
             continue
         extra = _flat(raw)
