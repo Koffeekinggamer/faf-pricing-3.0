@@ -775,12 +775,18 @@ def _price_tables(
         block = [header_cells]
         for i in group:
             row = data_rows[i]
+            price_cells = [_whole_retail(_at(row, j), multiplier) for j in price_cols]
+            # A size with no finished price is not a retail row. Emitting
+            # "2 Leaf | 60\" | Round" makes the layout treat it as a dark
+            # header with no body (Liam and West Newton pedestal tables).
+            if not any(price_cells):
+                continue
             cells = [
                 labels[i],
                 _fmt_dim(_at(row, 1)),
                 _fmt_dim(_at(row, 2)),
+                *price_cells,
             ]
-            cells.extend(_whole_retail(_at(row, j), multiplier) for j in price_cols)
             cells.extend(_fmt_storage(_at(row, j)) for j in store_cols)
             if any(cells):
                 block.append(cells)

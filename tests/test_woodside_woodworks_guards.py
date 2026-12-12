@@ -121,6 +121,10 @@ def _write_xlsx(path: Path, *, date_mode: str) -> None:
     price["C10"] = 60
     price["D10"] = 17.5
     price["I10"] = 23
+    # No finished price. Must not become a header-only stub table.
+    price["A16"] = "2 Leaf"
+    price["B16"] = '60"'
+    price["C16"] = "Round"
     price["A11"] = "NOTE: use the standard cost \u2014 here"
     price["A12"] = "SECRETWHOLESALE"
     price.row_dimensions[12].hidden = True
@@ -201,7 +205,7 @@ def test_catalog_date_and_multiplier_stay_put():
     builders = load_builders(REPO / "data" / "builders.json")
     woodside = next(b for b in builders if b["name"] == BUILDER)
     assert woodside["price_list_date"] == "2026-03-17"
-    assert woodside["updated"] == "2026-11-12"
+    assert woodside["updated"] == "2026-12-12"
     assert load_multipliers(REPO / "data" / "multipliers.json")[BUILDER] == 2.7
 
 
@@ -259,6 +263,11 @@ def test_synthetic_book_drops_wholesale_and_pairs_options(tmp_path: Path):
     assert ["Solid Top", "42 x", "60", "$52", "", "", ""] in price_rows
     assert ["Solid Top", "48 x", "60", "$57", "2", "0", "4"] in price_rows
     assert ["2 Leaf", "42 x", "60", "$63", "", "", ""] in price_rows
+    assert ["2 Leaf", '60"', "Round", "", ""] not in price_rows
+    assert not any(
+        row[:3] == ["2 Leaf", '60"', "Round"] and not any(str(c).startswith("$") for c in row)
+        for row in price_rows
+    )
     assert all(cell != "2.0 Leaf" and not str(cell).endswith(".0") for row in price_rows for cell in row)
     for row in price_rows:
         for cell in row[4:]:
@@ -397,9 +406,19 @@ def test_shipped_pdf_is_readable_retail():
     import pdfplumber
 
     with pdfplumber.open(PDF) as pdf:
-        assert len(pdf.pages) == 119
+        assert len(pdf.pages) == 101
         text = "\n".join((page.extract_text() or "") for page in pdf.pages)
     assert "Effective March 17, 2026" in text
+    assert "Updated Dec 12, 2026" in text
+    bare_stubs = [
+        re.sub(r"\s+", " ", line).strip()
+        for line in text.splitlines()
+        if re.fullmatch(
+            r'2 Leaf 60["”] Round',
+            re.sub(r"\s+", " ", line).strip(),
+        )
+    ]
+    assert bare_stubs == []
     assert "\u2014" not in text and "\u2013" not in text
     assert "RuleName" not in text and "Roundup" not in text
     assert not FORBIDDEN.search(text)

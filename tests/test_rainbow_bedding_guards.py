@@ -41,7 +41,9 @@ SHARED_SCRIPT_SHA256 = {
     # grid can leave a short last row blank.
     # Re-pinned: Woodside opts into stacked-header widths and percent values.
     # Both default off, so every other builder's story is unchanged.
-    "pdf_builder.py": "691866bd62179d8a532dbff2ea6e153d9fd3538e3fdba696d8202b6d2a36285a",
+    # Re-pinned again once Hogback's document_title / invariant kwargs were
+    # on main. Those default off too, so other builders keep their PDF bytes.
+    "pdf_builder.py": "09cb83ee873a847af24118cb32b9ea7df0216a5ee404ae9a5fadcb8811726df0",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
@@ -192,9 +194,11 @@ DAY20261210_PDFS = (
 # Re-pinned when Hogback Design And Finishing price_list_date moved to
 # 2026-04-01. Every other pre-Rainbow entry is still in this hash.
 # Re-pinned when Hogback Design And Finishing updated moved to 2026-12-11.
-# Every other pre-Rainbow entry is still in this hash.
+# Re-pinned when Woodside Woodworks updated moved to 2026-12-12.
+# price_list_date stays 2026-03-17. Every other pre-Rainbow entry is still
+# in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "c15ef89f5e4064ead35681da30a2d694008605770ccbde6979d624bf3c51cb06"
+    "9463ead3b01346b1da5cf506f481ea061791b84098093b104c807e7cf324a201"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
@@ -220,8 +224,11 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # finished-only retail book, and again when the custom-size add prints as a
 # percentage (30% / 20% / 15%) instead of a per-inch dollar rate.
 # Re-pinned when pedestal height adds that sit in column N print as retail.
+# Re-pinned when sheets/Woodside_Woodworks.pdf was rebuilt so the banner
+# reads Updated Dec 12, 2026 and unpriced size rows are not emitted.
+# Hogback and Smith Brothers PDFs are the copies from main.
 # Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "cd2eb958bf084e92d4fc8a4039e698a1b03216bf8a3407724d8f78ba6415e38c"
+OTHER_PDFS_SHA256 = "4869a21e599230c41ec49f35f0244994b0989103472f7b276eb92883fc908b6b"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
