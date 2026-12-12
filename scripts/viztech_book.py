@@ -2880,11 +2880,16 @@ def merge_builder_files(
     from scripts import viztech_day20261209 as day_pack_1209
     from scripts import viztech_day20261210 as day_pack_1210
     from scripts import viztech_day20261211 as day_pack_1211
+    from scripts import viztech_day20261212 as day_pack_1212
 
     # Hogback reads its visible Pricing sheet in hogback_book. Other builders
     # never take this branch.
     from scripts.hogback_book import is_hogback_builder, process_hogback_workbook
 
+    if day_pack_1212.is_day_pack_builder(builder_name):
+        return day_pack_1212.merge_builder_files(
+            paths, builder_name=builder_name, multiplier=multiplier
+        )
     if day_pack_1211.is_day_pack_builder(builder_name):
         return day_pack_1211.merge_builder_files(
             paths, builder_name=builder_name, multiplier=multiplier

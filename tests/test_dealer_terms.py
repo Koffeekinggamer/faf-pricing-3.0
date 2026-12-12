@@ -29,7 +29,7 @@ def test_phone_label_accepts_hash_or_paren_and_skips_item_codes():
         assert is_builder_contact_text(sample)
         assert is_dealer_terms_text(sample)
         assert "phone" in find_customer_forbidden_in_text(sample)
-    for sample in ("TEL", "–PH", "LE1422PH", "ph", "TEL Telephone"):
+    for sample in ("TEL", "–PH", "LE1422PH", "ph", "TEL Telephone", "PH-2700", "PH-2720CK"):
         assert PHONE_LABEL_RE.search(sample) is None
         assert not is_builder_contact_text(sample)
         assert "phone" not in find_customer_forbidden_in_text(sample)
