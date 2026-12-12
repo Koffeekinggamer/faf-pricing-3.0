@@ -35,7 +35,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SHARED_SCRIPT_SHA256 = {
     # Re-pinned: body paragraphs pass bold into the shared glyph fallback so a
     # fraction in a bold style is drawn from DejaVu Sans Bold.
-    "pdf_builder.py": "a49a6234bf177e4da03da425584f07b993df369a4c9b56f42ce4e11ff3807006",
+    # Re-pinned for Hogback: optional document_title / invariant kwargs.
+    # Defaults stay unset, so other builders keep the previous PDF bytes.
+    "pdf_builder.py": "bc3a28bd72d44a808fc0c189666b958ca537136dfbc9a1e7086df2bba0876fd1",
     "price_list_date.py": "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470",
     "dealer_book.py": "60c3c11c2c999a6e24a5907c35a9fdad03e795a2e1ea70f8ea9e76b471316b00",
     "builders_data.py": "561323cd4477d103d8f60932b3331d002077f030904ffa5882201d42895effa0",
@@ -58,7 +60,9 @@ SHARED_SCRIPT_SHA256 = {
     # Re-pinned again for the day20261206 dispatch hook only.
     # Re-pinned again for the day20261207, day20261208, day20261209, and
     # day20261210 dispatch hooks only.
-    "viztech_book.py": "4c4b9a908c9ee92a5790dbab9c8d4f500108cb460ac7c2c84827595880021e1f",
+    # Re-pinned for Hogback: Pricing-sheet dispatch only. Other builders
+    # still take the existing Viztech path.
+    "viztech_book.py": "af820fe75c66f9020076042cee0d030ab96449437388c821182a9ef2930892e2",
 }
 
 # Builders added after Rainbow Bedding. Stripped alongside Rainbow so the
@@ -178,8 +182,12 @@ DAY20261210_PDFS = (
 # Re-pinned when Smith Brothers' stored dates moved to the Fall 2026 list
 # (price_list_date 2026-09-16, updated 2026-12-11).
 # Every other pre-Rainbow entry is still in this hash.
+# Re-pinned when Hogback Design And Finishing price_list_date moved to
+# 2026-04-01. Every other pre-Rainbow entry is still in this hash.
+# Re-pinned when Hogback Design And Finishing updated moved to 2026-12-11.
+# Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "8d22fdc08d7b12ce72add251d554cc4d33a283b843b958f6911bda6c0c34157c"
+    "3e8324ac583c34244b23a8cb5d4eb2c89e6664bd119a5d7199351abc8fa9785f"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
@@ -198,7 +206,11 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when sheets/Smith_Brothers.pdf was replaced with the Fall 2026
 # retail book (Foothills cover only; pricing pages unchanged).
 # Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "5783855af4f984ba9f7adbcd186777c5012f02d635a92502d1ffbfb1fa1de935"
+# Re-pinned when sheets/Hogback_Design_And_Finishing.pdf was rebuilt from
+# the visible Pricing sheet, and again when that PDF was regenerated so the
+# page banner reads Updated Dec 11, 2026. Every other pre-Rainbow PDF is
+# still in this hash.
+OTHER_PDFS_SHA256 = "2befdef54fa068ccb401d277d289ffbcdbe8bceeb5ac815fba4d6ecaeaebece8"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
