@@ -53,7 +53,6 @@ CALL_FOR_CONTACT_EXEMPT_PDFS = frozenset(
         "Dutch_Creek_Design.pdf",
         "FN_Chairs.pdf",
         "Fighting_Creek_Furniture.pdf",
-        "Five_Star_Tables.pdf",
         "Frog_Pond_Furniture.pdf",
         "Heritage_Wood_Designs.pdf",
         "Indian_Trail_Furniture.pdf",
