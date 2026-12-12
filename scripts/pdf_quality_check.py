@@ -40,7 +40,6 @@ CALL_FOR_CONTACT_EXEMPT_PDFS = frozenset(
         "A_L_Furniture_OH.pdf",
         "Arista_Wood.pdf",
         "Ashery_Oak.pdf",
-        "Barkman_Furniture.pdf",
         "Berlin_Woodworking.pdf",
         "Blu_Furniture.pdf",
         "Brookside_Home_Furnishings.pdf",
