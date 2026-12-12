@@ -9,6 +9,10 @@ the stored amount is the price, and a missing cache is left blank. A vendor
 cache on a same-row formula is that cell's price. When a list is already
 retail, the multiplier is not applied.
 
+Walnut Lane Poly is the exception on the factor: retail is
+ceil(wholesale * Decimal("3.0")), applied once. A caller that still passes
+2.7 does not scale that sheet, and a 2.7 retail is not scaled again.
+
 Basis for this pack:
 - Unique Creations: the visible sheet is the price list. Its markup cell is
   1, so the stored Price column is the list. The hidden copy and the cover
@@ -17,8 +21,10 @@ Basis for this pack:
   own cached formula. A missing cache stays blank. Hidden columns, the
   hidden master, and the index are not published. No retail title.
 - Walnut Lane Poly: the sheet is titled wholesale. The markup cell is 1.
-  Columns C through E are the cached finished prices. The base columns
-  beside them are the same list and are not published again.
+  Columns C through E are the cached finished prices. Retail is
+  ceil(wholesale * Decimal("3.0")), once, for those cells and for inline
+  dollar add-ons. The base columns beside them, and the notes that say
+  those columns calculate C through E, are not published.
 - Wengerd Wood Products: the markup percent and the added amount are both
   0, and the sheets say the figures are finished prices. A column marked
   unfinished is dropped. The hidden base behind a finished formula is not
@@ -78,8 +84,9 @@ BASIS_NOTES = {
     ),
     "Walnut Lane Poly": (
         "Wholesale. The sheet is titled wholesale and the markup cell is "
-        "1. The cached prices in the finished columns are the list. The "
-        "base columns are not published again."
+        "1. Retail is ceil(wholesale * Decimal('3.0')), once. The cached "
+        "prices in the finished columns are the list. The base columns "
+        "and the notes that describe them are not published."
     ),
     "Wengerd Wood Products": (
         "Wholesale. The markup percent and the added amount are 0, and "
@@ -118,6 +125,17 @@ _NOTE_START_RE = re.compile(
 _PAGE_INDEX_MAX = Decimal("40")
 _ONE = Decimal("1")
 _ZERO = Decimal("0")
+# Judson: Walnut Lane Poly retail is this factor, not the 2.7 catalog default.
+WALNUT_LANE_POLY_MULTIPLIER = Decimal("3.0")
+# Spreadsheet instructions for the hidden base columns. Not customer copy.
+_BASE_INSTRUCTION_RE = re.compile(
+    r"columns?\s+[A-Z](?:\s*,\s*[A-Z])+"
+    r"|calculate\s+columns"
+    r"|base\s+price\s+to"
+    r"|base\s+to\s+calculate"
+    r"|\bare\s+the\s+base\b",
+    re.I,
+)
 
 
 def normalize_builder_name(name: str) -> str:
@@ -143,13 +161,28 @@ def pdf_build_options(builder_name: str) -> dict:
     return {"empty_table_cells_as_dash": False}
 
 
-def retail_from_amount(amount: Decimal | int | float | str, multiplier: float) -> int:
-    """ceil(amount x multiplier) with Decimal math, whole dollars."""
-    product = Decimal(str(amount)) * Decimal(str(multiplier))
+def _price_factor(multiplier: float | Decimal) -> Decimal:
+    """Decimal factor. ``Decimal('3.0')`` stays ``Decimal('3.0')``."""
+    if isinstance(multiplier, Decimal):
+        return multiplier
+    return Decimal(str(multiplier))
+
+
+def _base_instruction(text: str) -> bool:
+    return bool(_BASE_INSTRUCTION_RE.search(text or ""))
+
+
+def retail_from_amount(amount: Decimal | int | float | str, multiplier: float | Decimal) -> int:
+    """ceil(amount x multiplier) with Decimal math, whole dollars.
+
+    Walnut Lane Poly passes ``Decimal('3.0')``, so the product is
+    ``ceil(wholesale * Decimal('3.0'))`` and that factor is applied once.
+    """
+    product = Decimal(str(amount)) * _price_factor(multiplier)
     return int(product.to_integral_value(rounding=ROUND_UP))
 
 
-def _money(amount: Decimal | int | float | str, multiplier: float) -> str:
+def _money(amount: Decimal | int | float | str, multiplier: float | Decimal) -> str:
     retail = retail_from_amount(amount, multiplier)
     if retail <= 0:
         return ""
@@ -256,9 +289,11 @@ def _real_street(text: str) -> bool:
     return True
 
 
-def customer_text(text: str, multiplier: float) -> str:
+def customer_text(text: str, multiplier: float | Decimal) -> str:
     """Retail wording. Drops dealer, contact, and process language."""
     if not text or not str(text).strip():
+        return ""
+    if _base_instruction(str(text)):
         return ""
     raw = clean_pdf_plain_text(str(text)).replace("\n", " ")
     raw = raw.replace("\u2019", "'").replace("\u2018", "'").replace("\u202f", " ")
@@ -268,7 +303,7 @@ def customer_text(text: str, multiplier: float) -> str:
     raw = raw.replace("**", "")
     if re.fullmatch(r"#(?:VALUE|REF|N/A|NAME|DIV/0|NULL|GETTING_DATA)!?", raw, re.I):
         return ""
-    if not raw or _banner(raw) or _DISCLAIMER_RE.search(raw):
+    if not raw or _banner(raw) or _DISCLAIMER_RE.search(raw) or _base_instruction(raw):
         return ""
     if re.search(r"\b(?:price\s*list|price\s*sheet|wholesale\s+price)\b", raw, re.I):
         return ""
@@ -311,7 +346,7 @@ def customer_text(text: str, multiplier: float) -> str:
     cleaned = re.sub(r"\bdealers?\b", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\bunfinished\b", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;/-")
-    if not cleaned or is_dealer_terms_text(cleaned):
+    if not cleaned or is_dealer_terms_text(cleaned) or _base_instruction(cleaned):
         return ""
     if re.search(r"\bfinish\s+shops?\b", cleaned, re.I):
         return ""
@@ -416,7 +451,7 @@ def _paired_use_price(texts: dict[int, str]) -> str:
     return ""
 
 
-def _price_text(amount: Decimal | None, multiplier: float) -> str:
+def _price_text(amount: Decimal | None, multiplier: float | Decimal) -> str:
     if amount is None:
         return ""
     if amount < 0:
@@ -435,7 +470,7 @@ def _clean_heading(text: str) -> str:
 
 
 class _Table:
-    def __init__(self, multiplier: float) -> None:
+    def __init__(self, multiplier: float | Decimal) -> None:
         self.multiplier = multiplier
         self.out: list[ProcessedRow] = []
         self.header: list[str] | None = None
@@ -792,7 +827,7 @@ def _wrap_header(text: str) -> str:
 def _column_label(text: str) -> str:
     raw = _as_text(text, keep_breaks=True)
     flat = re.sub(r"\s+", " ", raw).strip(" ,")
-    if not flat or flat.startswith("="):
+    if not flat or flat.startswith("=") or _base_instruction(raw) or _base_instruction(flat):
         return ""
     token = _letters(raw)
     if token in {
@@ -930,10 +965,20 @@ def _collection_title(text: str) -> str:
 class _Grid:
     """One sheet of finished prices. Formulas contribute their cache only."""
 
-    def __init__(self, table: _Table, *, formula_only: bool, honor_flags: bool) -> None:
+    def __init__(
+        self,
+        table: _Table,
+        *,
+        formula_only: bool,
+        honor_flags: bool,
+        keep_plain_options: bool = True,
+    ) -> None:
         self.table = table
         self.formula_only = formula_only
         self.honor_flags = honor_flags
+        # Walnut Lane Poly's base columns are plain numbers beside a formula.
+        # Publishing them repeats the wood headers and the base-price notes.
+        self.keep_plain_options = keep_plain_options
         self.roles: dict[int, str] = {}
         self.woods: dict[int, str] = {}
         self.pending: dict[int, str] = {}
@@ -980,7 +1025,11 @@ class _Grid:
                 text = _stored_text(raw, cached)
                 if text:
                     texts[col] = text
-            if plain and any(_OPTION_RE.search(text) for text in texts.values()):
+            if (
+                self.keep_plain_options
+                and plain
+                and any(_OPTION_RE.search(text) for text in texts.values())
+            ):
                 if not any(_MARKUP_LINE_RE.search(text) for text in texts.values()):
                     for col, value in plain.items():
                         amounts.setdefault(col, value)
@@ -1261,7 +1310,14 @@ class _Grid:
         return True
 
 
-def _parse_xlsx_catalog(path: Path, multiplier: float, *, formula_only: bool, honor_flags: bool) -> list[ProcessedRow]:
+def _parse_xlsx_catalog(
+    path: Path,
+    multiplier: float | Decimal,
+    *,
+    formula_only: bool,
+    honor_flags: bool,
+    keep_plain_options: bool = True,
+) -> list[ProcessedRow]:
     formulas = openpyxl.load_workbook(path, data_only=False)
     values = openpyxl.load_workbook(path, data_only=True)
     table = _Table(multiplier)
@@ -1273,14 +1329,19 @@ def _parse_xlsx_catalog(path: Path, multiplier: float, *, formula_only: bool, ho
                 continue
             if _letters(name) in skip:
                 continue
-            _Grid(table, formula_only=formula_only, honor_flags=honor_flags).parse(ws_f, values[name])
+            _Grid(
+                table,
+                formula_only=formula_only,
+                honor_flags=honor_flags,
+                keep_plain_options=keep_plain_options,
+            ).parse(ws_f, values[name])
     finally:
         formulas.close()
         values.close()
     return table.out
 
 
-def _parse_unique_rows(rows: list[list], multiplier: float) -> list[ProcessedRow]:
+def _parse_unique_rows(rows: list[list], multiplier: float | Decimal) -> list[ProcessedRow]:
     table = _Table(multiplier)
     if not rows:
         return []
@@ -1350,7 +1411,7 @@ def _xls_visible_rows(path: Path) -> list[tuple[str, list[list]]]:
     return found
 
 
-def _parse_unique(path: Path, multiplier: float) -> list[ProcessedRow]:
+def _parse_unique(path: Path, multiplier: float | Decimal) -> list[ProcessedRow]:
     if path.suffix.lower() == ".xls":
         out: list[ProcessedRow] = []
         for _name, rows in _xls_visible_rows(path):
@@ -1370,14 +1431,21 @@ def _parse_unique(path: Path, multiplier: float) -> list[ProcessedRow]:
     return _parse_unique_rows(rows, multiplier)
 
 
-def _parse_file(path: Path, builder_name: str, multiplier: float) -> list[ProcessedRow]:
+def _parse_file(path: Path, builder_name: str, multiplier: float | Decimal) -> list[ProcessedRow]:
     key = normalize_builder_name(builder_name).casefold()
     if key == "unique creations":
         return _parse_unique(path, multiplier)
     if key == "veraluxe":
         return _parse_xlsx_catalog(path, multiplier, formula_only=False, honor_flags=False)
     if key == "walnut lane poly":
-        return _parse_xlsx_catalog(path, multiplier, formula_only=True, honor_flags=False)
+        # Base columns stay hidden. The finished formula cache is the wholesale.
+        return _parse_xlsx_catalog(
+            path,
+            multiplier,
+            formula_only=True,
+            honor_flags=False,
+            keep_plain_options=False,
+        )
     if key == "wengerd wood products":
         return _parse_xlsx_catalog(path, multiplier, formula_only=True, honor_flags=True)
     return []
@@ -1387,6 +1455,15 @@ def _file_section(path: Path) -> str:
     if re.search(r"quick\s*ship", path.name, re.I):
         return "Quick Ship"
     return section_title_from_path(path)
+
+
+def _applied_multiplier(builder_name: str, multiplier: float, basis: str) -> float | Decimal:
+    """Wholesale factor, once. Walnut Lane Poly is always ``Decimal('3.0')``."""
+    if basis != "wholesale":
+        return 1.0
+    if normalize_builder_name(builder_name).casefold() == "walnut lane poly":
+        return WALNUT_LANE_POLY_MULTIPLIER
+    return multiplier
 
 
 def merge_builder_files(
@@ -1400,7 +1477,7 @@ def merge_builder_files(
     warnings: list[str] = []
     for path in sorted(paths, key=lambda item: item.name):
         basis = detect_basis(path, builder_name)
-        applied = multiplier if basis == "wholesale" else 1.0
+        applied = _applied_multiplier(builder_name, multiplier, basis)
         if basis != "wholesale":
             warnings.append(
                 "already retail; multiplier not applied"

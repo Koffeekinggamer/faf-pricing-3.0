@@ -363,7 +363,10 @@ def test_multipliers_json_adds_only_rainbow_bedding():
     for name in LUXCRAFT_BUILDERS:
         assert multipliers.get(name) == 2.5
     for name in DAY20261212_BUILDERS:
-        assert multipliers.get(name) == 2.7
+        if name == "Walnut Lane Poly":
+            assert multipliers.get(name) == 3.0
+        else:
+            assert multipliers.get(name) == 2.7
     added = {
         BUILDER_NAME,
         *DAY20261203_BUILDERS,

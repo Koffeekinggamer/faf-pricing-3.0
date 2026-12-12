@@ -149,6 +149,8 @@ def test_customer_text_drops_dealer_contact_and_keeps_percents():
     assert customer_text("Yardage: 1.75 yds per chair", 2.7) == "Yardage: 1.75 yds per chair"
     assert customer_text("Enter Mark Up Percentage", 2.7) == ""
     assert customer_text("Enter $ Amount to add to Mark Up", 2.7) == ""
+    assert customer_text("Columns H,I,J are the base to calculate columns C,D,E", 3.0) == ""
+    assert customer_text("Base Price to Dealers", 3.0) == ""
     assert customer_text("Please contact us for pricing on all custom products", 2.7) == ""
     assert customer_text("Please", 2.7) == ""
     assert (
@@ -210,15 +212,18 @@ def test_catalog_keeps_cached_formulas_and_drops_base_and_hidden(tmp_path):
     _plant_cached_number(path, "D3", "18.63")
     _plant_cached_number(path, "C4", "7.31")
 
+    # Caller still passes 2.7. Walnut Lane Poly retail is ceil(x * Decimal("3.0")).
     result = merge_builder_files([path], builder_name="Walnut Lane Poly", multiplier=2.7)
     assert result.warnings == []
     assert detect_basis(path, "Walnut Lane Poly") == "wholesale"
     items = _items(result.rows)
     assert len(items) == 2
     priced = next(row for row in items if row.cells[0] == "PR9")
-    assert priced.cells[2:] == ["$76", "$51"]
+    # 27.91 x 3.0 = 83.73 -> 84. 18.63 x 3.0 = 55.89 -> 56. Not the 63.07 base.
+    assert priced.cells[2:] == ["$84", "$56"]
     missing = next(row for row in items if row.cells[0] == "PR8")
-    assert missing.cells[2:] == ["$20", ""]
+    # Cached 7.31 x 3.0 = 21.93 -> 22. The uncached formula stays blank.
+    assert missing.cells[2:] == ["$22", ""]
     blob = _blob(result.rows)
     assert "SKIP-9" not in blob
     assert "Hidden wood" not in blob
@@ -331,7 +336,10 @@ def test_dispatch_options_and_catalog_entries():
         assert builders[name]["updated"] == "2026-12-12"
         assert builders[name]["price_list_date"] == when
         assert builders[name]["pdf"] == f"sheets/{slugify(name)}.pdf"
-        assert multipliers[name] == 2.7
+        if name == "Walnut Lane Poly":
+            assert multipliers[name] == 3.0
+        else:
+            assert multipliers[name] == 2.7
         assert (REPO_ROOT / builders[name]["pdf"]).is_file()
 
 
@@ -465,10 +473,34 @@ def test_spotcheck_prices_headers_and_margins():
     assert "\u2014" not in unique_text
 
     with pdfplumber.open(walnut) as pdf:
-        walnut_text = "\n".join((page.extract_text() or "") for page in pdf.pages)
-    assert "STANDARDSTANDARD" not in walnut_text
-    assert "TROPICALTROPICAL" not in walnut_text
+        page_texts = [(page.extract_text() or "") for page in pdf.pages]
+    walnut_text = "\n".join(page_texts)
+    for page_text in page_texts:
+        assert "STANDARDSTANDARD" not in page_text
+        assert "TROPICALTROPICAL" not in page_text
+        assert "Columns H,I,J" not in page_text
+        assert "calculate columns" not in page_text
+        assert "Base Price to" not in page_text
     assert "2 TONE STANDARD" in walnut_text
+    # Wholesale 297 / 319 / 351 at 3.0x, once: 891 / 957 / 1053.
+    pr150 = next(line for line in walnut_text.splitlines() if "PR150" in line)
+    assert "$891" in pr150 and "$957" in pr150 and "$1,053" in pr150
+    assert "$802" not in pr150
+    lines = walnut_text.splitlines()
+    with_back = next(i for i, line in enumerate(lines) if "With Back" in line)
+    with_back_chunk = " ".join(lines[with_back : with_back + 3])
+    # 32 x 3.0 = 96 and 33 x 3.0 = 99. The inline add-on is the same 96, once.
+    assert "$96" in with_back_chunk and "$99" in with_back_chunk
+    assert "With Back Add $96" in walnut_text
+    assert "With Back Add $87" not in walnut_text
+    hammered = next(line for line in lines if "Hammered" in line and "$" in line)
+    assert "$195" in hammered
+    # The add-on wraps under the description, so the $210 retail is on both lines.
+    border = next(line for line in lines if "Border For RT48" in line)
+    assert "$210" in border
+    assert "Add - $210" in walnut_text
+    assert "Add Cup Holders in any Endtable for $45" in walnut_text
+    assert "Deduct $150 If You Don't Want Border On DT42 Or DT44" in walnut_text
 
     for path in (wengerd, unique, walnut):
         assert find_text_past_right_margin(path) == []
@@ -484,11 +516,12 @@ def test_committed_pdf_text_matches_parser_regen(tmp_path):
         with pdfplumber.open(path) as pdf:
             return "\n".join((page.extract_text() or "") for page in pdf.pages)
 
+    multipliers = load_multipliers(REPO_ROOT / "data" / "multipliers.json")
     for name, filenames in PACK_FILES.items():
         result = merge_builder_files(
             [root / filename for filename in filenames],
             builder_name=name,
-            multiplier=2.7,
+            multiplier=multipliers[name],
         )
         assert not result.warnings
         built = tmp_path / f"{slugify(name)}.pdf"
