@@ -69,5 +69,7 @@ def test_backfill_matches_builders_json():
             assert mult == 1.0
         elif name == "Rainbow Bedding":
             assert mult == 2.82
+        elif name == "LuxCraft":
+            assert mult == 2.5
         else:
             assert mult == 2.7
