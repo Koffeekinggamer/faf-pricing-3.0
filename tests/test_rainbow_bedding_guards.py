@@ -184,8 +184,10 @@ DAY20261210_PDFS = (
 # Every other pre-Rainbow entry is still in this hash.
 # Re-pinned when Hogback Design And Finishing price_list_date moved to
 # 2026-04-01. Every other pre-Rainbow entry is still in this hash.
+# Re-pinned when Hogback Design And Finishing updated moved to 2026-12-11.
+# Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "3325ffb4ad48eb81e76cc2245f1e39ebfe960e9ab956bf50872c5ba298f5e271"
+    "3e8324ac583c34244b23a8cb5d4eb2c89e6664bd119a5d7199351abc8fa9785f"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
@@ -205,8 +207,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # retail book (Foothills cover only; pricing pages unchanged).
 # Every other pre-Rainbow PDF is still in this hash.
 # Re-pinned when sheets/Hogback_Design_And_Finishing.pdf was rebuilt from
-# the visible Pricing sheet. Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "2b64918b2c3b2badea6ca50275879d75439d4da5991ac8595ef128f44bee6d72"
+# the visible Pricing sheet, and again when that PDF was regenerated so the
+# page banner reads Updated Dec 11, 2026. Every other pre-Rainbow PDF is
+# still in this hash.
+OTHER_PDFS_SHA256 = "2befdef54fa068ccb401d277d289ffbcdbe8bceeb5ac815fba4d6ecaeaebece8"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
