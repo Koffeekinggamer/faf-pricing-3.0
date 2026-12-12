@@ -242,15 +242,18 @@ DAY20261212_PDFS = (
 # Re-pinned when Five Star Tables updated moved to 2026-12-12, on top of
 # the Barkman Furniture pin. price_list_date stays 2026-05-01. Every other
 # pre-Rainbow entry is still in this hash.
+# Re-pinned when Bluestone Poly was removed from the catalog, on top of the
+# Five Star Tables pin. Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "c1d7889cf8ea4152d3e03ffe0973c69b6a498c8e3004ead4900c18212eeb29ec"
+    "6f639c2508839a3972c1186a2062617d1fcb76388a242f90d23ac2e761c409e7"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
+    "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
 )
 
-# Every other builder's sheets/*.pdf (now 102, after the Viztech
-# day20261202 builder (Nisley Cabinet LLC) merged in from main), sorted by
+# Every other builder's sheets/*.pdf (now 101, after Bluestone Poly was
+# removed; previously 102 after the Viztech day20261202 builder
+# (Nisley Cabinet LLC) merged in from main), sorted by
 # filename, filename+bytes concatenated then hashed — before
 # Rainbow_Bedding.pdf.
 # Re-pinned after Maple Lane Woodshop was regenerated so eighths fractions
@@ -287,7 +290,9 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when sheets/Woodside_Woodworks.pdf was rebuilt again for the
 # clarity fixes above, on top of the Five Star Tables PDF. Every other
 # pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "39d893342f6b8fd688f3437424050df2475c83e9f0e76e24190143efdfce42f8"
+# Re-pinned when sheets/Bluestone_Poly.pdf was removed, on top of the
+# Woodside Woodworks PDF. Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "278b83e37e1756efa84ca7fe8df35993095c1cfcb11ec6cf593c0eab7136ac2c"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
