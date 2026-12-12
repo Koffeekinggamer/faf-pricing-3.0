@@ -113,6 +113,8 @@ def build_retail_pdf_processed(
     compact_first_page: bool = False,
     trailing_spacer: bool = True,
     fresh_narrow_page: bool = True,
+    document_title: str | None = None,
+    invariant: bool | None = None,
 ) -> int:
     assert_no_approx(builder_name, updated)
     processed = collapse_blank_rows(processed)
@@ -328,12 +330,21 @@ def build_retail_pdf_processed(
         templates = [portrait_tmpl, landscape_tmpl]
         initial_pagesize = letter
 
-    doc = BaseDocTemplate(
-        str(output_path),
-        pagesize=initial_pagesize,
-        pageTemplates=templates,
-        title=f"{builder_name} — Foothills Amish Furniture",
+    # Default title keeps the existing em dash so every other builder's PDF
+    # stays byte-identical. Callers opt in with document_title / invariant.
+    doc_title = (
+        document_title
+        if document_title is not None
+        else f"{builder_name} — Foothills Amish Furniture"
     )
+    doc_kwargs: dict = {
+        "pagesize": initial_pagesize,
+        "pageTemplates": templates,
+        "title": doc_title,
+    }
+    if invariant is not None:
+        doc_kwargs["invariant"] = invariant
+    doc = BaseDocTemplate(str(output_path), **doc_kwargs)
 
     for pr in processed:
         if pr.kind in (RowKind.SKU, RowKind.TABLE_HEADER):

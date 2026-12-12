@@ -108,6 +108,13 @@ from scripts.rainbow_bedding import (
     process_rainbow_bedding_workbook,
     rainbow_bedding_forbidden_text,
 )
+from scripts.hogback_book import (
+    hogback_forbidden_text,
+    hogback_price_list_date,
+    is_hogback_workbook,
+    process_hogback_workbook,
+    write_hogback_retail_pdf,
+)
 from scripts.pdf_builder import build_retail_pdf, build_retail_pdf_processed
 from scripts.pricing_lib import assert_no_approx
 from scripts.read_dealer_file import (
@@ -206,6 +213,8 @@ def main() -> int:
         # not the source, even when they carry the same banner phrase.
         if is_lamb_workbook(source):
             incoming_pld = lamb_price_list_date(source)
+        elif is_hogback_workbook(source):
+            incoming_pld = hogback_price_list_date(source)
 
     allow, pld_reason = evaluate_price_list_update(existing, incoming_pld)
     if args.force_replace and existing:
@@ -221,7 +230,27 @@ def main() -> int:
     pdf_path = SHEETS_DIR / pdf_name
     rel_pdf = f"sheets/{pdf_name}"
 
-    if is_rh_yoder_workbook(source):
+    if is_hogback_workbook(source):
+        result = process_hogback_workbook(source, multiplier=multiplier)
+        if result.warnings and not result.rows:
+            print("; ".join(result.warnings), file=sys.stderr)
+            return 1
+        bad = hogback_forbidden_text(result.rows)
+        if bad:
+            print(
+                "Retail PDF would contain dealer-only wording: "
+                + "; ".join(bad[:3]),
+                file=sys.stderr,
+            )
+            return 1
+        pages = write_hogback_retail_pdf(
+            result.rows,
+            pdf_path,
+            updated=updated,
+            builder_name=builder_name,
+        )
+        print(f"Wrote {pages}-page retail PDF", file=sys.stderr)
+    elif is_rh_yoder_workbook(source):
         result = process_rh_yoder_workbook(source, multiplier=multiplier)
         bad = rh_yoder_forbidden_text(result.rows)
         if bad:
