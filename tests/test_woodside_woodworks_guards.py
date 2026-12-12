@@ -45,15 +45,24 @@ FORBIDDEN = re.compile(
 )
 
 
+# Repo-local only. A cloud-agent uploads folder is not present on CI, and
+# probing it raises PermissionError before the test can skip.
+_WORKBOOK_ROOTS = (REPO / "uploads",)
+
+
 def _local_workbook() -> Path | None:
-    roots = [
-        Path("/home/ubuntu/.cursor/projects/agent-repos-faf-pricing-3-0/uploads"),
-        REPO / "uploads",
-    ]
-    for root in roots:
-        if not root.is_dir():
+    """Return a local Woodside workbook, or None when every candidate is missing or unreadable."""
+    for root in _WORKBOOK_ROOTS:
+        try:
+            if not root.is_dir():
+                continue
+            found = sorted(
+                path
+                for path in root.iterdir()
+                if path.is_file() and path.match("Woodside_clean*.xlsx")
+            )
+        except OSError:
             continue
-        found = sorted(root.glob("Woodside_clean*.xlsx"))
         if found:
             return found[0]
     return None
@@ -485,6 +494,27 @@ def test_pedestal_height_adds_are_priced():
         assert re.search(re.escape(bar_label) + r".{0,120}" + re.escape(bar), squashed), name
         assert _for_add_lines_missing_price(section) == []
     assert _for_add_lines_missing_price(text) == []
+
+
+def test_local_workbook_skips_when_candidate_raises_permission_error(monkeypatch, tmp_path: Path):
+    """CI stat() on an unreadable candidate must skip, not fail the absent-workbook test."""
+    noexec = tmp_path / "noexec"
+    noexec.mkdir()
+    hidden = noexec / "uploads"
+    hidden.mkdir()
+    noexec.chmod(0)
+
+    unreadable = tmp_path / "unreadable"
+    unreadable.mkdir()
+    unreadable.chmod(0)
+    monkeypatch.setitem(_local_workbook.__globals__, "_WORKBOOK_ROOTS", (hidden, unreadable))
+    try:
+        assert _local_workbook() is None
+        with pytest.raises(pytest.skip.Exception):
+            test_local_workbook_skips_when_absent()
+    finally:
+        noexec.chmod(0o755)
+        unreadable.chmod(0o755)
 
 
 def test_local_workbook_skips_when_absent():
