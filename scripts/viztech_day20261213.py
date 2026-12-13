@@ -316,7 +316,15 @@ def customer_text(text: str, multiplier: float | Decimal) -> str:
         re.I,
     ):
         return ""
-    return _pack_customer_text(raw, multiplier)
+    # Dealer transport. The customer does not see who hauls the piece to a finisher.
+    if re.search(r"\blocal\s+finisher\b|\bely\s+finishing\b", raw, re.I):
+        return ""
+    cleaned = _pack_customer_text(raw, multiplier)
+    if not cleaned:
+        return ""
+    # "$15." is fifteen dollars. The period is not a cent amount.
+    cleaned = re.sub(r"(\$\d[\d,]*)\.(?!\d)", r"\1", cleaned)
+    return cleaned
 
 
 def _clean_label(text: str) -> str:
@@ -742,6 +750,7 @@ def _parse_flag_sheet(ws, table: _Table, sheet_name: str) -> None:
             for col in cells
             if _cell_amount(ws, row, col) is not None
         }
+        formats = {col: ws.cell(row, col).number_format or "" for col in cells}
         if price_cols and any(col in numbers for col in price_cols):
             _emit_flag_row(
                 table,
@@ -757,7 +766,7 @@ def _parse_flag_sheet(ws, table: _Table, sheet_name: str) -> None:
             pending = {}
             continue
         if numbers and not price_cols and _option_row(texts):
-            table.note(_option_phrase(cells))
+            table.note(_option_phrase(cells, formats))
             continue
         if numbers and not price_cols and pending:
             price_cols = sorted(col for col in numbers if col in pending or not texts or col not in texts)
@@ -775,7 +784,13 @@ def _parse_flag_sheet(ws, table: _Table, sheet_name: str) -> None:
             pending = {}
             continue
         if numbers and _option_row(texts):
-            table.note(_option_phrase(cells))
+            table.note(_option_phrase(cells, formats))
+            continue
+        # 0.3 formatted as 0% is thirty percent. It is not a dollar, and the
+        # whole-dollar display rounds it away, so it never lands in numbers.
+        if texts and _percent_option(cells, formats) and _option_row(texts):
+            table.note(_option_phrase(cells, formats))
+            pending = {}
             continue
         if texts and not numbers:
             blob = " ".join(texts[col] for col in sorted(texts))
@@ -807,6 +822,11 @@ def _parse_flag_sheet(ws, table: _Table, sheet_name: str) -> None:
                     if col in pending:
                         woods[col] = _clean_label(pending[col]) or woods.get(col, "Price")
             continue
+        if texts and _lone_currency(numbers, formats, price_cols):
+            # "For a Stain Sample | 20" has no Add/per word. The currency cell is the price.
+            table.note(_option_phrase(cells, formats))
+            pending = {}
+            continue
         if texts:
             table.note(" ".join(texts[col] for col in sorted(texts)))
 
@@ -816,10 +836,42 @@ def _option_row(texts: dict[int, str]) -> bool:
     return bool(re.search(r"\b(?:add|deduct|each|per|more for|subtract)\b", blob, re.I))
 
 
-def _option_phrase(cells: dict[int, object]) -> str:
+def _priced_callout(text: str) -> bool:
+    """A short cell can still be a wholesale price. ``Add 5.00`` is one."""
+    if "$" in text or "%" in text or len(text) > 40:
+        return True
+    return bool(re.search(r"(?<![\d.])\d+\.\d{2}(?!\d)", text))
+
+
+def _percent_token(value: object, fmt: str) -> str:
+    """Excel stores 30% as 0.3. A percent option stays a percent."""
+    amount = _decimal(value) * Decimal("100")
+    positive = (fmt or "").split(";")[0]
+    places = 0
+    if "." in positive:
+        tail = positive.split(".", 1)[1]
+        for ch in tail:
+            if ch in "0#":
+                places += 1
+            else:
+                break
+    if places:
+        shown = amount.quantize(Decimal("1").scaleb(-places), rounding=ROUND_HALF_UP)
+        text = format(shown, "f")
+    else:
+        text = str(int(amount.to_integral_value(rounding=ROUND_HALF_UP)))
+    return f"{text}%"
+
+
+def _option_phrase(cells: dict[int, object], formats: dict[int, str] | None = None) -> str:
+    formats = formats or {}
     parts: list[str] = []
     for col in sorted(cells):
         value = cells[col]
+        fmt = formats.get(col, "")
+        if _positive(value) and "%" in fmt.split(";")[0]:
+            parts.append(_percent_token(value, fmt))
+            continue
         if _positive(value):
             amount = _decimal(value)
             if amount == amount.to_integral_value():
@@ -831,6 +883,23 @@ def _option_phrase(cells: dict[int, object]) -> str:
         if text:
             parts.append(text)
     return " ".join(parts)
+
+
+def _percent_option(cells: dict[int, object], formats: dict[int, str]) -> bool:
+    return any(
+        _positive(value) and "%" in formats.get(col, "").split(";")[0]
+        for col, value in cells.items()
+    )
+
+
+def _lone_currency(numbers: dict[int, Decimal], formats: dict[int, str], price_cols: list[int]) -> bool:
+    """One currency cell beside a label. A 3-column grid is a product, not an option."""
+    if len(numbers) != 1:
+        return False
+    col = next(iter(numbers))
+    if col in price_cols:
+        return False
+    return "$" in formats.get(col, "").split(";")[0]
 
 
 def _emit_flag_row(
@@ -962,7 +1031,9 @@ def _parse_woodland_sheet(ws, table: _Table, sheet_name: str) -> None:
             continue
         if not amounts and len(texts) == 1:
             only = next(iter(texts.values()))
-            if "$" in only or "%" in only or len(only) > 40:
+            # A short "Add 5.00 ..." is a wholesale callout. A heading would
+            # scale it by 1 and print the bare dollars.
+            if _priced_callout(only):
                 table.note(only)
             else:
                 table.heading(only)

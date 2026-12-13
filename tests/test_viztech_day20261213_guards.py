@@ -150,6 +150,20 @@ def test_customer_text_slash_unfinished_and_percents():
     assert customer_text("Walnut, add 60% over Oak", 2.7) == "Walnut, add 60% over Oak"
     assert customer_text("Once logged in, open the portal", 2.7) == ""
     assert customer_text("For two tone add 33.17", 2.7) == "For two tone add $90"
+    # 5.00 x 2.7 = 13.5 -> 14. The source has no dollar sign.
+    assert customer_text("Add 5.00 per drawer for other specie.", 2.7) == (
+        "Add $14 per drawer for other specie"
+    )
+    # "$15." is fifteen dollars. ceil(15 x 2.7) = 41, and the period does not stay.
+    assert customer_text("$15. per drawer surcharge", 2.7) == "$41 per drawer surcharge"
+    assert customer_text("We will send to your local finisher for $2.00 per chair", 2.7) == ""
+    assert (
+        customer_text(
+            "All Chairs will be sent to Ely Finishing unless otherwise specified.",
+            2.7,
+        )
+        == ""
+    )
 
 
 def test_size_is_not_an_item_code_and_is_not_repeated():
@@ -337,6 +351,99 @@ def test_woodland_sections_skip_the_unfinished_block(tmp_path):
     assert "$18" not in blob
 
 
+def test_woodland_drawer_specie_note_uses_retail_dollars(tmp_path):
+    path = tmp_path / "woodland-woodworking__2026_Main_Pricelist_0426.xlsx"
+    book = Workbook()
+    mark = book.active
+    mark.title = "MarkUp"
+    mark["A1"] = 1
+    sheet = book.create_sheet("Bloomdale Dresser")
+    sheet["A1"] = "Finished"
+    sheet["B1"] = "Oak"
+    sheet["A2"] = "Dresser"
+    sheet["B2"] = 100
+    sheet["A3"] = "Add 5.00 per drawer for other specie."
+    sheet["A4"] = "$15. per drawer surcharge"
+    book.save(path)
+    book.close()
+    result = merge_builder_files(
+        [path], builder_name="Woodland Woodworking", multiplier=2.7
+    )
+    blob = _blob(result.rows)
+    assert "Add $14 per drawer for other specie" in blob
+    assert "Add $5 per drawer" not in blob
+    assert "5.00" not in blob
+    assert "$41 per drawer surcharge" in blob
+    assert "$41." not in blob
+
+
+def test_ym_option_rows_keep_adjacent_prices(tmp_path):
+    """Chair Options, Table Options, OptionsTable, and LegOptions row shapes.
+
+    A price in the next cell is part of the option. A percent stays a percent.
+    A note about hauling the chair to a finisher is not published.
+    """
+    path = tmp_path / "ym-chair__sample.xlsx"
+    book = Workbook()
+    mark = book.active
+    mark.title = "MarkUp"
+    mark["A1"] = 1
+
+    chairs = book.create_sheet("Chair Options")
+    chairs["A1"] = "Chair Options:"
+    chairs["A2"] = "Fabric seats add $20"
+    chairs["A3"] = "We will send to your local finisher for $2.00 per chair"
+    chairs["A4"] = "All Chairs will be sent to Ely Finishing unless otherwise specified."
+
+    tables = book.create_sheet("Table Options")
+    tables["A1"] = "For a Stain Sample"
+    tables["E1"] = 20
+    tables["E1"].number_format = '"$"#,##0'
+    tables["E2"] = 35
+    tables["F2"] = "for other finishes"
+    tables["E2"].number_format = '"$"#,##0_);[Red]\\("$"#,##0\\)'
+    tables["A3"] = '1 3/4" Top'
+    tables["D3"] = "Add:"
+    tables["E3"] = 0.3
+    tables["E3"].number_format = "0%"
+
+    older = book.create_sheet("OptionsTable")
+    older["A1"] = "For a Stain Sample"
+    older["E1"] = 20
+    older["E1"].number_format = '"$"#,##0'
+    older["A2"] = "1-1/2\" top"
+    older["D2"] = "Add:"
+    older["E2"] = 0.3
+    older["E2"].number_format = "0%"
+
+    legs = book.create_sheet("LegOptions")
+    legs["B1"] = "Add:"
+    legs["C1"] = 35
+    legs["C1"].number_format = '"$"#,##0'
+    legs["D1"] = "for other finishes"
+    legs["A2"] = "Walnut wood"
+    legs["B2"] = "Add:"
+    legs["C2"] = 0.75
+    legs["C2"].number_format = "0%"
+    legs["D2"] = "over Oak price"
+
+    book.save(path)
+    book.close()
+    result = merge_builder_files([path], builder_name="Y&M Chair", multiplier=2.7)
+    blob = _blob(result.rows)
+    assert "Fabric seats add $54" in blob
+    assert "For a Stain Sample $54" in blob
+    assert "$95 for other finishes" in blob
+    assert '1 3/4" Top Add: 30%' in blob
+    assert "1-1/2\" top Add: 30%" in blob
+    assert "Walnut wood Add: 75% over Oak price" in blob
+    assert "local finisher" not in blob.casefold()
+    assert "ely finishing" not in blob.casefold()
+    # Wholesale 20 and 35 are not printed as themselves.
+    assert "$20" not in blob
+    assert "$35" not in blob
+
+
 def test_dispatch_options_and_catalog_entries():
     assert is_day_pack_builder("Y&M Chair")
     assert is_day_pack_builder("@Woodland Woodworking")
@@ -415,6 +522,27 @@ def test_pack_is_wholesale_with_pinned_counts_and_no_forbidden_text():
             result = merge_builder_files([root / filename], builder_name=name, multiplier=2.7)
             assert len(_items(result.rows)) == ITEM_COUNTS[filename]
 
+    woodland = merge_builder_files(
+        [root / name for name in PACK_FILES["Woodland Woodworking"]],
+        builder_name="Woodland Woodworking",
+        multiplier=2.7,
+    )
+    woodland_blob = _blob(woodland.rows)
+    assert "Add $14 per drawer for other specie" in woodland_blob
+    assert "Add $5 per drawer" not in woodland_blob
+    assert "$41 per drawer surcharge" in woodland_blob
+    assert "$41." not in woodland_blob
+    chairs = merge_builder_files(
+        [root / PACK_FILES["Y&M Chair"][0]],
+        builder_name="Y&M Chair",
+        multiplier=2.7,
+    )
+    chair_blob = _blob(chairs.rows)
+    assert "For a Stain Sample $54" in chair_blob
+    assert "$95 for other finishes" in chair_blob
+    assert "local finisher" not in chair_blob.casefold()
+    assert "ely finishing" not in chair_blob.casefold()
+
 
 def test_day_pdfs_are_whole_dollars_and_inside_the_margin():
     import pdfplumber
@@ -455,6 +583,14 @@ def test_day_pdfs_are_whole_dollars_and_inside_the_margin():
     woodland = _text("Woodland Woodworking")
     assert "Main" in woodland and "Bookcase" in woodland and "Vernella" in woodland
     assert "$2,333" in woodland and "$513" in woodland
+    assert "Add $14 per drawer for other specie" in woodland
+    assert "Add $5 per drawer" not in woodland
+    assert "$41 per drawer surcharge" in woodland
+    assert "$41." not in woodland
     chairs = _text("Y&M Chair")
     assert "AL710" in chairs and "$651" in chairs
     assert "60%" in chairs
+    assert "For a Stain Sample $54" in chairs
+    assert "$95 for other finishes" in chairs
+    assert "local finisher" not in chairs.casefold()
+    assert "ely finishing" not in chairs.casefold()
