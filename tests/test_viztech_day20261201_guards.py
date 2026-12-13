@@ -52,7 +52,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # Re-pinned again for the day20261206 dispatch hook only.
 # Re-pinned for the Hogback Pricing-sheet dispatch hook, then the
 # day20261211 dispatch hook only.
-VIZTECH_BOOK_SHA256 = "247aa265df91f1c9229e673ab7cfd9084f8e0fcf9056facdf19d8d32d6d64907"
+# Re-pinned again for the day20261212 dispatch hook only.
+VIZTECH_BOOK_SHA256 = "5c96041a8909381c886f4763c79f0b6ecc78085a98869368d25fb3eae6b4bf80"
 PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5fd25cfe470"
 
 

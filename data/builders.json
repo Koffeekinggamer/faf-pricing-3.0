@@ -834,6 +834,30 @@
     "price_list_date": "2026-04-01"
   },
   {
+    "name": "Unique Creations",
+    "pdf": "sheets/Unique_Creations.pdf",
+    "updated": "2026-12-12",
+    "price_list_date": "2026-03-01"
+  },
+  {
+    "name": "Veraluxe",
+    "pdf": "sheets/Veraluxe.pdf",
+    "updated": "2026-12-12",
+    "price_list_date": "2026-05-11"
+  },
+  {
+    "name": "Walnut Lane Poly",
+    "pdf": "sheets/Walnut_Lane_Poly.pdf",
+    "updated": "2026-12-12",
+    "price_list_date": "2026-11-01"
+  },
+  {
+    "name": "Wengerd Wood Products",
+    "pdf": "sheets/Wengerd_Wood_Products.pdf",
+    "updated": "2026-12-12",
+    "price_list_date": "2026-04-01"
+  },
+  {
     "name": "Woodside Woodworks",
     "pdf": "sheets/Woodside_Woodworks.pdf",
     "updated": "2026-12-12",
