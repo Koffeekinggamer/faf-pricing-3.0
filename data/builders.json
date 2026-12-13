@@ -853,9 +853,39 @@
     "price_list_date": "2026-04-01"
   },
   {
+    "name": "Wildwood Rustic Creations",
+    "pdf": "sheets/Wildwood_Rustic_Creations.pdf",
+    "updated": "2026-12-13",
+    "price_list_date": "2026-11-01"
+  },
+  {
+    "name": "Windy Acres",
+    "pdf": "sheets/Windy_Acres.pdf",
+    "updated": "2026-12-13",
+    "price_list_date": "2026-01-13"
+  },
+  {
+    "name": "Wood Grains and Resin",
+    "pdf": "sheets/Wood_Grains_and_Resin.pdf",
+    "updated": "2026-12-13",
+    "price_list_date": "2026-03-01"
+  },
+  {
+    "name": "Woodland Woodworking",
+    "pdf": "sheets/Woodland_Woodworking.pdf",
+    "updated": "2026-12-13",
+    "price_list_date": "2026-04-01"
+  },
+  {
     "name": "Woodside Woodworks",
     "pdf": "sheets/Woodside_Woodworks.pdf",
     "updated": "2026-12-12",
     "price_list_date": "2026-03-17"
+  },
+  {
+    "name": "Y&M Chair",
+    "pdf": "sheets/Y_M_Chair.pdf",
+    "updated": "2026-12-13",
+    "price_list_date": "2026-10-01"
   }
 ]
