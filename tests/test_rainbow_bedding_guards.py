@@ -223,8 +223,11 @@ LUXCRAFT_PDFS = ("LuxCraft.pdf",)
 # in this hash.
 # Re-pinned when 200 Woodcraft gained price_list_date 2026-04-06 and
 # updated 2026-12-12. Every other pre-Rainbow entry is still in this hash.
+# Re-pinned when Barkman Furniture gained price_list_date 2026-06-01 and
+# updated moved to 2026-12-12, on top of the 200 Woodcraft pin. Every other
+# pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "d5cd050ac58b96a0adccbdb673118165d57d21875a83b7671355426264272ea3"
+    "d7dea0eb22dcb69075a652c158a1ecdb1d9d10be30b92f19fcd5f236585316ab"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "013b090fcfde5e0d6cbbc347aa75e49cce2b2f02d6ee50e23e6187533903572c"
@@ -256,7 +259,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Every other pre-Rainbow PDF is still in this hash.
 # Re-pinned when sheets/200_Woodcraft.pdf was rebuilt from the April 6, 2026
 # list. Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "0fa0e2fabf6814db1b7389b1db508eb1f452c464d130ab8e54a567b0faffb972"
+# Re-pinned when sheets/Barkman_Furniture.pdf was rebuilt from the June 2026
+# master, August 2026 Ellison Office, and June 2026 Quick Ship lists, on top
+# of the 200 Woodcraft PDF. Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "a17ac336690c92094cedc6c8e9fd605d19f64b0ee650701c2d837c74e18daa92"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
