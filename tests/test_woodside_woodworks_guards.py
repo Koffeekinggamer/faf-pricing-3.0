@@ -125,6 +125,18 @@ def _write_xlsx(path: Path, *, date_mode: str) -> None:
     price["A16"] = "2 Leaf"
     price["B16"] = '60"'
     price["C16"] = "Round"
+    # Glued "60\" Round" in the width cell, length blank. Must split.
+    price["B20"] = "Width"
+    price["C20"] = "Length"
+    price["I20"] = "Oak group"
+    price["A21"] = "Solid Top"
+    price["B21"] = '60" Round'
+    price["I21"] = 30
+    # A dash-led continuation must not print as "add -".
+    price["I18"] = "-"
+    price["J18"] = "for sample base add"
+    price["J19"] = "  -opening between the topand the base"
+    price["L18"] = 50
     price["A11"] = "NOTE: use the standard cost \u2014 here"
     price["A12"] = "SECRETWHOLESALE"
     price.row_dimensions[12].hidden = True
@@ -264,6 +276,14 @@ def test_synthetic_book_drops_wholesale_and_pairs_options(tmp_path: Path):
     assert ["Solid Top", "48 x", "60", "$57", "2", "0", "4"] in price_rows
     assert ["2 Leaf", "42 x", "60", "$63", "", "", ""] in price_rows
     assert ["2 Leaf", '60"', "Round", "", ""] not in price_rows
+    assert ["Solid Top", '60"', "Round", "$81"] in price_rows
+    headers = [
+        [str(c) for c in row.cells]
+        for row in rows
+        if row.kind == RowKind.WIDE and any("Self-storing" in str(c) for c in row.cells)
+    ]
+    assert headers
+    assert all("Self-storing" in " ".join(cell.replace("\n", " ") for cell in header) for header in headers)
     assert not any(
         row[:3] == ["2 Leaf", '60"', "Round"] and not any(str(c).startswith("$") for c in row)
         for row in price_rows
@@ -276,10 +296,21 @@ def test_synthetic_book_drops_wholesale_and_pairs_options(tmp_path: Path):
     options = [
         [str(c) for c in row.cells]
         for row in rows
-        if row.kind == RowKind.WIDE and row.cells and row.cells[0] in {"Tall height add", "clipped corner add"}
+        if row.kind == RowKind.WIDE and row.cells and row.cells[0] in {
+            "Tall height add",
+            "clipped corner add",
+            "There is no charge except clipped corner add",
+        }
     ]
     assert ["Tall height add", "$270", "table", "per table"] in options
-    assert ["clipped corner add", "$108", "table", "per table"] in options
+    # "except" stays on the priced line. Splitting it off made the note unconditional.
+    assert ["There is no charge except clipped corner add", "$108", "table", "per table"] in options
+    assert "There is no charge." not in text
+    assert "add -" not in text
+    assert "topand" not in text
+    assert ["for sample base add opening between the top and the base", "$135", "table", "per table"] in [
+        [str(c) for c in row.cells] for row in rows if row.kind == RowKind.WIDE
+    ]
     assert not any(row[0].startswith("Plain slide") and row[1].startswith("$") for row in options)
     shifted = [
         [str(c) for c in row.cells]
@@ -329,6 +360,18 @@ def test_synthetic_book_drops_wholesale_and_pairs_options(tmp_path: Path):
         if row.kind == RowKind.WIDE and row.cells and row.cells[0] == "10 x 10"
     )
     assert finish == ["10 x 10", "$27", "$54", "$81", "$41", "$44", "$49", "$22"]
+    assert any(
+        row.kind == RowKind.SECTION and row.cells == ["Category 1, 2 and 3 finishing prices"]
+        for row in rows
+    )
+    finish_header = next(
+        [str(c) for c in row.cells]
+        for row in rows
+        if row.kind == RowKind.WIDE and row.cells and str(row.cells[0]) == "Size"
+    )
+    assert "PCL Color List" not in finish_header
+    assert any("0/60 sheen" in cell for cell in finish_header)
+    assert not any(row.kind == RowKind.SUBHEAD and row.cells == ["Category finishing"] for row in rows)
 
     sku = [[str(c) for c in row.cells] for row in rows if row.kind == RowKind.SKU]
     assert sku[0] == ["Color", "Color 2", "Color 3"]
@@ -406,8 +449,43 @@ def test_shipped_pdf_is_readable_retail():
     import pdfplumber
 
     with pdfplumber.open(PDF) as pdf:
-        assert len(pdf.pages) == 101
-        text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+        assert len(pdf.pages) == 89
+        stubs = []
+        storage_cells = 0
+        winona_splits = []
+        last = ""
+        page_text = []
+        for index, page in enumerate(pdf.pages, start=1):
+            page_body = page.extract_text() or ""
+            page_text.append(page_body)
+            words = [
+                word
+                for word in (page.extract_words() or [])
+                if 70 < float(word["top"]) < page.height - 40
+            ]
+            # A note that spilled onto its own page has no price. An option
+            # table kept with its notes still shows a dollar amount.
+            if "$" not in page_body and len(words) < 40:
+                stubs.append(index)
+            for table in page.extract_tables() or []:
+                for row in table:
+                    cells = [" ".join((cell or "").split()) for cell in row]
+                    if any("Self-storing" in cell and "leaves" in cell for cell in cells):
+                        storage_cells += 1
+                    if "WINONA" in page_body and cells[:3] in (
+                        ["Solid Top", '60"', "Round"],
+                        ["2 Leaf", '60"', "Round"],
+                    ):
+                        winona_splits.append(cells[:3])
+            if index == len(pdf.pages):
+                last = page_body
+        text = "\n".join(page_text)
+    assert stubs == []
+    assert storage_cells > 0
+    assert "Category 1, 2 and 3 finishing prices" in last
+    assert "PCL Color List" not in last
+    assert ["Solid Top", '60"', "Round"] in winona_splits
+    assert ["2 Leaf", '60"', "Round"] in winona_splits
     assert "Effective March 17, 2026" in text
     assert "Updated Dec 12, 2026" in text
     bare_stubs = [
@@ -426,6 +504,9 @@ def test_shipped_pdf_is_readable_retail():
     # The header wraps, so pdfplumber reads "Add for custom" before the wood
     # names and "size" on the next line. The full label is checked on the rows.
     squashed = re.sub(r"\s+", " ", text)
+    assert "corners except" in squashed
+    assert "add -" not in text
+    assert re.search(r'Solid Top\s+42"\s+Round(?:\s+\$351){5}', squashed)
     assert "30%" in squashed and "20%" in squashed and "15%" in squashed
     assert "Add for custom" in squashed
     assert "Per inch" not in squashed

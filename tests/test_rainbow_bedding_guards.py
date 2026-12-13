@@ -271,6 +271,9 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when pedestal height adds that sit in column N print as retail.
 # Re-pinned when sheets/Woodside_Woodworks.pdf was rebuilt so the banner
 # reads Updated Dec 12, 2026 and unpriced size rows are not emitted.
+# Re-pinned when that book was rebuilt again so leaf headers name
+# self-storing leaves, the finishing table is not titled PCL Color List,
+# the corner-radius note keeps "except", and note-only pages are gone.
 # Hogback and Smith Brothers PDFs are the copies from main.
 # Every other pre-Rainbow PDF is still in this hash.
 # Re-pinned when sheets/200_Woodcraft.pdf was rebuilt from the April 6, 2026
@@ -281,7 +284,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when sheets/Five_Star_Tables.pdf was rebuilt from the dining and
 # saw-marked workbooks, on top of the Barkman Furniture PDF. Every other
 # pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "17713e40d58aaebde23f36ff768309065c576e0e34742ffbf6e2e9b0a83dd5b0"
+# Re-pinned when sheets/Woodside_Woodworks.pdf was rebuilt again for the
+# clarity fixes above, on top of the Five Star Tables PDF. Every other
+# pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "39d893342f6b8fd688f3437424050df2475c83e9f0e76e24190143efdfce42f8"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():

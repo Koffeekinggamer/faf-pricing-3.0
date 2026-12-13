@@ -164,25 +164,141 @@ def write_woodside_retail_pdf(
         pdf_builder.LOGO_PATH = _PINNED_LOGO_PATH
     rl_config.invariant = 1
     try:
-        pages = pdf_builder.build_retail_pdf_processed(
-            rows,
-            builder_name=builder_name,
-            updated=updated,
-            output_path=output_path,
-            empty_table_cells_as_dash=False,
-            trailing_spacer=False,
-            # These three switches are off for every other builder. They keep
-            # Woodside's stacked wood headers from clipping, and they keep a
-            # percentage row in the same table as its header.
-            size_by_longest_line=True,
-            description_min_only=True,
-            percent_cells_are_values=True,
-        )
+        with _woodside_page_fit():
+            pages = pdf_builder.build_retail_pdf_processed(
+                rows,
+                builder_name=builder_name,
+                updated=updated,
+                output_path=output_path,
+                empty_table_cells_as_dash=False,
+                trailing_spacer=False,
+                # These three switches are off for every other builder. They keep
+                # Woodside's stacked wood headers from clipping, and they keep a
+                # percentage row in the same table as its header.
+                size_by_longest_line=True,
+                description_min_only=True,
+                percent_cells_are_values=True,
+            )
     finally:
         pdf_builder.LOGO_PATH = prev_logo
         rl_config.invariant = prev_invariant
     _freeze_pdf(output_path)
     return pages
+
+
+class _woodside_page_fit:
+    """Woodside-only spacing so a table's last notes stay on its page.
+
+    Does not edit the shared builder. While a Woodside PDF is built:
+    - spec text uses 9pt leading and no extra gap, which gives back the lines
+      a tall wood header used to push onto a stub page
+    - every table gets 4pt of spaceAfter and the shared trailing spacer is
+      dropped, so the gap stays with the table instead of opening a stub page
+    - an option table stays with the notes that follow it, so those notes
+      cannot land alone on the next page
+    """
+
+    def __enter__(self):
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.platypus import Spacer, Table, TableStyle
+
+        import scripts.pdf_builder as pdf_builder
+
+        self._pdf_builder = pdf_builder
+        self._style_init = ParagraphStyle.__init__
+        self._prose = pdf_builder._prose_flowables
+        # pdf_builder binds the name at import, so patch that binding.
+        self._wide = pdf_builder.wide_table_flowables
+        style_init = self._style_init
+        prose = self._prose
+        wide = self._wide
+
+        def _init(style_self, name, parent=None, **kw):
+            if name == "fafBody":
+                kw["leading"] = 9
+            style_init(style_self, name, parent, **kw)
+
+        def _prose_tight(cells, body):
+            # The shared 3pt spacer after each spec line is what shoves the
+            # last line of a full landscape page onto a stub. 9pt leading
+            # already separates the lines.
+            return [el for el in prose(cells, body) if not isinstance(el, Spacer)]
+
+        def _wide_with_gap(*args, **kwargs):
+            flow = list(wide(*args, **kwargs))
+            # The shared portrait path always appends a 6pt spacer. On a full
+            # landscape page that spacer is what shoves the last note onto a
+            # stub page. A 4pt spaceAfter stays with the table.
+            flow = [el for el in flow if not isinstance(el, Spacer)]
+            tables = [el for el in flow if isinstance(el, Table)]
+            # 1pt of cell padding, instead of the shared 2pt, is what lets a
+            # full table's last notes stay on that page.
+            tighter = TableStyle(
+                [
+                    ("TOPPADDING", (0, 0), (-1, -1), 1),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+                ]
+            )
+            for el in tables:
+                el.setStyle(tighter)
+            if tables:
+                tables[-1].spaceAfter = 4
+            return flow
+
+        def _cell_text(cell) -> str:
+            return cell.getPlainText() if hasattr(cell, "getPlainText") else ""
+
+        def _is_option_table(el) -> bool:
+            rows = getattr(el, "_cellvalues", None)
+            if not rows:
+                return False
+            blob = " ".join(_cell_text(cell) for row in rows[:3] for cell in row)
+            return "Option" in blob and "Retail" in blob
+
+        def _glue_option_notes(flowables):
+            from reportlab.platypus import KeepTogether, Paragraph
+
+            out = []
+            i = 0
+            while i < len(flowables):
+                el = flowables[i]
+                if isinstance(el, Table) and _is_option_table(el):
+                    group = [el]
+                    j = i + 1
+                    while j < len(flowables) and isinstance(flowables[j], Paragraph):
+                        group.append(flowables[j])
+                        j += 1
+                    if len(group) > 1:
+                        out.append(KeepTogether(group))
+                        i = j
+                        continue
+                out.append(el)
+                i += 1
+            return out
+
+        from reportlab.platypus.doctemplate import BaseDocTemplate
+
+        orig_build = BaseDocTemplate.build
+        self._orig_build = orig_build
+
+        def _build(doc, flowables, *args, **kwargs):
+            return orig_build(doc, _glue_option_notes(list(flowables)), *args, **kwargs)
+
+        ParagraphStyle.__init__ = _init
+        pdf_builder._prose_flowables = _prose_tight
+        pdf_builder.wide_table_flowables = _wide_with_gap
+        BaseDocTemplate.build = _build
+        return self
+
+    def __exit__(self, *_exc):
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.platypus.doctemplate import BaseDocTemplate
+
+        ParagraphStyle.__init__ = self._style_init
+        self._pdf_builder._prose_flowables = self._prose
+        self._pdf_builder.wide_table_flowables = self._wide
+        BaseDocTemplate.build = self._orig_build
+        return False
 
 
 def _freeze_pdf(path: Path) -> None:
@@ -366,6 +482,9 @@ def _scrub(text: str) -> str:
         t = t.replace(ch, "-")
     t = t.replace("\u00a0", " ").replace("\r", " ").replace("\n", " ")
     t = _BULLET_RE.sub("", t)
+    t = re.sub(r"\btopand\b", "top and", t, flags=re.I)
+    # A continuation cell that began with a dash bullet was glued on as "add -…".
+    t = re.sub(r"(\badd)\s+-\s*", r"\1 ", t, flags=re.I)
     t = re.sub(r"[\s*]+$", "", t).strip()
     t = re.sub(r"\bcosts\b", "prices", t, flags=re.I)
     t = re.sub(r"\bcost\b", "price", t, flags=re.I)
@@ -491,14 +610,85 @@ def _fmt_storage(value: Any) -> str:
 
 
 def _storage_header(text: str) -> str:
+    """Keep leaf context in the column name.
+
+    The sheet header is a long sentence ("Total Number of Leaves able to
+    Self Store Without Skirts"). A one-word label reads like a yes/no.
+    Newlines stop the shared layout from stacking every word.
+    """
     low = text.lower()
+    if "storage box" in low:
+        return "Leaf storage\nbox"
+    self_store = any(
+        needle in low
+        for needle in ("self store", "self-store", "self storing", "self-storing")
+    )
+    if self_store or "skirt" in low:
+        # "magnetic skirts" wraps to an extra header line and pushes the
+        # last note onto its own page. "magnetic" still names the column.
+        if "magnetic" in low:
+            detail = "magnetic"
+        elif "without" in low:
+            detail = "no skirts"
+        elif "skirt" in low:
+            detail = "skirts"
+        else:
+            detail = ""
+        if self_store or detail:
+            if detail:
+                return f"Self-storing\nleaves,\n{detail}"
+            return "Self-storing\nleaves"
     for needle, label in _STORAGE_HEADER.items():
         if needle in low:
             return label
-    if "self store" in low or "self-store" in low:
-        return "Self-store"
     cleaned = _scrub(text)
-    return cleaned or "Self-store"
+    return cleaned or "Self-storing\nleaves"
+
+
+def _wrap_wood_header(text: str) -> str:
+    """Break a wood list at commas so the header is a few lines, not one word per line."""
+    text = (text or "").strip()
+    if not text:
+        return text
+    if "," in text:
+        parts = [part.strip() for part in text.split(",") if part.strip()]
+        if len(parts) >= 2:
+            return "\n".join(parts)
+    words = text.split()
+    if len(words) >= 4 and "\n" not in text:
+        mid = (len(words) + 1) // 2
+        return " ".join(words[:mid]) + "\n" + " ".join(words[mid:])
+    return text
+
+
+_GLUED_SHAPE_RE = re.compile(
+    r"^(\d+(?:\s+\d+/\d+)?(?:\.\d+)?[\"”]?)\s+(Round|Oval)\s*$",
+    re.I,
+)
+
+
+def _split_glued_shape(width: str, length: str) -> tuple[str, str]:
+    """Split a width cell of ``60" Round`` when length was left blank."""
+    if (length or "").strip():
+        return width, length
+    match = _GLUED_SHAPE_RE.match((width or "").strip())
+    if not match:
+        return width, length
+    shape = match.group(2)
+    shape = "Round" if shape.lower() == "round" else "Oval"
+    return match.group(1), shape
+
+
+def _unglue_shape_row(row: list[Any]) -> None:
+    width = _fmt_dim(_at(row, 1))
+    length = _fmt_dim(_at(row, 2))
+    new_width, new_length = _split_glued_shape(width, length)
+    if new_width == width and new_length == length:
+        return
+    while len(row) < 3:
+        row.append(None)
+    row[1] = new_width
+    row[2] = new_length
 
 
 def _at(row: list[Any], idx: int) -> Any:
@@ -755,6 +945,8 @@ def _price_tables(
         if _text_at(header, j)
         or any(_fmt_storage(_at(row, j)) for row in data_rows)
     ]
+    for row in data_rows:
+        _unglue_shape_row(row)
     labels = assign_leaf_labels(data_rows)
     groups: list[list[int]] = []
     current: list[int] = []
@@ -781,10 +973,13 @@ def _price_tables(
             # header with no body (Liam and West Newton pedestal tables).
             if not any(price_cells):
                 continue
+            width, length = _split_glued_shape(
+                _fmt_dim(_at(row, 1)), _fmt_dim(_at(row, 2))
+            )
             cells = [
                 labels[i],
-                _fmt_dim(_at(row, 1)),
-                _fmt_dim(_at(row, 2)),
+                width,
+                length,
                 *price_cells,
             ]
             cells.extend(_fmt_storage(_at(row, j)) for j in store_cols)
@@ -798,7 +993,7 @@ def _price_tables(
 def _table_header(header: list[Any], price_cols: list[int], store_cols: list[int]) -> list[str]:
     woods = []
     for j in price_cols:
-        label = _scrub(_text_at(header, j)) or "Wood"
+        label = _wrap_wood_header(_scrub(_text_at(header, j)) or "Wood")
         woods.append(label)
     stores = [_storage_header(_text_at(header, j)) for j in store_cols]
     return ["Leaf", "Width", "Length", *woods, *stores]
@@ -882,7 +1077,10 @@ def _side_paragraphs(
                 continue
             piece = _text_at(row, idx)
             if piece and piece not in {"-", "•"}:
-                parts.append(piece)
+                # A wrapped line sometimes keeps its own leading dash.
+                piece = re.sub(r"^[\s]*[-•·]+\s*", "", piece).strip()
+                if piece:
+                    parts.append(piece)
         row_price = None
         for idx in price_idxs:
             num = _number(_at(row, idx))
@@ -905,16 +1103,48 @@ def _side_paragraphs(
 
 def _process_options(grid: SheetGrid, multiplier: float) -> list[ProcessedRow]:
     rows = grid.visible_rows()
-    out: list[ProcessedRow] = [ProcessedRow(RowKind.SECTION, ["Options"])]
+    out: list[ProcessedRow] = []
     notes_at = _find_row(rows, "notes")
     custom_at = _find_row(rows, "custom sized")
-    butterfly_end = notes_at if notes_at is not None else len(rows)
-    out.extend(_butterfly_table(rows[:butterfly_end], multiplier))
+    butterfly_end = notes_at if notes_at is not None else (
+        custom_at if custom_at is not None else len(rows)
+    )
+    butterfly = _butterfly_table(rows[:butterfly_end], multiplier)
+    if butterfly:
+        # Section is the table title and is kept with the grid. "Options"
+        # was labeling both this grid and the notes grid.
+        out.append(ProcessedRow(RowKind.SECTION, ["Butterfly leaf pricing"]))
+        out.extend(_butterfly_catalog_notes(rows[:butterfly_end]))
+        out.extend(butterfly)
     if notes_at is not None:
         note_end = custom_at if custom_at is not None else len(rows)
-        out.extend(_options_notes(rows[notes_at:note_end], multiplier))
+        notes = _options_notes(rows[notes_at:note_end], multiplier)
+        if notes:
+            out.append(ProcessedRow(RowKind.SECTION, ["Notes and options"]))
+            out.extend(notes)
     if custom_at is not None:
-        out.extend(_custom_size(rows[custom_at:], multiplier))
+        custom = _custom_size(rows[custom_at:], multiplier)
+        if custom:
+            # Kept with the guide body. A bare subhead was landing alone at
+            # the bottom of the previous page.
+            out.append(ProcessedRow(RowKind.SECTION, ["Custom sized tables"]))
+            out.extend(custom)
+    return out
+
+
+def _butterfly_catalog_notes(rows: list[list[Any]]) -> list[ProcessedRow]:
+    """The pre-header catalog warning is not a price row, so the grid skipped it."""
+    out: list[ProcessedRow] = []
+    seen: set[str] = set()
+    for row in rows:
+        raw = _text_at(row, 0)
+        if "be sure" not in raw.lower():
+            continue
+        cleaned = _scrub(raw)
+        if not cleaned or cleaned.casefold() in seen:
+            continue
+        seen.add(cleaned.casefold())
+        out.append(ProcessedRow(RowKind.PROSE, [cleaned]))
     return out
 
 
@@ -935,7 +1165,10 @@ def _butterfly_table(rows: list[list[Any]], multiplier: float) -> list[Processed
             break
     if header_idx is None:
         return []
-    woods = [_scrub(_text_at(rows[header_idx], j)) or "Wood" for j in OPT_FINISHED]
+    woods = [
+        _wrap_wood_header(_scrub(_text_at(rows[header_idx], j)) or "Wood")
+        for j in OPT_FINISHED
+    ]
     add_header = _scrub(_text_at(rows[header_idx], 14)) or "Add to"
     subtitle = ""
     body: list[list[str]] = []
@@ -988,7 +1221,10 @@ def _options_notes(rows: list[list[Any]], multiplier: float) -> list[ProcessedRo
 
 def _add_clause(text: str) -> tuple[str, str]:
     """Keep the priced add clause as the option label and return any other prose."""
-    parts = [p.strip(" ,") for p in re.split(r"(?<=\.)\s+|\s+except\s+", text) if p.strip(" ,")]
+    # Do not split on "except". That word is the exception to a no-charge note
+    # ("no charge to change the radius … except clipped corner"), and dropping
+    # it makes the note read as unconditional.
+    parts = [p.strip(" ,") for p in re.split(r"(?<=\.)\s+", text) if p.strip(" ,")]
     if len(parts) < 2:
         return text, ""
     adds = [p for p in parts if _ADD_RE.search(p) or re.search(r"\bper\s+leaf\b", p, re.I)]
@@ -1053,13 +1289,38 @@ def _paragraphs_to_rows(
     return out
 
 
+def _guide_lines(pieces: list[tuple[str, str]]) -> list[str]:
+    """Number dashed formula steps and join a sentence that was split across cells."""
+    merged: list[tuple[str, str]] = []
+    for kind, text in pieces:
+        if (
+            kind == "prose"
+            and merged
+            and merged[-1][0] == "prose"
+            and not merged[-1][1].endswith((".", ":", "!", "?"))
+            and text[:1].islower()
+        ):
+            merged[-1] = ("prose", f"{merged[-1][1]} {text}")
+            continue
+        merged.append((kind, text))
+    out: list[str] = []
+    step = 0
+    for kind, text in merged:
+        if kind == "step":
+            step += 1
+            out.append(f"{step}. {text}")
+        else:
+            out.append(text)
+    return out
+
+
 def _custom_size(rows: list[list[Any]], multiplier: float) -> list[ProcessedRow]:
     del multiplier  # K61:O61 are percentages, not dollar rates
-    out: list[ProcessedRow] = [ProcessedRow(RowKind.SUBHEAD, ["Custom sizes"])]
     woods: list[str] | None = None
     wood_cols: list[int] | None = None
     rate_row: list[Any] | None = None
     seen: set[str] = set()
+    pieces: list[tuple[str, str]] = []
     for row in rows:
         # Stop at column S. Column T onward is the hidden mirror on this sheet,
         # and xlrd 2 cannot report hidden columns on a legacy .xls file.
@@ -1084,20 +1345,29 @@ def _custom_size(rows: list[list[Any]], multiplier: float) -> list[ProcessedRow]
                 and len(_text_at(row, j)) > 3
             ]
             if len(headerish) >= 3 and woods is None:
-                woods = [_scrub(_text_at(row, j)) or "Wood" for j in headerish]
+                woods = [
+                    _wrap_wood_header(_scrub(_text_at(row, j)) or "Wood")
+                    for j in headerish
+                ]
                 wood_cols = headerish
         # The rate row also carries an instruction in column B. Keep it.
+        # The worked example in later columns is wholesale dollars, so any
+        # cell with a "$" is skipped above.
         for idx in (0, 1, 4):
             raw = _text_at(row, idx)
             if not raw or "$" in raw:
                 continue
-            cleaned = _scrub(raw)
+            if _is_title_text(raw):
+                continue
+            stripped = raw.strip()
+            kind = "step" if stripped.startswith("-") else "prose"
+            body = stripped[1:].strip() if kind == "step" else raw
+            cleaned = _scrub(body)
             if not cleaned or cleaned.casefold() in seen:
                 continue
-            if _is_title_text(raw) and "custom" not in raw.lower():
-                continue
             seen.add(cleaned.casefold())
-            out.append(ProcessedRow(RowKind.PROSE, [cleaned]))
+            pieces.append((kind, cleaned))
+    out = [ProcessedRow(RowKind.PROSE, [line]) for line in _guide_lines(pieces)]
     if woods and wood_cols and rate_row is not None:
         header = ["Add for custom size", *woods[: len(wood_cols)]]
         values = [""]
@@ -1186,18 +1456,18 @@ def _color_tables(rows: list[list[Any]]) -> list[ProcessedRow]:
 
 
 def _finishing_table(rows: list[list[Any]], multiplier: float) -> list[ProcessedRow]:
-    out: list[ProcessedRow] = [
-        ProcessedRow(RowKind.SUBHEAD, ["Category finishing"])
-    ]
+    # A section becomes the table title and is kept on the same page as the
+    # grid. The old subhead was painted on the previous page, and the grid
+    # inherited the color-list section name.
     header = [
         "Size",
-        "Cat 1",
-        "Cat 2",
-        "Cat 3",
-        "2-tone Cat 1",
-        "2-tone Cat 2",
-        "2-tone Cat 3",
-        "Sheen add",
+        "Finishing price\nCat 1",
+        "Finishing price\nCat 2",
+        "Finishing price\nCat 3",
+        "With 2-tone\nCat 1",
+        "With 2-tone\nCat 2",
+        "With 2-tone\nCat 3",
+        "Commercial or\n0/60 sheen add",
     ]
     body: list[list[str]] = []
     i = 0
@@ -1228,7 +1498,10 @@ def _finishing_table(rows: list[list[Any]], multiplier: float) -> list[Processed
         i += 2 if nxt and not _text_at(nxt, 0) else 1
     if not body:
         return []
-    out.append(ProcessedRow(RowKind.WIDE, header))
+    out: list[ProcessedRow] = [
+        ProcessedRow(RowKind.SECTION, ["Category 1, 2 and 3 finishing prices"]),
+        ProcessedRow(RowKind.WIDE, header),
+    ]
     out.extend(ProcessedRow(RowKind.WIDE, cells) for cells in body)
     return out
 
