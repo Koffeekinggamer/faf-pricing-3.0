@@ -102,6 +102,11 @@ _WOOD_LEGEND = {
     "rusticqsw",
     "rusticqsw o",
 }
+# A rocker price column ends a wood name on one of these words. Modifiers
+# such as Red, QS, Rustic, and Wormy stay with the species that follows.
+_WOOD_SPECIES = frozenset(
+    {"oak", "maple", "hickory", "cherry", "elm", "walnut", "aspen", "qswo"}
+)
 _HEADER_WORDS = {"description", "item", "itemno", "itemnumber"}
 _UPCHARGE_ROWS = 19
 
@@ -123,12 +128,19 @@ def uses_compact_first_page(builder_name: str) -> bool:
 
 
 def pdf_build_options(builder_name: str) -> dict:
+    """PDF knobs for this day pack only.
+
+    A table of three or fewer columns otherwise starts on a fresh page, so
+    the style heading is left at the bottom of the previous page. These
+    lists keep that table on the current page, with the heading.
+    """
     if not is_day_pack_builder(builder_name):
         return {}
     return {
         "empty_table_cells_as_dash": False,
         "percent_cells_are_values": True,
         "fit_stacked_header_words": True,
+        "fresh_narrow_page": False,
     }
 
 
@@ -289,6 +301,13 @@ class _Grid:
             cleaned = cleaned[:87].rstrip(" ,") + "..."
         if self.out and self.out[-1].kind == RowKind.SUBHEAD and self.out[-1].cells == [cleaned]:
             return
+        # The shared builder leaves a heading behind when the next table
+        # opens on a new page. A fresh section keeps that heading with the table.
+        if any(row.kind == RowKind.WIDE for row in self.out) and self.out[-1].kind not in (
+            RowKind.SECTION,
+            RowKind.SUBHEAD,
+        ):
+            self.out.append(ProcessedRow(RowKind.SECTION, ["Price list"]))
         self.open = False
         self.out.append(ProcessedRow(RowKind.SUBHEAD, [cleaned]))
 
@@ -389,6 +408,33 @@ def _applied_multiplier(multiplier: float, basis: str) -> float:
 
 
 # --- Y&T Woodcraft ---------------------------------------------------------
+
+
+def _rocker_price_header(text: object) -> str:
+    """Name each wood in one Rocker Shop price column.
+
+    The sheet packs several species into a cell, split by a line break or
+    by a wide gap, and glues ``Rust.Cherry``. A slash keeps the shared
+    header from stacking every word on its own line. Each column is still
+    one price.
+    """
+    source = str(text or "").replace("\u2019", "'").replace("\u2018", "'")
+    source = re.sub(r"\bRust\.(?=\s*[A-Za-z])", "Rustic ", source, flags=re.I)
+    words = [word.strip(" ,") for word in re.split(r"\s+", source) if word.strip(" ,")]
+    woods: list[str] = []
+    buf: list[str] = []
+    for word in words:
+        buf.append(word)
+        if word.casefold() in _WOOD_SPECIES:
+            woods.append(" ".join(buf))
+            buf = []
+    if buf:
+        woods.append(" ".join(buf))
+    if not woods:
+        return "Price"
+    # One wood per line. A slash string is wider than the column and wraps
+    # a name into the next wood.
+    return "\n".join(woods)
 
 
 def _wood_header(text: object) -> str:
@@ -803,7 +849,7 @@ def _parse_rocker(path, multiplier: float) -> list[ProcessedRow]:
             return []
         labels = []
         for col in range(3, 6):
-            labels.append(_wood_header(ws.cell(header_at, col).value))
+            labels.append(_rocker_price_header(ws.cell(header_at, col).value))
         grid.set_header(["Item", "Description", *labels])
         for row in range(header_at + 1, (ws.max_row or 1) + 1):
             values = _values(ws, row, range(1, 6))

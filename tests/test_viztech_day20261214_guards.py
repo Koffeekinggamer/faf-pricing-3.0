@@ -20,6 +20,7 @@ from scripts.dealer_book import RowKind
 from scripts.multipliers_data import load_multipliers
 from scripts.viztech_book import viztech_forbidden
 from scripts.viztech_day20261214 import (
+    _rocker_price_header,
     _wood_header,
     detect_basis,
     infer_for_viztech_files,
@@ -73,10 +74,11 @@ ITEM_COUNTS = {
     "Yoder's Rocker Shop": 26,
     "Yoder's Woodworking": 26,
 }
+# Y&T was 194 pages when every 3-column table started on its own page.
 PAGE_COUNTS = {
-    "Y&T Woodcraft": 194,
+    "Y&T Woodcraft": 50,
     "Yoder's Rocker Shop": 1,
-    "Yoder's Woodworking": 7,
+    "Yoder's Woodworking": 5,
 }
 PRICE_LIST_DATES = {
     "Y&T Woodcraft": "2026-09-01",
@@ -124,6 +126,21 @@ def test_retail_ceil_uses_decimal_and_rounds_up():
     assert retail_from_amount(Decimal("27.91"), Decimal("2.7")) == 76
     assert retail_from_amount(Decimal("-14.83"), 2.7) == -41
     assert retail_from_amount(Decimal("23.47"), 2.7) == 64
+
+
+def test_rocker_price_header_separates_the_workbook_woods():
+    """The three price-column cells, one wood per line, grouped as the columns read."""
+    assert _rocker_price_header("Red Oak     Brown Maple") == "Red Oak\nBrown Maple"
+    assert (
+        _rocker_price_header(
+            "QS White Oak  Rustic Hickory Cherry        Hickory\nGrey Elm"
+        )
+        == "QS White Oak\nRustic Hickory\nCherry\nHickory\nGrey Elm"
+    )
+    assert (
+        _rocker_price_header("Rust.Cherry     Wormy Maple       Soft Maple ")
+        == "Rustic Cherry\nWormy Maple\nSoft Maple"
+    )
 
 
 def test_wood_header_keeps_a_grouped_line_wide_enough():
@@ -279,7 +296,8 @@ def test_rocker_keeps_each_wood_and_marks_a_glass_add_once(tmp_path):
     result = merge_builder_files([path], builder_name="Yoder's Rocker Shop", multiplier=2.7)
     assert result.warnings == []
     blob = _blob(result.rows)
-    assert "Red Oak Brown Maple" in blob
+    assert "Red Oak\nBrown Maple" in blob
+    assert "Cherry\nHickory" in blob
     assert "BC-550 | Bookcase | $112 | $51 | $18" in blob
     assert "Beveled glass add $41" in blob
     assert "unfinished" not in blob.casefold()
@@ -343,7 +361,10 @@ def test_dispatch_options_and_catalog_entries():
         "empty_table_cells_as_dash": False,
         "percent_cells_are_values": True,
         "fit_stacked_header_words": True,
+        "fresh_narrow_page": False,
     }
+    assert pdf_build_options("Y&T Woodcraft")["fresh_narrow_page"] is False
+    assert pdf_build_options("Yoder's Rocker Shop")["fresh_narrow_page"] is False
     assert pdf_build_options("Someone Else") == {}
     assert _sha256(REPO_ROOT / "scripts" / "price_list_date.py") == PRICE_LIST_DATE_SHA256
     assert _sha256(REPO_ROOT / "scripts" / "viztech_book.py") == VIZTECH_BOOK_SHA256
@@ -444,7 +465,83 @@ def test_day_pdfs_are_whole_dollars_and_inside_the_margin():
     assert "8 Yds" in yt and "-$" in yt
     rocker = _text("Yoder's Rocker Shop")
     assert "BOOKCASES" in rocker and "WINE CABINETS" in rocker
+    for wood in (
+        "Red Oak",
+        "Brown Maple",
+        "QS White Oak",
+        "Rustic Hickory",
+        "Grey Elm",
+        "Rustic Cherry",
+        "Wormy Maple",
+        "Soft Maple",
+    ):
+        assert wood in rocker
+    assert "Rust.Cherry" not in rocker
+    assert "Red Oak Brown Maple" not in rocker
+    assert "Rustic Hickory Cherry" not in rocker
     yww = _text("Yoder's Woodworking")
     assert "Craft Center" in yww
     assert "Rough Sawn Wormy Maple ONLY" in yww
     assert "Aspen Wood ONLY" in yww
+    assert PAGE_COUNTS["Y&T Woodcraft"] < 100
+
+
+def _pdf_body_lines(text: str, page_no: int, banner: str) -> list[str]:
+    skip = {banner, "Foothills Amish Furniture · Landrum, SC", f"Page {page_no}"}
+    lines: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line in skip or line.startswith("Updated "):
+            continue
+        lines.append(line)
+    return lines
+
+
+def test_style_headings_stay_with_their_tables():
+    """A style heading is not the last line on a page, and named orphans stay with their rows."""
+    import pdfplumber
+
+    books: dict[str, list[list[str]]] = {}
+    for name in PAGE_COUNTS:
+        path = REPO_ROOT / "sheets" / f"{slugify(name)}.pdf"
+        with pdfplumber.open(path) as pdf:
+            assert len(pdf.pages) == PAGE_COUNTS[name]
+            books[name] = [
+                _pdf_body_lines(page.extract_text() or "", index, name)
+                for index, page in enumerate(pdf.pages, start=1)
+            ]
+    assert len(books["Y&T Woodcraft"]) < 100
+
+    for name, pages in books.items():
+        kept_with_table: set[str] = set()
+        for lines in pages:
+            for prev, nxt in zip(lines, lines[1:]):
+                if nxt == "Price list":
+                    kept_with_table.add(prev)
+        assert kept_with_table, name
+        for index, lines in enumerate(pages, start=1):
+            assert lines, f"{name} page {index} is blank"
+            assert lines[-1] != "Price list", f"{name} page {index} ends on the table banner"
+            assert lines[-1] not in kept_with_table, (
+                f"{name} page {index} ends on heading {lines[-1]!r}"
+            )
+
+    def _pages(name: str, needle: str) -> list[list[str]]:
+        found = [lines for lines in books[name] if any(needle in line for line in lines)]
+        assert found, needle
+        return found
+
+    for lines in _pages("Y&T Woodcraft", "6005"):
+        blob = "\n".join(lines)
+        assert "Sofa Beds" in blob
+        assert "$6,367" in blob
+    for lines in _pages("Y&T Woodcraft", "6008"):
+        blob = "\n".join(lines)
+        assert "Recliner" in blob
+        assert "$6,159" in blob
+    for lines in _pages("Yoder's Woodworking", "Sewing Cabinet Collection"):
+        assert any("S-900" in line for line in lines)
+    for lines in _pages("Yoder's Woodworking", "Yoder's Desks"):
+        assert any("Country Lift Desk" in line or "S-700" in line for line in lines)
+    for lines in _pages("Yoder's Rocker Shop", "WINE CABINETS"):
+        assert any("WC621" in line for line in lines)
