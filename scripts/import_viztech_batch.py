@@ -36,6 +36,7 @@ from scripts import viztech_day20261210 as day_pack_1210
 from scripts import viztech_day20261211 as day_pack_1211
 from scripts import viztech_day20261212 as day_pack_1212
 from scripts import viztech_day20261213 as day_pack_1213
+from scripts import viztech_day20261214 as day_pack_1214
 from scripts.hogback_book import is_hogback_builder, pdf_build_options as hogback_pdf_options
 from scripts.viztech_book import (
     merge_builder_files,
@@ -81,7 +82,9 @@ def main() -> int:
         assert_no_approx(builder_name)
         if not files:
             continue
-        if day_pack_1213.is_day_pack_builder(builder_name):
+        if day_pack_1214.is_day_pack_builder(builder_name):
+            incoming_pld = day_pack_1214.infer_for_viztech_files(files)
+        elif day_pack_1213.is_day_pack_builder(builder_name):
             incoming_pld = day_pack_1213.infer_for_viztech_files(files)
         elif day_pack_1212.is_day_pack_builder(builder_name):
             incoming_pld = day_pack_1212.infer_for_viztech_files(files)
@@ -142,7 +145,9 @@ def main() -> int:
         slug = slugify(builder_name)
         pdf_path = SHEETS_DIR / f"{slug}.pdf"
         day_pdf = {}
-        if day_pack_1213.is_day_pack_builder(builder_name):
+        if day_pack_1214.is_day_pack_builder(builder_name):
+            day_pdf = day_pack_1214.pdf_build_options(builder_name)
+        elif day_pack_1213.is_day_pack_builder(builder_name):
             day_pdf = day_pack_1213.pdf_build_options(builder_name)
         elif day_pack_1212.is_day_pack_builder(builder_name):
             day_pdf = day_pack_1212.pdf_build_options(builder_name)
@@ -177,6 +182,7 @@ def main() -> int:
                 or day_pack_1211.uses_compact_first_page(builder_name)
                 or day_pack_1212.uses_compact_first_page(builder_name)
                 or day_pack_1213.uses_compact_first_page(builder_name)
+                or day_pack_1214.uses_compact_first_page(builder_name)
             ),
             **day_pdf,
         )

@@ -887,5 +887,23 @@
     "pdf": "sheets/Y_M_Chair.pdf",
     "updated": "2026-12-13",
     "price_list_date": "2026-10-01"
+  },
+  {
+    "name": "Y&T Woodcraft",
+    "pdf": "sheets/Y_T_Woodcraft.pdf",
+    "updated": "2026-12-14",
+    "price_list_date": "2026-09-01"
+  },
+  {
+    "name": "Yoder's Rocker Shop",
+    "pdf": "sheets/Yoder_s_Rocker_Shop.pdf",
+    "updated": "2026-12-14",
+    "price_list_date": "2025-01-01"
+  },
+  {
+    "name": "Yoder's Woodworking",
+    "pdf": "sheets/Yoder_s_Woodworking.pdf",
+    "updated": "2026-12-14",
+    "price_list_date": "2026-01-01"
   }
 ]
