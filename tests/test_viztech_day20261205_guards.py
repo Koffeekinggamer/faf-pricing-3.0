@@ -43,8 +43,8 @@ PRICE_LIST_DATE_SHA256 = "0b35c32a3e80e84a4de03f02f4b799b127c17697bedfde0f469aa5
 # Re-pinned for the Hogback Pricing-sheet dispatch hook, then the
 # day20261211 dispatch hook only.
 # Re-pinned again for the day20261212 dispatch hook only.
-VIZTECH_BOOK_SHA256 = "fc080a374b8ff80192a5cd4d33f056e53ab1f7e5c06c5e997361c9d3efe94e67"
-IMPORT_VIZTECH_BATCH_SHA256 = "8b2448ddb2e42d2d17a43862e468d6c75c895b79b6e938327ffb81e88cc7b490"
+VIZTECH_BOOK_SHA256 = "efb087caf1ecc1bcabaccd052a6d41e3a96d75cb71999231fed43b63c023410f"
+IMPORT_VIZTECH_BATCH_SHA256 = "8517064d1fe697288cfb470b98390c57e0ca18f78d6bf19f843894322eff7f35"
 
 # Look-alike wholesale amounts. None of these are vendor cells.
 A = Decimal("47.13")
