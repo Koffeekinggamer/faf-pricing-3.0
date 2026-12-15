@@ -15,6 +15,7 @@ from scripts.archive_batch1_book import (
     BUILDERS,
     CentsPriceError,
     PRICE_LIST_DATE,
+    _split_runon_wood,
     forbidden_hits,
     format_dollars,
     money_whole_dollars,
@@ -41,8 +42,8 @@ NEIGHBORS = {
 PAGE_COUNTS = {
     "Barnwood_Furniture.pdf": 3,
     "Levi_s_Outdoor_Furniture.pdf": 7,
-    "Millers_Woodshop.pdf": 11,
-    "Ridgeview_Woodcraft.pdf": 18,
+    "Millers_Woodshop.pdf": 10,
+    "Ridgeview_Woodcraft.pdf": 17,
     "Meadow_Rock_Furniture.pdf": 18,
 }
 
@@ -68,6 +69,12 @@ _CONTACT = re.compile(
     re.I,
 )
 _CENTS = re.compile(r"\$\d[\d,]*\.\d")
+# RusticCherry, WormyMaple, Br.Maple. A spaced name is not a hit.
+_RUNON_WOOD = re.compile(
+    r"\b(?:Rustic|Wormy|Brown|White|Hard|Sap)"
+    r"(?:Cherry|Hickory|Maple|QSWO|Walnut|Oak|Elm|Ash|Pine)\b"
+    r"|\bBr\.Maple\b"
+)
 
 
 def test_made_up_prices_stay_whole_dollars_and_cents_abort():
@@ -95,6 +102,52 @@ def test_made_up_wording_is_cleaned_or_dropped():
     assert not should_drop_text("24 inch barstool with swivel")
     rows = [ProcessedRow(RowKind.PROSE, ["Dealer cost is wholesale"])]
     assert forbidden_hits(rows)
+
+
+def test_run_together_wood_names_split_on_species_boundaries():
+    assert _split_runon_wood("RusticCherry") == "Rustic Cherry"
+    assert _split_runon_wood("WormyMaple") == "Wormy Maple"
+    assert _split_runon_wood("RusticHickory") == "Rustic Hickory"
+    assert _split_runon_wood("RusticQSWO") == "Rustic QSWO"
+    assert _split_runon_wood("Br.Maple") == "Br. Maple"
+    assert _split_runon_wood("Hickory,Elm") == "Hickory, Elm"
+    # A thousands separator is not a species boundary.
+    assert _split_runon_wood("1,261.00") == "1,261.00"
+
+
+def test_stacked_header_labels_stay_on_their_price_column():
+    from scripts.archive_batch1_book import Tok, _headers_for_centers
+
+    # Made-up geometry: a wide top label must not slide onto the next price,
+    # and the bottom-row name (including Add) stays on its own column.
+    lines = [
+        [
+            Tok("Oak", 90, 120, 10),
+            Tok("Maple", 170, 230, 10),
+            Tok("Walnut", 280, 330, 10),
+            Tok("Deer", 390, 420, 10),
+            Tok("Scene", 422, 460, 10),
+        ],
+        [
+            Tok("Cherry", 175, 225, 22),
+            Tok("on", 400, 418, 22),
+            Tok("Glass", 420, 460, 22),
+        ],
+        [
+            Tok("Oak", 95, 120, 34),
+            Tok("QSWO", 180, 220, 34),
+            Tok("Walnut", 290, 330, 34),
+            Tok("Add", 410, 440, 34),
+        ],
+    ]
+    headers = _headers_for_centers(lines, [105, 200, 305, 430])
+    assert headers[0] == "Oak"
+    assert "Maple" in headers[1] and "QSWO" in headers[1]
+    assert headers[2] == "Walnut"
+    assert "Deer Scene on Glass" in headers[3]
+    assert "Add" in headers[3]
+    assert "Walnut" not in headers[3]
+    assert all(not header.startswith("Price") for header in headers)
 
 
 def test_option_notes_are_not_rows_and_touching_finish_words_stay_split():
@@ -182,3 +235,47 @@ def test_committed_pdfs_wording_margins_and_spots():
         assert _CONTACT.search(body) is None
         for token in spots:
             assert token in body, f"{filename} missing {token}"
+
+
+def _pdftotext(path: Path) -> str:
+    import subprocess
+
+    return subprocess.check_output(["pdftotext", "-layout", str(path), "-"], text=True)
+
+
+def test_batch1_pdfs_have_no_run_together_wood_names():
+    for filename in PAGE_COUNTS:
+        text = _pdftotext(REPO / "sheets" / filename)
+        assert _RUNON_WOOD.search(text) is None, f"{filename} has a run-together wood name"
+        assert "Size in Inches" not in text
+
+
+def test_millers_gun_cabinet_walnut_column():
+    import pdfplumber
+
+    path = REPO / "sheets" / "Millers_Woodshop.pdf"
+    text = _pdftotext(path)
+    assert "Price (2)" not in text
+    with pdfplumber.open(path) as doc:
+        page = next(p for p in doc.pages if "61M" in (p.extract_text() or ""))
+        body = page.extract_text() or ""
+        assert "Oak" in body and "QSWO" in body and "Walnut" in body
+        words = page.extract_words() or []
+
+    def mid(word: dict) -> float:
+        return (float(word["x0"]) + float(word["x1"])) / 2.0
+
+    sku = next(word for word in words if word["text"] == "61M")
+    amount = next(
+        word
+        for word in words
+        if word["text"] in {"$2,438", "2,438"} and abs(float(word["top"]) - float(sku["top"])) < 6
+    )
+    labels = [
+        word
+        for word in words
+        if word["text"] in {"Oak", "QSWO", "Walnut", "Deer", "Add"}
+        and float(word["top"]) < float(amount["top"]) - 2
+    ]
+    nearest = min(labels, key=lambda word: abs(mid(word) - mid(amount)))
+    assert nearest["text"] == "Walnut"

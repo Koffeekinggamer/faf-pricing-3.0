@@ -424,7 +424,7 @@ def _cluster_lines(words: list[dict], y_tol: float = 2.6) -> list[list[Tok]]:
     cleaned: list[list[Tok]] = []
     for line in lines:
         line.sort(key=lambda t: t.x0)
-        joined = _join_spaced(line)
+        joined = _repair_wood_tokens(_join_spaced(line))
         if _is_garbage(joined):
             continue
         cleaned.append(joined)
@@ -437,7 +437,20 @@ def _is_garbage(toks: list[Tok]) -> bool:
     if any(is_price_like(t.text) for t in toks):
         return False
     singles = sum(1 for t in toks if len(t.text.strip(".,")) <= 1)
-    return singles >= 8 and singles / len(toks) > 0.55
+    if singles >= 8 and singles / len(toks) > 0.55:
+        return True
+    # Rotated margin text (address, "Pricing") lands as overlapping scraps
+    # such as "Ro ad d" and "cu ri ci". A real wood or H/W/D line does not.
+    cores = [re.sub(r"[^A-Za-z0-9]", "", t.text) for t in toks]
+    cores = [core for core in cores if core]
+    if not cores or any(len(core) > 3 for core in cores):
+        return False
+    letters = {core.lower() for core in cores}
+    if letters <= {"h", "w", "d"}:
+        return False
+    if letters & (_WOOD_WORD_SET | {"add", "rail", "rails", "flat", "mpl", "elm"}):
+        return False
+    return True
 
 
 def _line_text(toks: list[Tok]) -> str:
@@ -478,6 +491,132 @@ def detect_builder_key(path: Path) -> str:
 
 def _is_add_line(text: str) -> bool:
     return bool(_ADD_RE.search(text))
+
+
+def _is_addon_note(text: str) -> bool:
+    """``add $11`` or ``deduct 10%``. A column headed ``Add`` is not a note."""
+    if not _is_add_line(text):
+        return False
+    return bool(
+        re.search(
+            r"(?i)\b(?:adds?|deducts?)\b\s*[$%]?\s*\d"
+            r"|\d[^A-Za-z]{0,8}\b(?:adds?|deducts?)\b",
+            text,
+        )
+    )
+
+
+# Whole species words. Longer names are listed first so "hickory" wins over "hi".
+_WOOD_WORDS: tuple[str, ...] = (
+    "unfinished",
+    "finished",
+    "hickory",
+    "cherry",
+    "walnut",
+    "wormy",
+    "rustic",
+    "maple",
+    "qswo",
+    "brown",
+    "white",
+    "hard",
+    "pine",
+    "ash",
+    "elm",
+    "oak",
+    "sap",
+)
+_WOOD_WORD_SET = frozenset(_WOOD_WORDS)
+
+
+def _is_one_wood(text: str) -> bool:
+    """A species word, optionally with trailing punctuation. Digits stay separate."""
+    if not re.fullmatch(r"[A-Za-z]+[,.;:]*", text or ""):
+        return False
+    core = re.sub(r"[^A-Za-z]", "", text)
+    return core.lower() in _WOOD_WORD_SET
+
+
+def _segment_woods(text: str) -> list[str] | None:
+    """Split RusticCherry into Rustic + Cherry. A single species stays whole."""
+    match = re.match(r"^([A-Za-z]+)([^A-Za-z]*)$", text or "")
+    if not match:
+        return None
+    core, punct = match.group(1), match.group(2)
+    low = core.lower()
+    parts: list[str] = []
+    index = 0
+    words = sorted(_WOOD_WORDS, key=len, reverse=True)
+    while index < len(low):
+        found = next((word for word in words if low.startswith(word, index)), None)
+        if not found:
+            return None
+        parts.append(core[index : index + len(found)])
+        index += len(found)
+    if len(parts) < 2:
+        return None
+    if punct:
+        parts[-1] = parts[-1] + punct
+    return parts
+
+
+def _split_runon_wood(text: str) -> str:
+    """Put spaces back into run-together species names."""
+    if not text or not re.search(r"[A-Za-z]", text) or is_price_like(text):
+        return text
+    spaced = re.sub(
+        r"\.(?=(?:Maple|Cherry|Oak|Hickory|Walnut|Elm|Ash|QSWO|Pine))",
+        ". ",
+        text or "",
+        flags=re.I,
+    )
+
+    def piece(bit: str) -> str:
+        parts = _segment_woods(bit)
+        return " ".join(parts) if parts else bit
+
+    if "," in spaced:
+        chunks = re.split(r"(,)", spaced)
+        built: list[str] = []
+        for chunk in chunks:
+            built.append(", " if chunk == "," else piece(chunk))
+        joined = "".join(built)
+        joined = re.sub(r"\s+,", ",", joined)
+        joined = re.sub(r",(?=\S)", ", ", joined)
+        return re.sub(r"\s{2,}", " ", joined).strip()
+    return piece(spaced)
+
+
+def _repair_wood_tokens(toks: list[Tok]) -> list[Tok]:
+    """Rejoin Rus/tic and split RusticCherry. Real word spaces stay put."""
+    merged: list[Tok] = []
+    for tok in toks:
+        if (
+            merged
+            and not is_price_like(tok.text)
+            and not is_price_like(merged[-1].text)
+        ):
+            prev = merged[-1]
+            gap = tok.x0 - prev.x1
+            concat = prev.text + tok.text
+            one = _is_one_wood(concat)
+            multi = _segment_woods(concat) is not None
+            if one and -1.0 <= gap <= 4.0:
+                merged[-1] = Tok(concat, prev.x0, tok.x1, prev.top)
+                continue
+            # Touching letters of two species (HickoryElm), not a real gap.
+            if multi and -1.0 <= gap <= 0.8:
+                merged[-1] = Tok(concat, prev.x0, tok.x1, prev.top)
+                continue
+        merged.append(tok)
+    repaired: list[Tok] = []
+    for tok in merged:
+        if is_price_like(tok.text) or not re.search(r"[A-Za-z]", tok.text):
+            repaired.append(tok)
+            continue
+        text = _split_runon_wood(tok.text)
+        repaired.append(tok if text == tok.text else Tok(text, tok.x0, tok.x1, tok.top))
+    return repaired
 
 
 def _is_option_price(tok: Tok, line: list[Tok]) -> bool:
@@ -786,7 +925,7 @@ def _noise_header(text: str, line_has_size_labels: bool) -> bool:
 
 _SPECIES_RE = re.compile(
     r"(?i)\b(?:oaks?|maples?|cherr(?:y|ies)|hickory|walnuts?|elms?|ash|pines?"
-    r"|unfin(?:ished)?|finish(?:ed)?|qswo|rustic|wormy)(?-i:(?![a-z]))"
+    r"|unfin(?:ished)?|finish(?:ed)?|qswo|rustic|wormy|sap)(?-i:(?![a-z]))"
 )
 
 
@@ -872,7 +1011,7 @@ def _header_lines_near(pending: list[list[Tok]], price_top: float) -> list[list[
         if gap < 0:
             continue
         # Wood names sit above a size note. 80pt misses that stack.
-        if (_is_wood_header_line(line) or _is_unf_fin_band(line)) and gap <= 180:
+        if (_is_wood_header_line(line) or _is_unf_fin_band(line) or _is_size_banner(line)) and gap <= 180:
             kept.append(line)
         elif gap <= 80:
             kept.append(line)
@@ -923,13 +1062,93 @@ def _coverage(tok: Tok, siblings: list[Tok], cap: float = 58.0) -> tuple[float, 
     return left, right
 
 
+def _size_word(text: str) -> bool:
+    return text.strip(" .:;#").lower() in {"size", "in", "inches", "inch"}
+
+
+def _strip_size_words(line: list[Tok]) -> list[Tok]:
+    return [tok for tok in line if not _size_word(tok.text)]
+
+
+def _is_size_banner(line: list[Tok]) -> bool:
+    """``Size in Inches`` plus, sometimes, the wood that shares that row."""
+    if not any(_size_word(tok.text) for tok in line):
+        return False
+    rest = _strip_size_words(line)
+    if not rest:
+        return True
+    if len(rest) > 6:
+        return False
+    return (
+        _is_wood_header_line(rest)
+        or _mostly_species(_line_text(rest))
+        or _is_species_line(rest)
+    )
+
+
+def _phrase_columns(x0: float, x1: float, centers: list[float]) -> list[int]:
+    """Columns this label belongs on.
+
+    A species between an Unfinished/Finished pair (or Flat and w/Rail) is close
+    to both prices, so it labels both. A label that sits on one price, even if
+    its box nearly touches the next price, stays on that one column. A banner
+    that covers three or more prices is a title, not a column name.
+    """
+
+    def dist(center: float) -> float:
+        if x0 <= center <= x1:
+            return 0.0
+        if center < x0:
+            return x0 - center
+        return center - x1
+
+    scored = [(dist(center), index) for index, center in enumerate(centers)]
+    hits = [(gap, index) for gap, index in scored if gap <= 22.0]
+    if not hits:
+        return []
+    inside = [index for gap, index in hits if gap == 0.0]
+    if len(inside) > 2:
+        return []
+    if len(hits) == 1:
+        return [hits[0][1]]
+    nearest = min(gap for gap, _index in hits)
+    close = [index for gap, index in hits if gap - nearest <= 16.0]
+    close.sort()
+    if len(close) == 2 and close[1] == close[0] + 1:
+        return close
+    if len(close) == 1:
+        return close
+    best = min(hits, key=lambda pair: (pair[0], pair[1]))
+    return [best[1]]
+
+
+def _stack_header(labels: list[str]) -> str:
+    """One species per line. ``on Glass`` stays with the line above it."""
+    merged: list[str] = []
+    for label in labels:
+        if merged and re.match(r"(?i)on\b", label):
+            merged[-1] = f"{merged[-1]} {label}"
+        elif merged and re.fullmatch(r"(?i)maple,?", label) and re.search(r"(?i)\bbrown,?\s*$", merged[-1]):
+            # "Brown" on one row and "Maple" on the next are one species.
+            merged[-1] = re.sub(r",?\s*$", "", merged[-1]) + " Maple"
+        else:
+            merged.append(label)
+    return "\n".join(merged).strip()
+
+
 def _headers_for_centers(
     header_lines: list[list[Tok]], centers: list[float]
 ) -> list[str]:
     buckets: list[list[tuple[float, str]]] = [[] for _ in centers]
     for line in header_lines:
         raw = _line_text(line)
-        if should_drop_text(raw) or _is_grid_line(line) or _is_add_line(raw):
+        if should_drop_text(raw) or _is_grid_line(line) or _is_addon_note(raw):
+            continue
+        if (
+            _looks_like_heading(polish(raw))
+            and not _is_species_line(line)
+            and not _is_unf_fin_band(line)
+        ):
             continue
         has_size = any(t.text.strip(".:") in {"W", "D", "H"} for t in line) and any(
             t.text.lower().startswith("unf") or t.text.lower().startswith("fin") for t in line
@@ -937,9 +1156,7 @@ def _headers_for_centers(
         useful = [
             t
             for t in line
-            if not is_price_like(t.text)
-            and not _noise_header(t.text, has_size)
-            and t.mid >= centers[0] - 24
+            if not is_price_like(t.text) and not _noise_header(t.text, has_size) and not _size_word(t.text)
         ]
         if not useful:
             continue
@@ -965,8 +1182,14 @@ def _headers_for_centers(
                 phrases.append([tok])
         for phrase in phrases:
             label = polish(" ".join(t.text for t in phrase)).strip(" ,;")
-            if not label or _noise_header(label, False) or len(label) > 40 or _is_add_line(label):
+            if not label or _noise_header(label, False) or _size_word(label):
                 continue
+            if len(label) > 64 and not _mostly_species(label):
+                continue
+            if _is_addon_note(label):
+                continue
+            if re.fullmatch(r"(?i)adds?", label):
+                label = "Add"
             low = label.lower().rstrip(".")
             if low in {"unf", "unfinish", "unfinished"}:
                 label = "Unfinished"
@@ -982,12 +1205,8 @@ def _headers_for_centers(
                 if abs(centers[nearest] - x0) <= 24:
                     buckets[nearest].append((top, label))
                 continue
-            # A short wood name sits between its Unfinished/Finished pair.
-            # 22pt reaches both prices of that pair and stops before the next.
-            pad = 22.0
-            for index, center in enumerate(centers):
-                if x0 - pad <= center <= x1 + pad:
-                    buckets[index].append((top, label))
+            for index in _phrase_columns(x0, x1, centers):
+                buckets[index].append((top, label))
     headers: list[str] = []
     for bucket in buckets:
         seen: list[str] = []
@@ -997,7 +1216,7 @@ def _headers_for_centers(
         # Species first, Unfinished/Finished last.
         tail = [s for s in seen if s in {"Unfinished", "Finished"}]
         head = [s for s in seen if s not in {"Unfinished", "Finished"}]
-        text = "\n".join(head + tail).strip()
+        text = _stack_header(head + tail)
         headers.append(text or "Price")
     used: dict[str, int] = {}
     unique: list[str] = []
@@ -1008,9 +1227,58 @@ def _headers_for_centers(
     return unique
 
 
-def _left_label(line: list[Tok], first_center: float) -> str:
-    parts = [t.text for t in line if t.mid < first_center - 12 and not is_price_like(t.text)]
+def _left_label(line: list[Tok], first_center: float, skip: set[int] | None = None) -> str:
+    skipped = skip or set()
+    parts = [
+        t.text
+        for t in line
+        if id(t) not in skipped and t.mid < first_center - 12 and not is_price_like(t.text)
+    ]
     return polish(" ".join(parts))
+
+
+def _dimension_token(text: str) -> bool:
+    return bool(re.fullmatch(r"\d{1,3}(?:/\d+)?\"?", (text or "").strip()))
+
+
+def _size_anchors(header_lines: list[list[Tok]], first_center: float) -> list[float]:
+    """X centers of the W / D / H labels that sit left of the prices."""
+    mids: list[float] = []
+    for line in header_lines:
+        for tok in line:
+            if tok.text.strip(".:") in {"W", "D", "H"} and tok.x1 < first_center - 4:
+                mids.append(tok.mid)
+    mids.sort()
+    anchors: list[float] = []
+    for mid in mids:
+        if not anchors or mid - anchors[-1] > 8:
+            anchors.append(mid)
+        else:
+            anchors[-1] = (anchors[-1] + mid) / 2.0
+    return anchors
+
+
+def _row_size(line: list[Tok], anchors: list[float]) -> tuple[str, set[int]]:
+    if not anchors:
+        return "", set()
+    groups: dict[int, list[Tok]] = {}
+    used: set[int] = set()
+    for tok in line:
+        if is_price_like(tok.text) or not _dimension_token(tok.text):
+            continue
+        nearest = min(range(len(anchors)), key=lambda i: abs(anchors[i] - tok.mid))
+        if abs(anchors[nearest] - tok.mid) > 16:
+            continue
+        groups.setdefault(nearest, []).append(tok)
+        used.add(id(tok))
+    parts: list[str] = []
+    for index in sorted(groups):
+        bits = [
+            tok.text.replace('"', "")
+            for tok in sorted(groups[index], key=lambda item: item.x0)
+        ]
+        parts.append(" ".join(bits))
+    return " x ".join(parts), used
 
 
 def _looks_like_heading(text: str) -> bool:
@@ -1134,6 +1402,9 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
                     if _is_section_label(label) and not _is_add_line(label):
                         emit_section(label)
                 headers = _headers_for_centers(header_src, centers)
+                anchors = _size_anchors(header_src, centers[0])
+                sized = [_row_size(data_line, anchors) for data_line in table_lines]
+                use_size = bool(anchors) and any(size for size, _used in sized)
                 inherited = False
                 if _generic_headers(headers) and saved_columns:
                     mapped = []
@@ -1158,15 +1429,17 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
                                 break
                         else:
                             saved_columns.append((center, header))
-                rows.append(ProcessedRow(RowKind.WIDE, ["Item", *headers]))
-                for data_line, note in zip(table_lines, table_notes):
-                    label = _left_label(data_line, centers[0])
+                lead = ["Item", "Size"] if use_size else ["Item"]
+                rows.append(ProcessedRow(RowKind.WIDE, [*lead, *headers]))
+                for (data_line, note), (size, used) in zip(zip(table_lines, table_notes), sized):
+                    label = _left_label(data_line, centers[0], used if use_size else None)
                     if note:
                         label = f"{label}; {note}".strip("; ")
                     values = _row_values(data_line, centers)
-                    if not label and not any(values):
+                    if not label and not any(values) and not size:
                         continue
-                    rows.append(ProcessedRow(RowKind.WIDE, [label, *values]))
+                    body = [size] if use_size else []
+                    rows.append(ProcessedRow(RowKind.WIDE, [label, *body, *values]))
                     pairs = [
                         (headers[i].replace("\n", " "), values[i])
                         for i in range(len(headers))
@@ -1208,7 +1481,7 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
                         flush_table()
                     rows.append(ProcessedRow(RowKind.PROSE, [band_note]))
                     raw = _line_text(line)
-                if _is_add_line(raw) and not _is_grid_line(line):
+                if _is_addon_note(raw) and not _is_grid_line(line):
                     if table_lines:
                         flush_table()
                     prose = polish(raw)
@@ -1222,10 +1495,23 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
                         centers_now = _column_centers([line])
                         for earlier in pending:
                             earlier_raw = _line_text(earlier)
-                            if _is_add_line(earlier_raw):
+                            if _is_size_banner(earlier):
+                                near.append(earlier)
+                                continue
+                            if _is_addon_note(earlier_raw) or (
+                                _is_add_line(earlier_raw) and not _is_species_line(earlier)
+                            ):
                                 far.append(earlier)
                                 continue
                             if _is_note_line(earlier):
+                                far.append(earlier)
+                                continue
+                            earlier_text = polish(earlier_raw)
+                            if (
+                                _looks_like_heading(earlier_text)
+                                and not _is_species_line(earlier)
+                                and not _is_unf_fin_band(earlier)
+                            ):
                                 far.append(earlier)
                                 continue
                             gap = _line_top(line) - _line_top(earlier)
@@ -1242,14 +1528,15 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
                                 far.append(earlier)
                         for earlier in far:
                             earlier_raw = _line_text(earlier)
-                            earlier_text = polish(earlier_raw)
-                            if not earlier_text or should_drop_text(earlier_raw):
+                            visible = _strip_size_words(earlier)
+                            earlier_text = polish(_line_text(visible))
+                            if not earlier_text or should_drop_text(earlier_raw) or _is_size_banner(earlier):
                                 continue
                             if _is_wood_list(earlier_text) or (
                                 _is_species_line(earlier) and _over_prices(earlier, centers_now)
                             ):
                                 continue
-                            if _looks_like_heading(earlier_text) and not _is_add_line(earlier_raw):
+                            if _looks_like_heading(earlier_text) and not _is_addon_note(earlier_raw):
                                 emit_section(earlier_text)
                             else:
                                 rows.append(ProcessedRow(RowKind.PROSE, [earlier_text]))
@@ -1293,6 +1580,11 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
                     pending = [line]
                     continue
 
+                if table_lines and _is_size_banner(line):
+                    flush_table()
+                    pending = [line]
+                    continue
+
                 if table_lines:
                     centers = table_centers or [9999]
                     label = _left_label(line, centers[0])
@@ -1324,9 +1616,9 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
             flush_table()
             for line in pending:
                 raw = _line_text(line)
-                if should_drop_text(raw):
+                if should_drop_text(raw) or _is_size_banner(line):
                     continue
-                prose = polish(raw)
+                prose = polish(_line_text(_strip_size_words(line)))
                 if not prose or prose.lower() in {"notes", "note"} or re.fullmatch(r"\d{1,2}", prose):
                     continue
                 if _is_species_line(line) and table_centers and _over_prices(line, table_centers):
