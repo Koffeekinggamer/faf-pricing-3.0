@@ -65,7 +65,14 @@ def test_backfill_matches_builders_json():
     names = {b["name"] for b in builders}
     assert set(m.keys()) == names
     for name, mult in m.items():
-        if name == "Smith Brothers":
+        if name in {
+            "Smith Brothers",
+            "Barnwood Furniture",
+            "Levi's Outdoor Furniture",
+            "Meadow Rock Furniture",
+            "Millers Woodshop",
+            "Ridgeview Woodcraft",
+        }:
             assert mult == 1.0
         elif name == "Rainbow Bedding":
             assert mult == 2.82
