@@ -687,6 +687,12 @@
     "price_list_date": "2026-09-01"
   },
   {
+    "name": "Sara Allen Furniture",
+    "pdf": "sheets/Sara_Allen_Furniture.pdf",
+    "updated": "2026-12-15",
+    "price_list_date": "2027-01-01"
+  },
+  {
     "name": "Schrock's Furniture",
     "pdf": "sheets/Schrock_s_Furniture.pdf",
     "updated": "2026-12-07",
