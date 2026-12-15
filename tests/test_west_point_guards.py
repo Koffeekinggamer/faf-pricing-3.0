@@ -1,0 +1,157 @@
+"""West Point Woodworking retail pass-through guards. Fixtures are made up."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pdfplumber
+
+from scripts.builders_data import load_builders, slugify
+from scripts.multipliers_data import load_multipliers, load_passthrough_builders
+from scripts.pdf_overlap_check import assert_pdfs_no_overlap
+from scripts.pdf_quality_check import find_text_past_right_margin
+from scripts.west_point_book import (
+    BUILDER,
+    MULTIPLIER,
+    PRICE_LIST_DATE,
+    Word,
+    _parse_block,
+    clean_customer_text,
+    format_config,
+    west_point_forbidden,
+)
+from scripts.dealer_book import ProcessedRow, RowKind
+
+REPO = Path(__file__).resolve().parents[1]
+PDF = REPO / "sheets" / "West_Point_Woodworking.pdf"
+
+_FORBIDDEN = re.compile(
+    r"wholesale|dealer|\bcosts?\b|markup|multiplier|net\s*30|discontinued|"
+    r"approx|call for|contact us",
+    re.I,
+)
+
+
+def _word(text: str, x: float, top: float, size: float = 9.0) -> Word:
+    return Word(text=text, x0=x, x1=x + 20, top=top, size=size)
+
+
+def _sample_block():
+    words = [
+        _word("UNFINISHED", 140, 40, 11),
+        _word("FINISHED", 240, 40, 11),
+        _word("OAK", 125, 55),
+        _word("CHERRY", 190, 55),
+        _word("OAK", 230, 55),
+        _word("CHERRY", 270, 55),
+        _word("SOLID", 40, 100),
+        _word("TOP", 40, 112),
+        _word("30x42", 80, 100),
+        _word("11111", 125, 100),
+        _word("22222", 190, 100),
+        _word("33333", 230, 100),
+        _word("44444", 270, 100),
+        _word("Add", 640, 100),
+        _word("$120", 660, 100),
+        _word("•", 500, 70),
+        _word("When", 512, 70),
+        _word("using", 545, 70),
+        _word("a", 570, 70),
+        _word("computer,", 590, 70),
+        _word("enter", 640, 70),
+        _word("the", 670, 70),
+        _word("price", 690, 70),
+        _word('9-12"', 40, 140),
+        _word("LEAVES", 40, 152),
+        _word('16"-20"', 80, 140),
+        _word("12121", 125, 140),
+        _word("23232", 190, 140),
+        _word("34343", 230, 140),
+        _word("45454", 270, 140),
+    ]
+    return _parse_block("Sample Table", words)
+
+
+def test_fixture_prices_pass_through_and_ranges_stay_readable():
+    block = _sample_block()
+    assert block is not None
+    assert block["unfinished"] == 2
+    assert block["finished"] == 2
+    assert block["headers"][2].startswith("Unfinished\nOak")
+    assert block["headers"][4].startswith("Finished\nOak")
+    solid = block["items"][0]
+    leaves = block["items"][1]
+    assert solid[0] == "Solid top"
+    assert solid[1] == "30 x 42 in."
+    assert solid[2:6] == ["$11,111", "$22,222", "$33,333", "$44,444"]
+    assert "Add $120" in solid[-1]
+    assert leaves[0] == "9-12 in. leaves"
+    assert leaves[1] == "16 to 20 in."
+    assert leaves[2] == "$12,121"
+    blob = " ".join(" ".join(row) for row in block["items"])
+    assert "computer" not in blob.casefold()
+    assert "\u2014" not in blob and "\u2013" not in blob
+    assert west_point_forbidden(
+        [ProcessedRow(RowKind.WIDE, row) for row in block["items"]]
+    ) == []
+
+
+def test_leaf_code_keeps_hyphen_and_prose_range_uses_to():
+    assert format_config(["9-12\"", "LEAVES"]) == "9-12 in. leaves"
+    assert clean_customer_text('16"-20"') == "16 to 20 in."
+    assert clean_customer_text("For 1-1/4 in. top, add 30%") == "For 1 1/4 in. top, add 30%"
+    assert clean_customer_text("5-7 leaves") == "5 to 7 leaves"
+    assert "\u2013" not in clean_customer_text("9\u201312")
+    assert "\u2014" not in clean_customer_text("oak\u2014cherry")
+
+
+def test_passthrough_entry_is_one():
+    names = load_passthrough_builders()
+    assert BUILDER in names
+    assert "Smith Brothers" in names
+    multipliers = load_multipliers(REPO / "data" / "multipliers.json")
+    assert multipliers[BUILDER] == MULTIPLIER == 1.0
+
+
+def test_catalog_entry_sorted_in_the_w_section():
+    builders = load_builders(REPO / "data" / "builders.json")
+    assert len(builders) == 160
+    names = [row["name"] for row in builders]
+    index = names.index(BUILDER)
+    assert names[index - 1] == "Wengerd Wood Products"
+    assert names[index + 1] == "Wildwood Rustic Creations"
+    entry = builders[index]
+    assert entry["pdf"] == "sheets/West_Point_Woodworking.pdf"
+    assert entry["price_list_date"] == PRICE_LIST_DATE
+    assert entry["updated"] == "2026-12-15"
+    assert "note" not in entry
+    assert slugify(BUILDER) == "West_Point_Woodworking"
+
+
+def test_committed_pdf_prices_wording_dashes_and_margins():
+    assert PDF.is_file()
+    assert_pdfs_no_overlap([PDF])
+    assert find_text_past_right_margin(PDF) == []
+    with pdfplumber.open(PDF) as doc:
+        assert len(doc.pages) >= 100
+        assert doc.pages[0].width > doc.pages[0].height
+        body = "\n".join((page.extract_text() or "") for page in doc.pages)
+    assert _FORBIDDEN.search(body) is None
+    assert "\u2014" not in body and "\u2013" not in body
+    assert re.search(r"\$\d[\d,]*\.\d", body) is None
+    assert "@" not in body
+    for price in (
+        "$1,699",
+        "$2,056",
+        "$5,419",
+        "$1,823",
+        "$2,106",
+        "$2,677",
+        "$969",
+        "$4,828",
+    ):
+        assert price in body
+    assert "9-12 in. leaves" in body
+    assert "16 to 20 in." in body
+    assert "Unfinished" in body and "Finished" in body
