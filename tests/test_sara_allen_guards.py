@@ -259,7 +259,7 @@ def test_synthetic_book_marks_up_once_and_drops_hidden_text(tmp_path: Path):
     assert "12%" in text
     assert "Armories" not in text
     assert "Armoires" in text
-    assert "Blue, Red, Brown" in text
+    assert "Blue, Red or Brown" in text
     assert "\u2013" not in text and "\u2014" not in text
     assert "wholesale" not in text.casefold()
     assert "dealer" not in text.casefold()
@@ -303,7 +303,7 @@ def test_synthetic_book_marks_up_once_and_drops_hidden_text(tmp_path: Path):
     assert _money(_DIVIDER) in text
     # 6.06 x 2.7 = 16.362 -> 17. A second pass would be 46.
     assert "$46" not in text
-    assert "Available in Models: 10, 11, 12" in text
+    assert "Hidden Drawers (available in models 10, 11, 12)" in text
     assert "Products Continued" in text
     assert "Prices effective July 4, 1999" in text
 
@@ -322,6 +322,120 @@ def test_synthetic_book_marks_up_once_and_drops_hidden_text(tmp_path: Path):
     assert "Any wood" in body
     assert "12%" in body
     assert "15%" not in body
+
+
+_RETAIL_OPTION_ROWS = (
+    ("Velvet color change (from Black to Blue, Red or Brown)", ""),
+    ("All Armoires and Mirrored Armoires", "$68"),
+    ("Small Cabinets", "$41"),
+    ("Finish Options", ""),
+    ("Paint & Glaze", "$297"),
+    ("Solid Paint", "$149"),
+    (
+        "Hidden Drawers (available in models 110, 111, 121, 122, 123, 220, "
+        "510, 511, 610, 611, 621, 631)",
+        "",
+    ),
+    ("Armoires", "$338"),
+    ("Dressing Tables", "$338"),
+    ("Locks", ""),
+    ("Gang Lock", "$608"),
+    ("Lock Per Drawer", "$81"),
+    ("Extras", ""),
+    ("Extra Ring Bar", "$68"),
+    ("Extra Wood Divider", "$41"),
+    ("Dressing Table Mirror", ""),
+    ("No Trifold Mirror, credit", "-$176"),
+    ("No Single Mirror, credit", "-$122"),
+)
+_PRICE_TOKEN = re.compile(r"-?\$[\d,]+")
+
+
+def _option_pairs(rows):
+    pairs = []
+    in_options = False
+    for row in rows:
+        if row.kind == RowKind.SECTION and row.cells == ["Options"]:
+            in_options = True
+            continue
+        if not in_options or row.kind != RowKind.WIDE:
+            continue
+        assert len(row.cells) == 2, row.cells
+        pairs.append((str(row.cells[0]), str(row.cells[1])))
+    return pairs
+
+
+def _assert_price_on_label_row(pairs):
+    assert pairs
+    for label, price in pairs:
+        assert label
+        assert "\u2013" not in label + price and "\u2014" not in label + price
+        assert _PRICE_TOKEN.search(label) is None
+        if _PRICE_TOKEN.fullmatch(price):
+            assert price
+            assert price not in label
+
+
+def _pdf_option_rows(path: Path):
+    import pdfplumber
+
+    found = []
+    with pdfplumber.open(path) as doc:
+        for page in doc.pages:
+            for table in page.find_tables() or []:
+                data = table.extract() or []
+                if not data:
+                    continue
+                first = re.sub(r"\s+", " ", (data[0][0] or "")).strip()
+                if first != "Options":
+                    continue
+                for raw in data[1:]:
+                    cells = [re.sub(r"\s+", " ", (cell or "")).strip() for cell in raw]
+                    label = cells[0] if cells else ""
+                    price = cells[1] if len(cells) > 1 else ""
+                    found.append((label, price))
+    return found
+
+
+def test_option_groups_keep_each_price_on_its_label(tmp_path: Path):
+    path = tmp_path / "lookalike.xlsx"
+    _write_fixture(path)
+    rows, _stats = process_sara_allen_workbook(path, multiplier=2.7)
+    fixture_rows = [
+        ("Velvet color change (from Black to Blue, Red or Brown)", ""),
+        ("All Armoires and Mirrored Armoires", _money(_VELVET_LARGE)),
+        ("Small Cabinets", _money(_VELVET_SMALL)),
+        ("Finish Options", ""),
+        ("Paint & Glaze", _money(_GLAZE)),
+        ("Solid Paint", _money(_SOLID)),
+        ("Hidden Drawers (available in models 10, 11, 12)", ""),
+        ("Armoires", _money(_DRAWER)),
+        ("Dressing Tables", _money(_DRAWER)),
+        ("Locks", ""),
+        ("Gang Lock", _money(_GANG)),
+        ("Extras", ""),
+        ("Extra Ring Bar", _money(_RING)),
+        ("Extra Wood Divider", _money(_DIVIDER)),
+        ("Dressing Table Mirror", ""),
+        ("No Trifold Mirror, credit", _neg(_MIRROR_TRI)),
+        ("No Single Mirror, credit", _neg(_MIRROR_ONE)),
+        ("Sample percent add", "12%"),
+    ]
+    pairs = _option_pairs(rows)
+    assert pairs == fixture_rows
+    _assert_price_on_label_row(pairs)
+    headings = [label for label, price in pairs if not price]
+    assert headings == [label for label, _price in fixture_rows if not _price]
+
+    if _WORKBOOK.is_file():
+        vendor_rows, _vendor_stats = process_sara_allen_workbook(_WORKBOOK, multiplier=2.7)
+        vendor_pairs = _option_pairs(vendor_rows)
+        assert vendor_pairs == list(_RETAIL_OPTION_ROWS)
+        _assert_price_on_label_row(vendor_pairs)
+
+    pdf_pairs = _pdf_option_rows(PDF)
+    assert pdf_pairs == list(_RETAIL_OPTION_ROWS)
+    _assert_price_on_label_row(pdf_pairs)
 
 
 def test_catalog_entry_multiplier_and_sort_order():
@@ -385,7 +499,7 @@ def test_committed_pdf_spot_prices_wording_and_margins():
     assert body.count("$517") == 1
     assert "Armories" not in body
     assert "Armoires" in body
-    assert "Blue, Red, Brown" in body
+    assert "Blue, Red or Brown" in body
     assert "Stain/Glaze" not in body
     assert "15%" not in body
     assert "20207" not in body

@@ -60,6 +60,14 @@ _DOLLAR_RE = re.compile(r"(-)?\$\s*(\d+(?:\.\d+)?)")
 _RETAIL_DOLLAR_RE = re.compile(r"-?\$[\d,]+")
 _PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 _MODEL_LIST_RE = re.compile(r"^\d{2,4}\b")
+_VELVET_FROM_RE = re.compile(
+    r"from\s+(?P<origin>.+?)\s+to\b[:\s]*(?P<colors>.+)$",
+    re.I,
+)
+_MIRROR_CREDIT_RE = re.compile(
+    r"(?P<price>-?\$[\d,]+)\s+for\s+(?P<kind>trifold|single)\s+mirror",
+    re.I,
+)
 _FORBIDDEN_RE = re.compile(
     r"\b(?:wholesale|dealers?|costs?|markups?|multipliers?|discontinued|approx\w*)\b"
     r"|net\s*30"
@@ -347,7 +355,7 @@ def _parse_pricelist(
 
     return {
         "blocks": [b for b in blocks if b["items"]],
-        "options": _merge_model_notes(options),
+        "options": _arrange_option_groups(_merge_model_notes(options)),
         "effective": effective,
         "item_count": item_count,
     }
@@ -488,6 +496,149 @@ def _markup_dollars(text: str, multiplier: float) -> str:
         return format_retail(amount, multiplier)
 
     return _DOLLAR_RE.sub(repl, text)
+
+
+def _arrange_option_groups(rows: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Keep each option family together. Side-by-side sheet columns interleave."""
+    buckets: dict[str, list[tuple[str, str]]] = {
+        "velvet_head": [],
+        "velvet_price": [],
+        "finish_head": [],
+        "finish_price": [],
+        "hidden_head": [],
+        "models": [],
+        "hidden_price": [],
+        "lock": [],
+        "extra": [],
+        "mirror": [],
+        "other": [],
+    }
+    for label, price in rows:
+        buckets[_option_bucket(label, price)].append((label, price))
+    if not any(buckets[name] for name in buckets if name != "other"):
+        return list(rows)
+
+    out: list[tuple[str, str]] = []
+    if buckets["velvet_head"] or buckets["velvet_price"]:
+        source = buckets["velvet_head"][0][0] if buckets["velvet_head"] else ""
+        out.append((_velvet_color_heading(source), ""))
+        out.extend(buckets["velvet_price"])
+    if buckets["finish_head"] or buckets["finish_price"]:
+        out.append(("Finish Options", ""))
+        out.extend(buckets["finish_price"])
+    if buckets["hidden_head"] or buckets["models"] or buckets["hidden_price"]:
+        notes = [label for label, _price in buckets["models"]]
+        out.append((_hidden_drawers_heading(notes), ""))
+        out.extend(
+            (_hidden_item_label(label), price) for label, price in buckets["hidden_price"]
+        )
+    if buckets["lock"]:
+        out.append(("Locks", ""))
+        out.extend(buckets["lock"])
+    if buckets["extra"]:
+        out.append(("Extras", ""))
+        out.extend((_plain_addon_label(label), price) for label, price in buckets["extra"])
+    for label, price in buckets["mirror"]:
+        grouped = _mirror_credit_rows(label)
+        out.extend(grouped if grouped else [(label, price)])
+    out.extend(buckets["other"])
+    return out
+
+
+def _option_bucket(label: str, price: str) -> str:
+    folded = label.casefold().strip()
+    bare = folded.rstrip(":")
+    if not price and "velvet" in folded:
+        return "velvet_head"
+    if "all armoires" in folded or "small cabinets" in folded:
+        return "velvet_price"
+    if bare == "finish options":
+        return "finish_head"
+    if price and ("paint" in folded or "glaze" in folded):
+        return "finish_price"
+    if not price and (
+        "available in models" in folded or bool(_MODEL_LIST_RE.match(label.strip()))
+    ):
+        return "models"
+    if price and ("dressing table" in folded or re.search(r"\barmoires?\b", folded)):
+        return "hidden_price"
+    if not price and bare.startswith("hidden drawers"):
+        return "hidden_head"
+    if price and re.search(r"\block\b", folded):
+        return "lock"
+    if price and ("ring bar" in folded or "wood divider" in folded):
+        return "extra"
+    if "mirror" in folded:
+        return "mirror"
+    return "other"
+
+
+def _velvet_color_heading(label: str) -> str:
+    match = _VELVET_FROM_RE.search(label)
+    if not match:
+        return "Velvet color change"
+    origin = match.group("origin").strip(" :")
+    colors = _or_list(match.group("colors"))
+    if not origin or not colors:
+        return "Velvet color change"
+    return f"Velvet color change (from {origin} to {colors})"
+
+
+def _or_list(text: str) -> str:
+    parts = [
+        part.strip(" .")
+        for part in re.split(r"\s*,\s*|\s+or\s+|\s*/\s*", text)
+        if part.strip(" .")
+    ]
+    if len(parts) >= 2:
+        return ", ".join(parts[:-1]) + " or " + parts[-1]
+    if parts:
+        return parts[0]
+    return ""
+
+
+def _hidden_drawers_heading(notes: list[str]) -> str:
+    models: list[str] = []
+    for note in notes:
+        text = note.strip()
+        match = re.search(r"available in models:?\s*(.*)$", text, re.I)
+        if match:
+            rest = match.group(1).strip(" .")
+            if rest:
+                models.append(rest)
+            continue
+        if text:
+            models.append(text.strip(" ."))
+    listed = " ".join(models).strip()
+    if listed:
+        return f"Hidden Drawers (available in models {listed})"
+    return "Hidden Drawers"
+
+
+def _hidden_item_label(label: str) -> str:
+    folded = label.casefold()
+    if "dressing" in folded:
+        return "Dressing Tables"
+    if "armoire" in folded:
+        return "Armoires"
+    return _plain_addon_label(label)
+
+
+def _plain_addon_label(label: str) -> str:
+    text = re.sub(r"^for\s+", "", label.strip(), flags=re.I)
+    text = re.sub(r"\s+add$", "", text, flags=re.I)
+    return text.strip()
+
+
+def _mirror_credit_rows(label: str) -> list[tuple[str, str]] | None:
+    found = list(_MIRROR_CREDIT_RE.finditer(label))
+    if not found:
+        return None
+    rows = [("Dressing Table Mirror", "")]
+    for match in found:
+        name = match.group("kind").capitalize()
+        rows.append((f"No {name} Mirror, credit", match.group("price")))
+    return rows
 
 
 def _merge_model_notes(rows: list[tuple[str, str]]) -> list[tuple[str, str]]:
