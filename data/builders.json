@@ -865,6 +865,12 @@
     "price_list_date": "2026-04-01"
   },
   {
+    "name": "West Point Woodworking",
+    "pdf": "sheets/West_Point_Woodworking.pdf",
+    "updated": "2026-12-15",
+    "price_list_date": "2026-04-01"
+  },
+  {
     "name": "Wildwood Rustic Creations",
     "pdf": "sheets/Wildwood_Rustic_Creations.pdf",
     "updated": "2026-12-13",
