@@ -200,7 +200,7 @@ def test_passthrough_entries_are_one_point_zero():
 def test_catalog_entries_sort_order_and_dates():
     builders = load_builders(REPO / "data" / "builders.json")
     names = [row["name"] for row in builders]
-    assert len(builders) == 170
+    assert len(builders) == 171
     assert names == sorted(names, key=sort_key)
     for spec in BUILDERS:
         name = spec["name"]

@@ -22,6 +22,7 @@ from scripts.west_point_book import (
     _fabric_rows,
     _format_base,
     _parse_block,
+    _repair_lexington_solid_base,
     _wood_note_rows,
     clean_customer_text,
     format_config,
@@ -165,7 +166,7 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
 
 def test_catalog_entry_sorted_in_the_w_section():
     builders = load_builders(REPO / "data" / "builders.json")
-    assert len(builders) == 170
+    assert len(builders) == 171
     names = [row["name"] for row in builders]
     index = names.index(BUILDER)
     assert names[index - 1] == "Wengerd Wood Products"
@@ -211,6 +212,48 @@ def test_committed_pdf_prices_wording_dashes_and_margins():
     assert "9-12 in. leaves" in body
     assert "16 to 20 in." in body
     assert "Finished" in body
+
+
+def test_lexington_leg_solid_48x72_base_matches_its_neighbor():
+    """Solid top 48 x 72 uses the same base wording as the 42 x 72 row."""
+    assert (
+        _repair_lexington_solid_base(
+            "LEXINGTON LEG TABLE",
+            "Solid top",
+            "48 x 72 in.",
+            "37 1/2 in. 59 1/2",
+        )
+        == "37 1/2 in. by 59 1/2 in."
+    )
+    assert (
+        _repair_lexington_solid_base(
+            "LEXINGTON LEG TABLE",
+            "2-12 in. leaves",
+            "48 x 72 in.",
+            "37 1/2 in. 59 1/2",
+        )
+        == "37 1/2 in. 59 1/2"
+    )
+    assert (
+        _repair_lexington_solid_base(
+            "BERKLEY LEG TABLE",
+            "Solid top",
+            "48 x 72 in.",
+            "37 1/2 in. 59 1/2",
+        )
+        == "37 1/2 in. 59 1/2"
+    )
+    with pdfplumber.open(PDF) as doc:
+        pages = [(page.extract_text() or "") for page in doc.pages]
+    lex = [text for text in pages if "LEXINGTON LEG TABLE" in text]
+    assert len(lex) == 1
+    start = lex[0].find("Solid top 48 x 72")
+    assert start >= 0
+    window = lex[0][start : start + 240]
+    assert "37 1/2 in. by 59 1/2 in." in window
+    assert "$5,905" in window and "$6,354" in window and "$7,860" in window
+    neighbor = lex[0].find("Solid top 42 x 72")
+    assert "31 1/2 in. by 59 1/2 in." in lex[0][neighbor : neighbor + 200]
 
 
 def test_lexington_leg_base_has_no_stray_chart():
