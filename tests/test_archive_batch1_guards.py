@@ -52,7 +52,7 @@ SPOTS = {
     "Barnwood_Furniture.pdf": ("HAT-3854", "$1,755", "ALP-241", "$4,185", "MAR-201", "$3,078"),
     "Levi_s_Outdoor_Furniture.pdf": ("AHBC2400", "$436", "OT3360", "$964", "UPHC24", "$938"),
     "Millers_Woodshop.pdf": ("481M", "$1,261", "47 Empire", "$2,052"),
-    "Ridgeview_Woodcraft.pdf": ("$221", "$297", "ATHENS"),
+    "Ridgeview_Woodcraft.pdf": ("$297", "$351", "ATHENS"),
     "Meadow_Rock_Furniture.pdf": ("AC 3001", "$4,984"),
 }
 
@@ -241,6 +241,47 @@ def _pdftotext(path: Path) -> str:
     import subprocess
 
     return subprocess.check_output(["pdftotext", "-layout", str(path), "-"], text=True)
+
+
+def test_batch1_pdfs_omit_unfinished_and_pin_finished_athens():
+    """Floor sheets show finished prices. Athens 24 inch oak is $297, swivel $351."""
+    for filename in PAGE_COUNTS:
+        text = _pdftotext(REPO / "sheets" / filename)
+        assert "unfinished" not in text.casefold(), filename
+    ridge = _pdftotext(REPO / "sheets" / "Ridgeview_Woodcraft.pdf")
+    bar = next(
+        line
+        for line in ridge.splitlines()
+        if '24" Barstool' in line and "17 x 12 x 24" in line and "Swivel" not in line
+    )
+    swivel = next(
+        line
+        for line in ridge.splitlines()
+        if "Barstool with Swivel" in line and "17 x 12 x 24" in line
+    )
+    assert "$297" in bar
+    assert "$221" not in bar
+    assert "$351" in swivel
+
+
+def test_unfinished_price_column_is_dropped():
+    from scripts.archive_batch1_book import Tok, _finish_roles_for_centers, _finished_column_indexes
+
+    centers = [100.0, 140.0, 210.0, 250.0]
+    # The blank column immediately left of a finished price is the unfinished twin.
+    assert _finished_column_indexes(centers, ["unfinished", "finished", "", "finished"]) == [1, 3]
+    band = [
+        Tok("Unf", 96, 110, 0),
+        Tok("Fin", 136, 150, 0),
+        Tok("Unf", 206, 220, 0),
+        Tok("Fin", 246, 260, 0),
+    ]
+    assert _finish_roles_for_centers([band], centers) == [
+        "unfinished",
+        "finished",
+        "unfinished",
+        "finished",
+    ]
 
 
 def test_batch1_pdfs_have_no_run_together_wood_names():

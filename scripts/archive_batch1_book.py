@@ -3,12 +3,16 @@
 All five builders already publish retail prices. Cells pass through as whole
 dollars. A non-zero cent amount raises CentsPriceError instead of rounding.
 
+Floor sheets show finished prices only. An unfinished price column is
+dropped, and a row or table with no finished price is dropped with it.
+Notes that only describe unfinished pricing are dropped. Percent adds stay
+percents, and dollar option charges stay as printed.
+
 Meadow Rock inner pages are headed "Wholesale Price List"; those headings are
 dropped and the figures are still retail (a finished dresser near $4,984).
 Millers Woodshop prints one finished price per wood and a "subtract 10% for
-unfinished" note. That note is not a separate unfinished column, so it is
-dropped. Ridgeview and Meadow Rock print Unfinished and Finished side by side,
-so both columns are kept.
+unfinished" note. That note is dropped. Ridgeview and Meadow Rock print
+Unfinished and Finished side by side; only the Finished column is kept.
 
 Sources are read at import time and are not committed.
 """
@@ -104,7 +108,8 @@ _FORBIDDEN_OUT_RE = re.compile(
     r"|call\s+for"
     r"|contact\s+us"
     r"|[\u2013\u2014]"
-    r"|\$\d[\d,]*\.\d",
+    r"|\$\d[\d,]*\.\d"
+    r"|\bunfinished\b",
     re.I,
 )
 _CONTACT_OUT_RE = re.compile(
@@ -431,10 +436,28 @@ def _cluster_lines(words: list[dict], y_tol: float = 2.6) -> list[list[Tok]]:
     return cleaned
 
 
+def _finish_role(text: str) -> str:
+    """``unfinished``, ``finished``, or ``""``.
+
+    ``Unf`` / ``Unfinish.`` and ``Fin`` are the short labels these sheets
+    print over a price. ``Finishing`` is not a price-column label.
+    """
+    low = re.sub(r"[^a-z]", "", (text or "").lower())
+    if low in {"unf", "unfin", "unfinish", "unfinished"}:
+        return "unfinished"
+    if low in {"fin", "finished"}:
+        return "finished"
+    return ""
+
+
 def _is_garbage(toks: list[Tok]) -> bool:
     if not toks:
         return True
     if any(is_price_like(t.text) for t in toks):
+        return False
+    # ``Unf Fin`` is only three letters, which the scrap filter would drop.
+    # The price under ``Fin`` is the finished price, so the band has to stay.
+    if any(_finish_role(t.text) for t in toks):
         return False
     singles = sum(1 for t in toks if len(t.text.strip(".,")) <= 1)
     if singles >= 8 and singles / len(toks) > 0.55:
@@ -910,8 +933,10 @@ def _parse_sku_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]:
         "source_pages": source_pages,
         "items": items,
         "price_rows": len(items),
+        "price_rows_before": len(items),
+        "dropped_unfinished": [],
     }
-    return collapse_blank_rows(rows), stats
+    return _scrub_customer_rows(collapse_blank_rows(rows)), stats
 
 
 def _noise_header(text: str, line_has_size_labels: bool) -> bool:
@@ -971,6 +996,168 @@ def _unique_headers(headers: list[str]) -> list[str]:
         used[text] = count
         unique.append(text if count == 1 else f"{text} ({count})")
     return unique
+
+
+def _roles_from_finish_marks(
+    marks: list[tuple[float, str]], centers: list[float]
+) -> list[str]:
+    """Match price centers to an Unf/Fin band that sat above an earlier table.
+
+    Drawer-unit grids reuse the collection's finish labels, which the first
+    table on the page already consumed.
+    """
+    roles: list[str] = []
+    for center in centers:
+        if not marks:
+            roles.append("")
+            continue
+        x0, role = min(marks, key=lambda pair: abs(pair[0] - center))
+        roles.append(role if abs(x0 - center) <= 46 else "")
+    return roles
+
+
+def _finish_roles_for_centers(
+    header_lines: list[list[Tok]], centers: list[float]
+) -> list[str]:
+    """Finish role of each price center, from the Unf/Fin band above it.
+
+    A wide ``Finished`` word is assigned by its left edge so it does not
+    claim the next pair's unfinished column.
+    """
+    tokens: list[tuple[float, str]] = []
+    for line in header_lines:
+        for tok in line:
+            role = _finish_role(tok.text)
+            if role:
+                tokens.append((tok.x0, role))
+    return _roles_from_finish_marks(tokens, centers)
+
+
+def _role_from_header(header: str) -> str:
+    """Finish role written into a stacked header. Both words is mixed."""
+    found: list[str] = []
+    for line in (header or "").split("\n"):
+        role = _finish_role(line)
+        if role:
+            found.append(role)
+            continue
+        for word in re.findall(r"[A-Za-z.]+", line):
+            role = _finish_role(word)
+            if role:
+                found.append(role)
+    if not found:
+        return ""
+    if "unfinished" in found and "finished" in found:
+        return "mixed"
+    return found[-1]
+
+
+def _finished_column_indexes(centers: list[float], roles: list[str]) -> list[int]:
+    """Price columns to keep. Unfinished columns drop.
+
+    A blank column sitting immediately left of a finished column is that
+    column's unfinished twin (the short ``Unf`` label was not on this
+    header). A column already marked finished stays.
+    """
+    roles = list(roles) + [""] * max(0, len(centers) - len(roles))
+    for fin_i, role in enumerate(roles):
+        if role != "finished":
+            continue
+        left = [i for i in range(fin_i) if centers[i] < centers[fin_i]]
+        if not left:
+            continue
+        left_i = max(left, key=lambda i: centers[i])
+        gap = centers[fin_i] - centers[left_i]
+        if not roles[left_i] and 16 <= gap <= 80:
+            roles[left_i] = "unfinished"
+    return [i for i, role in enumerate(roles) if role != "unfinished"]
+
+
+def _header_without_unfinished(header: str) -> str:
+    """Wood and Finished labels stay. The word unfinished does not."""
+    base = re.sub(r" \(\d+\)$", "", header or "")
+    kept: list[str] = []
+    for line in base.split("\n"):
+        if _finish_role(line) == "unfinished":
+            continue
+        line = re.sub(r"(?i)\bunfinished\b", "", line)
+        line = re.sub(r"\s{2,}", " ", line).strip(" ,;/")
+        if line:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+_FINISH_BANNER_WORD = frozenset(
+    {
+        "w",
+        "d",
+        "h",
+        "unf",
+        "fin",
+        "unfinish",
+        "unfinished",
+        "finished",
+        "size",
+        "in",
+        "inches",
+    }
+)
+
+
+def _is_finish_banner_text(text: str) -> bool:
+    words = re.findall(r"[A-Za-z]+", text or "")
+    return bool(words) and all(word.lower() in _FINISH_BANNER_WORD for word in words)
+
+
+def _prose_without_unfinished(text: str) -> str:
+    """Drop a note that is only about unfinished pricing. Percent and dollar adds stay."""
+    if not text:
+        return ""
+    if not re.search(r"(?i)\bunfinished\b", text):
+        return text
+    if re.search(
+        r"(?i)(?:subtract|deduct|less)\s+\d+\s*%.*\bunfinished\b"
+        r"|\bunfinished\b.*\d+\s*%"
+        r"|\bfor\s+unfinished\b",
+        text,
+    ):
+        # A discount that exists only to name unfinished pricing.
+        other = re.sub(
+            r"(?i)\b(?:subtract|deduct|less|for|unfinished|unfinish|prices?|using|oak)\b",
+            " ",
+            text,
+        )
+        other = re.sub(r"\d+\s*%", " ", other)
+        if not re.search(r"[A-Za-z]{4,}", other):
+            return ""
+    cleaned = re.sub(r"(?i)\bunfinished\b", "", text)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    cleaned = re.sub(r"\s+([,;])", r"\1", cleaned)
+    return cleaned.strip(" ,;/-")
+
+
+def _scrub_customer_rows(rows: list[ProcessedRow]) -> list[ProcessedRow]:
+    """The floor sheet must not contain the word unfinished."""
+    cleaned: list[ProcessedRow] = []
+    for pr in rows:
+        if pr.kind == RowKind.PROSE:
+            text = _prose_without_unfinished(str(pr.cells[0]) if pr.cells else "")
+            if not text or _is_finish_banner_text(text):
+                continue
+            cleaned.append(ProcessedRow(RowKind.PROSE, [text]))
+            continue
+        cells: list[str] = []
+        for cell in pr.cells:
+            text = str(cell)
+            if re.search(r"(?i)\bunfinished\b", text):
+                text = _header_without_unfinished(text)
+            cells.append(text)
+        if pr.kind == RowKind.WIDE and cells and cells[0] == "Item":
+            cells = [cell if cell else "Price" for cell in cells]
+        if pr.kind == RowKind.SECTION and cells and not cells[0].strip():
+            continue
+        cleaned.append(ProcessedRow(pr.kind, cells))
+    return cleaned
 
 
 def _is_note_line(line: list[Tok]) -> bool:
@@ -1352,6 +1539,10 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
     items: list[PricedItem] = []
     section = ""
     source_pages = 0
+    priced_before = 0
+    dropped_unfinished: list[dict] = []
+    # Latest Unf/Fin x positions. A later table on the page reuses them.
+    last_finish_marks: list[tuple[float, str]] = []
     # Wood names printed once above a collection. Later blocks on the same
     # column grid (Large Desk, Arden beds) reuse the columns that still line up.
     saved_columns: list[tuple[float, str]] = []
@@ -1378,7 +1569,7 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
 
             def flush_table() -> None:
                 nonlocal table_lines, table_notes, table_centers, pending
-                nonlocal saved_columns
+                nonlocal saved_columns, priced_before, last_finish_marks
                 if wrap_hold:
                     held = polish(" ".join(wrap_hold))
                     wrap_hold.clear()
@@ -1419,31 +1610,99 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
                     if hits >= max(1, (len(centers) + 1) // 2):
                         headers = _unique_headers(mapped)
                         inherited = True
+                roles = _finish_roles_for_centers(header_src, centers)
+                if not any(roles) and last_finish_marks:
+                    roles = _roles_from_finish_marks(last_finish_marks, centers)
+                if not any(roles):
+                    roles = [_role_from_header(header) for header in headers]
+                else:
+                    # A header can name the finish when the band's x is just
+                    # outside the match window. Do not override a geometric hit.
+                    for role_index, header in enumerate(headers):
+                        if roles[role_index]:
+                            continue
+                        header_role = _role_from_header(header)
+                        if header_role == "mixed":
+                            roles[role_index] = "finished"
+                        elif header_role:
+                            roles[role_index] = header_role
+                roles = [
+                    "finished" if role == "mixed" else role for role in roles
+                ]
+                keep = _finished_column_indexes(centers, roles)
+                if keep != list(range(len(headers))):
+                    kept_headers = [
+                        _header_without_unfinished(headers[i]) or "Price" for i in keep
+                    ]
+                    headers = _unique_headers(kept_headers)
+                kept_centers = [centers[i] for i in keep]
                 if not inherited:
-                    for center, header in zip(centers, headers):
+                    for center, header in zip(kept_centers, headers):
                         if header.startswith("Price"):
                             continue
+                        plain = re.sub(r" \(\d+\)$", "", header)
                         for saved_index, (old_center, _old_header) in enumerate(saved_columns):
                             if abs(old_center - center) <= 18:
-                                saved_columns[saved_index] = (center, header)
+                                saved_columns[saved_index] = (center, plain)
                                 break
                         else:
-                            saved_columns.append((center, header))
-                lead = ["Item", "Size"] if use_size else ["Item"]
-                rows.append(ProcessedRow(RowKind.WIDE, [*lead, *headers]))
+                            saved_columns.append((center, plain))
+                keep_set = set(keep)
+
+                def _row_record(label: str, values: list[str]) -> None:
+                    unfinished_prices = [
+                        values[i]
+                        for i in range(len(values))
+                        if values[i] and i not in keep_set
+                    ]
+                    if not unfinished_prices and not any(values):
+                        return
+                    if any(values[i] for i in keep_set):
+                        return
+                    dropped_unfinished.append(
+                        {
+                            "section": section,
+                            "item": label or "(no item)",
+                            "prices": unfinished_prices or [v for v in values if v],
+                        }
+                    )
+
+                if not keep:
+                    for data_line, note in zip(table_lines, table_notes):
+                        label = _left_label(data_line, centers[0])
+                        if note:
+                            label = f"{label}; {note}".strip("; ")
+                        values = _row_values(data_line, centers)
+                        if label and any(values):
+                            priced_before += 1
+                        _row_record(label, values)
+                    consumed = {id(header_line) for header_line in header_src}
+                    pending = [held for held in pending if id(held) not in consumed]
+                    table_lines = []
+                    table_notes = []
+                    table_centers = []
+                    return
+
+                body_rows: list[ProcessedRow] = []
                 for (data_line, note), (size, used) in zip(zip(table_lines, table_notes), sized):
                     label = _left_label(data_line, centers[0], used if use_size else None)
                     if note:
                         label = f"{label}; {note}".strip("; ")
                     values = _row_values(data_line, centers)
-                    if not label and not any(values) and not size:
+                    if label and any(values):
+                        priced_before += 1
+                    kept_values = [values[i] for i in keep]
+                    if any(values) and not any(kept_values):
+                        _row_record(label, values)
+                        continue
+                    if not label and not any(kept_values) and not size:
                         continue
                     body = [size] if use_size else []
-                    rows.append(ProcessedRow(RowKind.WIDE, [label, *body, *values]))
+                    body_rows.append(ProcessedRow(RowKind.WIDE, [label, *body, *kept_values]))
                     pairs = [
-                        (headers[i].replace("\n", " "), values[i])
-                        for i in range(len(headers))
-                        if values[i]
+                        (headers[pos].replace("\n", " "), kept_values[pos])
+                        for pos in range(len(headers))
+                        if kept_values[pos]
                     ]
                     if label and pairs:
                         items.append(
@@ -1454,6 +1713,10 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
                                 pairs=pairs,
                             )
                         )
+                if body_rows:
+                    lead = ["Item", "Size"] if use_size else ["Item"]
+                    rows.append(ProcessedRow(RowKind.WIDE, [*lead, *headers]))
+                    rows.extend(body_rows)
                 consumed = {id(header_line) for header_line in header_src}
                 pending = [held for held in pending if id(held) not in consumed]
                 table_lines = []
@@ -1473,6 +1736,13 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
 
             for line in lines:
                 raw = _line_text(line)
+                marks = [
+                    (tok.x0, role)
+                    for tok in line
+                    if (role := _finish_role(tok.text))
+                ]
+                if len(marks) >= 2:
+                    last_finish_marks = marks
                 if should_drop_text(raw):
                     continue
                 line, band_note = _split_band_tail(line)
@@ -1637,8 +1907,10 @@ def _parse_grid_pages(path: Path, title: str) -> tuple[list[ProcessedRow], dict]
         "source_pages": source_pages,
         "items": items,
         "price_rows": len(items),
+        "price_rows_before": priced_before,
+        "dropped_unfinished": dropped_unfinished,
     }
-    return collapse_blank_rows(rows), stats
+    return _scrub_customer_rows(collapse_blank_rows(rows)), stats
 
 
 def process_builder_pdf(path: Path, builder_key: str) -> tuple[list[ProcessedRow], dict]:
