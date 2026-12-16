@@ -799,6 +799,12 @@
     "price_list_date": "2026-03-01"
   },
   {
+    "name": "Spectrum Finishing",
+    "pdf": "sheets/Spectrum_Finishing.pdf",
+    "updated": "2026-12-16",
+    "price_list_date": "2027-05-01"
+  },
+  {
     "name": "Spotts Road Woodworks LLC",
     "pdf": "sheets/Spotts_Road_Woodworks_LLC.pdf",
     "updated": "2026-12-08",
