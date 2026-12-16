@@ -443,7 +443,7 @@ def test_multipliers_json_adds_only_rainbow_bedding():
     for name in COUNTRY_HILL_BUILDERS:
         assert multipliers.get(name) == 2.7
     for name in WEST_POINT_BUILDERS:
-        assert multipliers.get(name) == 1.0
+        assert multipliers.get(name) == 2.7
     added = {
         BUILDER_NAME,
         *DAY20261203_BUILDERS,

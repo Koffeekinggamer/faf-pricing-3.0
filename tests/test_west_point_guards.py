@@ -1,4 +1,4 @@
-"""West Point Woodworking retail pass-through guards. Fixtures are made up."""
+"""West Point Woodworking finished-price guards. Fixtures are made up."""
 
 from __future__ import annotations
 
@@ -8,20 +8,24 @@ from pathlib import Path
 import pdfplumber
 
 from scripts.builders_data import load_builders, slugify
+from scripts.dealer_book import ProcessedRow, RowKind
 from scripts.multipliers_data import load_multipliers, load_passthrough_builders
 from scripts.pdf_overlap_check import assert_pdfs_no_overlap
 from scripts.pdf_quality_check import find_text_past_right_margin
+from scripts.pricing_lib import retail_whole_dollar
 from scripts.west_point_book import (
     BUILDER,
     MULTIPLIER,
     PRICE_LIST_DATE,
     Word,
+    _customizing_rows,
+    _fabric_rows,
     _parse_block,
+    _wood_note_rows,
     clean_customer_text,
     format_config,
     west_point_forbidden,
 )
-from scripts.dealer_book import ProcessedRow, RowKind
 
 REPO = Path(__file__).resolve().parents[1]
 PDF = REPO / "sheets" / "West_Point_Woodworking.pdf"
@@ -73,28 +77,51 @@ def _sample_block():
     return _parse_block("Sample Table", words)
 
 
-def test_fixture_prices_pass_through_and_ranges_stay_readable():
+def test_fixture_keeps_finished_prices_and_marks_them_up_once():
     block = _sample_block()
     assert block is not None
-    assert block["unfinished"] == 2
+    assert block["unfinished"] == 0
     assert block["finished"] == 2
-    assert block["headers"][2].startswith("Unfinished\nOak")
-    assert block["headers"][4].startswith("Finished\nOak")
+    assert block["headers"][2].startswith("Finished\nOak")
+    assert block["headers"][3].startswith("Finished\nCherry")
+    assert all("unfinished" not in header.casefold() for header in block["headers"])
     solid = block["items"][0]
     leaves = block["items"][1]
     assert solid[0] == "Solid top"
     assert solid[1] == "30 x 42 in."
-    assert solid[2:6] == ["$11,111", "$22,222", "$33,333", "$44,444"]
-    assert "Add $120" in solid[-1]
+    assert retail_whole_dollar(33333, MULTIPLIER) == 90000
+    assert retail_whole_dollar(44444, MULTIPLIER) == 119999
+    assert solid[2:4] == ["$90,000", "$119,999"]
+    assert "Add $324" in solid[-1]
+    assert "$120" not in solid[-1]
     assert leaves[0] == "9-12 in. leaves"
     assert leaves[1] == "16 to 20 in."
-    assert leaves[2] == "$12,121"
-    blob = " ".join(" ".join(row) for row in block["items"])
+    assert leaves[2] == "$92,727"
+    blob = " ".join(block["headers"]) + " " + " ".join(" ".join(row) for row in block["items"])
+    assert "unfinished" not in blob.casefold()
+    assert "$11,111" not in blob and "$33,333" not in blob
     assert "computer" not in blob.casefold()
     assert "\u2014" not in blob and "\u2013" not in blob
     assert west_point_forbidden(
-        [ProcessedRow(RowKind.WIDE, row) for row in block["items"]]
+        [ProcessedRow(RowKind.WIDE, row) for row in [block["headers"], *block["items"]]]
     ) == []
+
+
+def test_option_charges_are_marked_up_and_unfinished_leaf_prices_drop():
+    custom = "\n".join(cell for row in _customizing_rows() for cell in row.cells)
+    assert "There is a $203 minimum charge for a customization." in custom
+    assert "an Ogee edge adds $95" in custom
+    assert "Add $33 per leaf" in custom
+    assert "Leaf fit and color are not guaranteed" in custom
+    assert "unfinished" not in custom.casefold()
+    assert "$150" not in custom and "$200" not in custom
+    fabric = "\n".join(cell for row in _fabric_rows() for cell in row.cells)
+    assert "$613" in fabric and "$1,226" in fabric and "$767" in fabric
+    assert "$2,444 plus a $767 upcharge, $3,211" in fabric
+    assert "unfinished" not in fabric.casefold()
+    wood = "\n".join(cell for row in _wood_note_rows() for cell in row.cells)
+    assert "Filling knots on the base adds $81." in wood
+    assert "$30" not in wood
 
 
 def test_leaf_code_keeps_hyphen_and_prose_range_uses_to():
@@ -106,12 +133,15 @@ def test_leaf_code_keeps_hyphen_and_prose_range_uses_to():
     assert "\u2014" not in clean_customer_text("oak\u2014cherry")
 
 
-def test_passthrough_entry_is_one():
+def test_multiplier_is_two_point_seven_and_not_passthrough():
     names = load_passthrough_builders()
-    assert BUILDER in names
-    assert "Smith Brothers" in names
+    assert BUILDER not in names
+    assert names == frozenset({"Smith Brothers"})
+    raw = (REPO / "data" / "retail_passthrough.json").read_bytes()
+    assert raw == b'[\n  "Smith Brothers"\n]'
     multipliers = load_multipliers(REPO / "data" / "multipliers.json")
-    assert multipliers[BUILDER] == MULTIPLIER == 1.0
+    assert multipliers[BUILDER] == MULTIPLIER == 2.7
+    assert retail_whole_dollar(1699, MULTIPLIER) == 4588
 
 
 def test_catalog_entry_sorted_in_the_w_section():
@@ -136,22 +166,29 @@ def test_committed_pdf_prices_wording_dashes_and_margins():
     with pdfplumber.open(PDF) as doc:
         assert len(doc.pages) >= 100
         assert doc.pages[0].width > doc.pages[0].height
-        body = "\n".join((page.extract_text() or "") for page in doc.pages)
+        pages = [(page.extract_text() or "") for page in doc.pages]
+    body = "\n".join(pages)
     assert _FORBIDDEN.search(body) is None
+    assert re.search(r"unfinished", body, re.I) is None
     assert "\u2014" not in body and "\u2013" not in body
     assert re.search(r"\$\d[\d,]*\.\d", body) is None
     assert "@" not in body
-    for price in (
-        "$1,699",
-        "$2,056",
-        "$5,419",
-        "$1,823",
-        "$2,106",
-        "$2,677",
-        "$969",
-        "$4,828",
-    ):
-        assert price in body
+    # Addison solid 30 x 42 finished Oak, source $1,699.
+    assert retail_whole_dollar(1699, 2.7) == 4588
+    assert "$4,588" in body
+    # Bennington 36 x 60 finished Oak, source $2,106 on source page 20.
+    assert retail_whole_dollar(2106, 2.7) == 5687
+    assert "$5,687" in body
+    # Hampton Trestle 42 x 60 finished Oak, source $2,744 (was output page 78).
+    assert retail_whole_dollar(2744, 2.7) == 7409
+    hampton = [text for text in pages if "HAMPTON TRESTLE" in text]
+    assert len(hampton) == 1
+    assert "$7,409" in hampton[0]
+    assert "$8,030" in hampton[0]
+    assert "$10,163" in hampton[0]
+    assert "There is a $203 minimum charge for a customization." in body
+    assert "An Ogee edge on an extension table adds $270." in body
+    assert "$2,444 plus a $767 upcharge, $3,211" in body
     assert "9-12 in. leaves" in body
     assert "16 to 20 in." in body
-    assert "Unfinished" in body and "Finished" in body
+    assert "Finished" in body

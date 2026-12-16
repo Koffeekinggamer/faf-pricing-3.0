@@ -1,8 +1,10 @@
-"""West Point Woodworking retail price list → customer rows (1.0× pass-through).
+"""West Point Woodworking dealer price list → retail rows (finished × 2.7).
 
-The source is a VizTech landscape PDF that is already retail. Prices are copied
-as whole dollars. Unfinished and finished woods are separate column groups, so
-both are kept. Dealer instructions, contact lines, and the change log are not.
+The source is a VizTech landscape PDF of dealer prices, same shape as the
+other 2.7 builders. Retail is Decimal ceil(source price × 2.7), whole dollars,
+applied once. Only finished wood columns are kept. Unfinished columns and
+unfinished-only notes are omitted. Option and add-on charges use the same
+retail rule. Ordering instructions, contact lines, and the change log are not.
 
 Leaf codes such as 9-12" mean nine 12 in. leaves and stay hyphenated
 ("9-12 in. leaves"). A size written with inch marks on both numbers
@@ -19,9 +21,10 @@ from typing import Any
 import pdfplumber
 
 from scripts.dealer_book import ProcessedRow, RowKind
+from scripts.pricing_lib import retail_whole_dollar, transform_text_prices
 
 BUILDER = "West Point Woodworking"
-MULTIPLIER = 1.0
+MULTIPLIER = 2.7
 PRICE_LIST_DATE = "2026-04-01"
 DOC_TITLE = "West Point Woodworking Retail Price List"
 
@@ -206,6 +209,30 @@ def format_dollars(amount: int) -> str:
     return f"${amount:,}"
 
 
+def format_retail(amount: int) -> str:
+    """One retail step: ceil(source dollars × 2.7), whole dollars."""
+    return format_dollars(retail_whole_dollar(amount, MULTIPLIER))
+
+
+def _retail_prose(text: str) -> str:
+    """Mark option dollars up once, and drop unfinished-only sentences."""
+    if not text:
+        return ""
+    if re.search(r"unfinished", text, re.I):
+        pieces = re.split(r"(?<=[.])\s+", text.strip())
+        kept = [
+            piece.strip()
+            for piece in pieces
+            if piece.strip() and not re.search(r"unfinished", piece, re.I)
+        ]
+        text = " ".join(kept).strip()
+    if not text or re.search(r"unfinished", text, re.I):
+        return ""
+    if "$" in text:
+        text = transform_text_prices(text, MULTIPLIER)
+    return text
+
+
 def format_config(raw_tokens: list[str]) -> str:
     parts = [clean_customer_text(t).upper() for t in raw_tokens if t.strip()]
     text = " ".join(parts)
@@ -272,7 +299,7 @@ def west_point_forbidden(rows: list[ProcessedRow]) -> list[str]:
     for pr in rows:
         for cell in pr.cells:
             text = str(cell)
-            if _FORBIDDEN_RE.search(text):
+            if _FORBIDDEN_RE.search(text) or re.search(r"unfinished", text, re.I):
                 bad.append(text)
             if "\u2014" in text or "\u2013" in text:
                 bad.append(text)
@@ -390,11 +417,16 @@ def _customizing_rows() -> list[ProcessedRow]:
         "Leaf locks are not standard. Add $12 per leaf. That add is not subject to the $75 minimum.",
         "Downsizing in 6 in. increments has no upcharge. Downsizing in 2 in. increments adds 15%.",
         "Larger sizes can affect stability.",
-        "Leaf only, any thickness or size: Oak, Brown Maple, Cherry, or Hickory is $150 unfinished. QSWO or Hard Maple is $200 unfinished. Leaf fit and color are not guaranteed unless the table is returned and the whole top is resanded.",
+        # Leaf-only Oak/BM/Cherry/Hickory ($150) and QSWO/Hard Maple ($200) are
+        # unfinished source prices. The sheet has no finished leaf-only price,
+        # so those charges are omitted. The fit note does not depend on them.
+        "Leaf fit and color are not guaranteed unless the table is returned and the whole top is resanded.",
     ]
     out = [ProcessedRow(RowKind.SECTION, ["Customizing"])]
     for rule in rules:
-        out.append(ProcessedRow(RowKind.PROSE, [rule]))
+        cleaned = _retail_prose(rule)
+        if cleaned:
+            out.append(ProcessedRow(RowKind.PROSE, [cleaned]))
     out.append(ProcessedRow(RowKind.SECTION, ["Upsizing"]))
     out.append(
         ProcessedRow(
@@ -427,14 +459,16 @@ def _fabric_rows() -> list[ProcessedRow]:
         ProcessedRow(
             RowKind.PROSE,
             [
-                "Add the upcharge to the solid top bench price. Not available with leaves. Solid top only."
+                _retail_prose(
+                    "Add the upcharge to the solid top bench price. Not available with leaves. Solid top only."
+                )
             ],
         ),
         ProcessedRow(RowKind.WIDE, headers),
     ]
     for size, *prices in body:
         out.append(
-            ProcessedRow(RowKind.WIDE, [size, *[format_dollars(p) for p in prices]])
+            ProcessedRow(RowKind.WIDE, [size, *[format_retail(p) for p in prices]])
         )
     out.append(
         ProcessedRow(
@@ -456,7 +490,9 @@ def _fabric_rows() -> list[ProcessedRow]:
         ProcessedRow(
             RowKind.PROSE,
             [
-                "Example: a 12 1/2 x 48 in. Denver bench in brown maple with Revolution fabric is $905 plus a $284 upcharge, $1,189."
+                _retail_prose(
+                    "Example: a 12 1/2 x 48 in. Denver bench in brown maple with Revolution fabric is $905 plus a $284 upcharge, $1,189."
+                )
             ],
         )
     )
@@ -487,7 +523,9 @@ def _wood_note_rows() -> list[ProcessedRow]:
         ProcessedRow(
             RowKind.PROSE,
             [
-                "Two different species on one table are priced as the premium species. Skirts match the base. Rustic species have the top knots filled with black epoxy unless noted. Knots in skirts and bases are not filled. Unfilled top knots have no extra charge. Filling knots on the base adds $30."
+                _retail_prose(
+                    "Two different species on one table are priced as the premium species. Skirts match the base. Rustic species have the top knots filled with black epoxy unless noted. Knots in skirts and bases are not filled. Unfilled top knots have no extra charge. Filling knots on the base adds $30."
+                )
             ],
         ),
     ]
@@ -496,7 +534,9 @@ def _wood_note_rows() -> list[ProcessedRow]:
 def _block_rows(block: dict[str, Any]) -> list[ProcessedRow]:
     out = [ProcessedRow(RowKind.SECTION, [block["title"]])]
     for note in block["notes"]:
-        out.append(ProcessedRow(RowKind.PROSE, [note]))
+        cleaned = _retail_prose(note)
+        if cleaned:
+            out.append(ProcessedRow(RowKind.PROSE, [cleaned]))
     out.append(ProcessedRow(RowKind.WIDE, block["headers"]))
     for item in block["items"]:
         out.append(ProcessedRow(RowKind.WIDE, item))
@@ -577,8 +617,16 @@ def _parse_block(title: str, words: list[Word]) -> dict[str, Any] | None:
         if w.top < header_bottom - 2 and w.x0 < 320 and _is_wood_token(w.text)
     ]
     columns = _wood_columns(wood_words, unfinished_x, finished_x)
+    unfinished_cols = [col for col in columns if col.band == "unfinished"]
+    columns = [col for col in columns if col.band == "finished"]
     if not columns:
         return None
+    # Prices sit on the header's x. The midpoint keeps a finished price and
+    # leaves the unfinished group on the other side of the cut.
+    if unfinished_cols:
+        min_price_x = (unfinished_cols[-1].x0 + columns[0].x0) / 2
+    else:
+        min_price_x = columns[0].x0 - 24
     price_lines = _price_lines(words)
     if not price_lines:
         return None
@@ -589,7 +637,7 @@ def _parse_block(title: str, words: list[Word]) -> dict[str, Any] | None:
     items: list[list[str]] = []
     for group in groups:
         for line_top, line_words in group["lines"]:
-            prices = _prices_for_line(line_words, columns)
+            prices = _prices_for_line(line_words, columns, min_price_x)
             if not any(prices):
                 continue
             size = format_size(_join_size(line_words))
@@ -598,7 +646,7 @@ def _parse_block(title: str, words: list[Word]) -> dict[str, Any] | None:
             else:
                 store = _wrap(_clean_store(_join_band(line_words, 312, 430)))
                 base = _format_base(_join_band(line_words, 430, 515))
-                note = _row_note(words, line_top)
+                note = _retail_prose(_row_note(words, line_top))
                 row = [group["label"], size, *prices, store, base]
                 if note:
                     row.append(note)
@@ -784,11 +832,13 @@ def _is_starter(text: str) -> bool:
     return bool(_STARTER_RE.match(token))
 
 
-def _prices_for_line(line: list[Word], columns: list[WoodColumn]) -> list[str]:
+def _prices_for_line(
+    line: list[Word], columns: list[WoodColumn], min_price_x: float
+) -> list[str]:
     amounts = [""] * len(columns)
     best: list[tuple[int, float]] = [(-1, 99)] * len(columns)
     for word in line:
-        if not _is_price_word(word):
+        if not _is_price_word(word) or word.x0 < min_price_x:
             continue
         nearest = min(range(len(columns)), key=lambda i: abs(word.x0 - columns[i].x0))
         distance = abs(word.x0 - columns[nearest].x0)
@@ -798,7 +848,7 @@ def _prices_for_line(line: list[Word], columns: list[WoodColumn]) -> list[str]:
             best[nearest] = (int(word.text), distance)
     for index, (amount, _distance) in enumerate(best):
         if amount >= 0:
-            amounts[index] = format_dollars(amount)
+            amounts[index] = format_retail(amount)
     return amounts
 
 

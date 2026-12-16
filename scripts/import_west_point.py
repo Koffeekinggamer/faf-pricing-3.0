@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import the West Point Woodworking retail sheet (already retail, 1.0×)."""
+"""Import the West Point Woodworking dealer sheet (finished prices × 2.7)."""
 
 from __future__ import annotations
 
@@ -12,12 +12,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.builders_data import slugify, sort_key, upsert_builder
-from scripts.multipliers_data import (
-    PASSTHROUGH_PATH,
-    load_passthrough_builders,
-    set_stored_multiplier,
-)
+from scripts.builders_data import slugify, upsert_builder
+from scripts.multipliers_data import set_stored_multiplier
 from scripts.pdf_overlap_check import assert_pdfs_no_overlap
 from scripts.pdf_quality_check import assert_pdfs_quality
 from scripts.west_point_book import (
@@ -32,22 +28,11 @@ from scripts.west_point_book import (
 SHEETS_DIR = REPO_ROOT / "sheets"
 
 
-def _save_passthrough_builder(name: str) -> None:
-    names = set(load_passthrough_builders())
-    if sort_key(name) not in {sort_key(n) for n in names}:
-        names.add(name)
-        PASSTHROUGH_PATH.parent.mkdir(parents=True, exist_ok=True)
-        ordered = sorted(names, key=sort_key)
-        with PASSTHROUGH_PATH.open("w", encoding="utf-8") as f:
-            json.dump(ordered, f, indent=2, ensure_ascii=False)
-            f.write("\n")
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Import West Point Woodworking retail PDF (prices pass through)."
+        description="Import West Point Woodworking dealer PDF (finished prices × 2.7)."
     )
-    parser.add_argument("pdf", type=Path, help="West Point 2026 retail price list PDF")
+    parser.add_argument("pdf", type=Path, help="West Point 2026 dealer price list PDF")
     parser.add_argument("--date", default=date.today().isoformat())
     parser.add_argument("--price-list-date", default=PRICE_LIST_DATE)
     args = parser.parse_args()
@@ -87,7 +72,6 @@ def main() -> int:
         price_list_date=args.price_list_date,
     )
     set_stored_multiplier(BUILDER, MULTIPLIER)
-    _save_passthrough_builder(BUILDER)
 
     report = {
         "pages": pages,
