@@ -418,9 +418,12 @@ def _nearest(x: float, centers: list[float]) -> int:
 
 
 def _title_heading(text: str) -> str:
+    """Title-case ordinary words. SKUs stay as printed (``AJW1LWB``)."""
     parts: list[str] = []
     for word in polish(text).split():
-        if word.isupper() and len(word) > 3 and word not in {"QSWO"}:
+        if any(ch.isdigit() for ch in word):
+            parts.append(word)
+        elif word.isupper() and len(word) > 3 and word not in {"QSWO"}:
             parts.append(word.capitalize())
         else:
             parts.append(word)
@@ -677,6 +680,10 @@ def _parse_aj(path: Path, stats: Stats) -> list[ProcessedRow]:
 
 _CREATIVE_SKIP_HEADER = re.compile(
     r"(?i)^(item|#|for|deduct|unfinished|price|or|regular|and|the|a)$"
+)
+# Dealer fixtures, not floor goods. Quilt racks and coat racks are products.
+_DEALER_DISPLAY_RE = re.compile(
+    r"(?i)\bdisplay(?:\s+kits?)?\b|\bdisplay\s+racks?\b|\bdrying\s+racks?\b|\bstocking[-\s]?only\b"
 )
 
 
@@ -950,6 +957,9 @@ def _creative_emit(rows: list[ProcessedRow], stats: Stats, block: dict) -> None:
         item = polish(" ".join(item_bits + extra_bits))
         kept_values = [values[i] for i in keep]
         if not item or not any(kept_values):
+            continue
+        if _DEALER_DISPLAY_RE.search(item):
+            stats.drop(item[:110])
             continue
         body.append([item, *kept_values])
     notes = []

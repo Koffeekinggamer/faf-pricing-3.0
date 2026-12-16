@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pdfplumber
 
-from scripts.archive_batch3_book import BUILDERS, ceil_whole_dollars
+from scripts.archive_batch3_book import BUILDERS, _title_heading, ceil_whole_dollars
 from scripts.builders_data import load_builders, slugify, sort_key
 from scripts.multipliers_data import is_retail_passthrough, load_multipliers, load_passthrough_builders
 from scripts.pdf_overlap_check import assert_pdfs_no_overlap
@@ -38,7 +38,7 @@ PAGE_COUNTS = {
 
 SPOTS = {
     "A_J_Woodworking.pdf": ("AJW1LWB", "$1,332", "AJW2LWD", "$1,726", "AJW4LWC", "$900"),
-    "Creative_Wood_Design.pdf": ("Marble Towel Holder", "$26", "$23", "$22", "Sofa Mate", "$365", "$551"),
+    "Creative_Wood_Design.pdf": ("Marble Towel Holder", "$26", "$23", "$22", "Sofa Mate", "$365", "$608"),
     "Schwartz_Creations.pdf": ("SC-66W", "$10,668", "SC-54W", "$10,184"),
     "Schwartz_Woodworking.pdf": ("ABD72", "$5,071", "FHDR6", "$49", "Adessa King", "$3,475"),
     "Weavers_Custom_Finishing.pdf": ("1-A Coffee Table", "$807", "$888", "36x48 HV ST", "$1,158"),
@@ -60,6 +60,25 @@ _CONTACT = re.compile(
     re.I,
 )
 _CENTS = re.compile(r"\$\d[\d,]*\.\d")
+
+
+def test_aj_headings_keep_skus_uppercase():
+    assert _title_heading("BENCHES, AJW1LWB Lattice Weave Bench") == (
+        "Benches, AJW1LWB Lattice Weave Bench"
+    )
+    path = REPO / "sheets" / "A_J_Woodworking.pdf"
+    with pdfplumber.open(path) as doc:
+        body = "\n".join((page.extract_text() or "") for page in doc.pages)
+    assert re.search(r"\bAjw", body) is None
+    assert "AJW1LWB Lattice Weave Bench" in body
+
+
+def test_creative_drops_dealer_display_kits():
+    path = REPO / "sheets" / "Creative_Wood_Design.pdf"
+    with pdfplumber.open(path) as doc:
+        body = "\n".join((page.extract_text() or "") for page in doc.pages)
+    assert re.search(r"display kit", body, re.I) is None
+    assert "Counter Display" not in body
 
 
 def test_creative_cents_round_up_to_the_next_dollar():
