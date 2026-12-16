@@ -645,7 +645,7 @@ def _parse_block(title: str, words: list[Word]) -> dict[str, Any] | None:
                 row = [group["label"], size, *prices]
             else:
                 store = _wrap(_clean_store(_join_band(line_words, 312, 430)))
-                base = _format_base(_join_band(line_words, 430, 515))
+                base = _format_base(_join_base(line_words))
                 note = _retail_prose(_row_note(words, line_top))
                 row = [group["label"], size, *prices, store, base]
                 if note:
@@ -862,6 +862,22 @@ def _join_band(line: list[Word], x0: float, x1: float) -> str:
     return " ".join(parts)
 
 
+def _join_base(line: list[Word]) -> str:
+    """Base band is x 430-515, except the wrapped note word ``chart``.
+
+    On Lexington Leg, ``chart`` from "see customizing chart" starts at
+    x=509.6 on the 48 x 72 solid row, inside the base band and after ``59½``.
+    Other note words in that gutter stay where they were so base text does
+    not shift.
+    """
+    parts = [
+        w.text
+        for w in sorted(line, key=lambda w: w.x0)
+        if 430 <= w.x0 < 515 and w.text.casefold() != "chart"
+    ]
+    return " ".join(parts)
+
+
 def _clean_store(text: str) -> str:
     t = clean_customer_text(text)
     t = re.sub(r"-?\s*see\s+pg\.?(?:\s*\d+)?", "", t, flags=re.I)
@@ -1012,6 +1028,10 @@ def _quickship_note(words: list[Word]) -> list[str]:
 
 def _format_base(raw: str) -> str:
     t = clean_customer_text(raw)
+    # A wrapped note word ("chart" from "see customizing chart") can sit in
+    # the base band. Base cells are sizes, not chart captions.
+    t = re.sub(r"(?i)\bchart\b", "", t)
+    t = re.sub(r"\s{2,}", " ", t).strip(" ,;")
     if not t or re.fullmatch(r"(?:[Xx]\s*)+", t):
         return ""
     if re.fullmatch(r"\d[\d\s/]*in\.\s+\d[\d\s/]*in\.", t):

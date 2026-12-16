@@ -67,6 +67,7 @@ def test_backfill_matches_builders_json():
     for name, mult in m.items():
         if name in {
             "Smith Brothers",
+            "Gable Valley",
             "Barnwood Furniture",
             "Levi's Outdoor Furniture",
             "Meadow Rock Furniture",
