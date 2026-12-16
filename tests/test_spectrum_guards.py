@@ -171,7 +171,7 @@ def test_catalog_entry_sorted_with_future_effective_date():
     # No existing test rejects a future price_list_date (Lamb Woodworking is
     # already 2027-01-01), so this entry does not need a narrowed exception.
     builders = load_builders(REPO / "data" / "builders.json")
-    assert len(builders) == 171
+    assert len(builders) == 176
     names = [row["name"] for row in builders]
     index = names.index(BUILDER)
     assert names[index - 1] == "Southedge Furniture"

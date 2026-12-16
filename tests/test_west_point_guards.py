@@ -22,7 +22,6 @@ from scripts.west_point_book import (
     _fabric_rows,
     _format_base,
     _parse_block,
-    _repair_lexington_solid_base,
     _wood_note_rows,
     clean_customer_text,
     format_config,
@@ -139,24 +138,34 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
     names = load_passthrough_builders()
     assert BUILDER not in names
     assert names == frozenset({
+        "A&J Woodworking",
         "Barnwood Furniture",
+        "Creative Wood Design",
         "Gable Valley",
         "Levi's Outdoor Furniture",
         "Meadow Rock Furniture",
         "Millers Woodshop",
         "Ridgeview Woodcraft",
+        "Schwartz Creations",
+        "Schwartz Woodworking",
         "Smith Brothers",
+        "Weavers Custom Finishing",
     })
     raw = (REPO / "data" / "retail_passthrough.json").read_bytes()
     assert raw == (
         b'[\n'
+        b'  "A&J Woodworking",\n'
         b'  "Barnwood Furniture",\n'
+        b'  "Creative Wood Design",\n'
         b'  "Gable Valley",\n'
         b'  "Levi\'s Outdoor Furniture",\n'
         b'  "Meadow Rock Furniture",\n'
         b'  "Millers Woodshop",\n'
         b'  "Ridgeview Woodcraft",\n'
-        b'  "Smith Brothers"\n'
+        b'  "Schwartz Creations",\n'
+        b'  "Schwartz Woodworking",\n'
+        b'  "Smith Brothers",\n'
+        b'  "Weavers Custom Finishing"\n'
         b']\n'
     )
     multipliers = load_multipliers(REPO / "data" / "multipliers.json")
@@ -166,7 +175,7 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
 
 def test_catalog_entry_sorted_in_the_w_section():
     builders = load_builders(REPO / "data" / "builders.json")
-    assert len(builders) == 171
+    assert len(builders) == 176
     names = [row["name"] for row in builders]
     index = names.index(BUILDER)
     assert names[index - 1] == "Wengerd Wood Products"
@@ -214,60 +223,44 @@ def test_committed_pdf_prices_wording_dashes_and_margins():
     assert "Finished" in body
 
 
-def test_lexington_leg_solid_48x72_base_matches_its_neighbor():
-    """Solid top 48 x 72 uses the same base wording as the 42 x 72 row."""
-    assert (
-        _repair_lexington_solid_base(
-            "LEXINGTON LEG TABLE",
-            "Solid top",
-            "48 x 72 in.",
-            "37 1/2 in. 59 1/2",
-        )
-        == "37 1/2 in. by 59 1/2 in."
-    )
-    assert (
-        _repair_lexington_solid_base(
-            "LEXINGTON LEG TABLE",
-            "2-12 in. leaves",
-            "48 x 72 in.",
-            "37 1/2 in. 59 1/2",
-        )
-        == "37 1/2 in. 59 1/2"
-    )
-    assert (
-        _repair_lexington_solid_base(
-            "BERKLEY LEG TABLE",
-            "Solid top",
-            "48 x 72 in.",
-            "37 1/2 in. 59 1/2",
-        )
-        == "37 1/2 in. 59 1/2"
-    )
+def test_forty_eight_by_seventy_two_bases_name_both_measures():
+    """Every 48 x 72 base that is 59 1/2 in. names both measures.
+
+    The source drops the second inch mark on that size (37½" 59½). The
+    same rule fills in "by" and the inch mark for every table, not one row.
+    """
+    assert _format_base('37½" 59½ chart') == "37 1/2 in. by 59 1/2 in."
+    assert "chart" not in _format_base("37 1/2 in. 59 1/2 chart").casefold()
+    assert _format_base("3 12 in. 24 in.") == "3 12 in. by 24 in."
+    assert _format_base("31 1/2 in. by 59 1/2 in.") == "31 1/2 in. by 59 1/2 in."
+    assert _format_base("37 1/2 in. by 54 3/4 in.") == "37 1/2 in. by 54 3/4 in."
     with pdfplumber.open(PDF) as doc:
         pages = [(page.extract_text() or "") for page in doc.pages]
-    lex = [text for text in pages if "LEXINGTON LEG TABLE" in text]
-    assert len(lex) == 1
-    start = lex[0].find("Solid top 48 x 72")
-    assert start >= 0
-    window = lex[0][start : start + 240]
-    assert "37 1/2 in. by 59 1/2 in." in window
-    assert "$5,905" in window and "$6,354" in window and "$7,860" in window
-    neighbor = lex[0].find("Solid top 42 x 72")
-    assert "31 1/2 in. by 59 1/2 in." in lex[0][neighbor : neighbor + 200]
-
-
-def test_lexington_leg_base_has_no_stray_chart():
-    """The 48 x 72 solid base is a size. "chart" was a wrapped note fragment."""
-    assert _format_base('37½" 59½ chart') == "37 1/2 in. 59 1/2"
-    assert "chart" not in _format_base("37 1/2 in. 59 1/2 chart").casefold()
-    with pdfplumber.open(PDF) as doc:
-        body = "\n".join((page.extract_text() or "") for page in doc.pages)
+    body = "\n".join(pages)
+    assert re.search(r"59 1/2(?! in\.)", body) is None
+    assert "37 1/2 in. 59 1/2" not in body
     assert "59 1/2 chart" not in body
-    assert "37 1/2 in. 59 1/2" in body
+    matched = 0
     for line in body.splitlines():
+        if "48 x 72" in line and "59 1/2" in line and "37 1/2" in line:
+            assert "37 1/2 in. by 59 1/2 in." in line
+            matched += 1
         if re.search(r"\bchart\b", line, re.I):
             assert re.search(
                 r"price chart|customizing chart|use the chart|this chart",
                 line,
                 re.I,
             ), line
+    assert matched >= 15
+    lex = [text for text in pages if "LEXINGTON LEG TABLE" in text]
+    assert len(lex) == 1
+    start = lex[0].find("Solid top 48 x 72")
+    assert start >= 0
+    window = lex[0][start : start + 280]
+    assert "37 1/2 in. by 59 1/2 in." in window
+    assert "$5,905" in window and "$6,354" in window and "$7,860" in window
+    neighbor = lex[0].find("Solid top 42 x 72")
+    assert "31 1/2 in. by 59 1/2 in." in lex[0][neighbor : neighbor + 220]
+    berkley = [text for text in pages if "BERKLEY LEG TABLE" in text]
+    assert len(berkley) == 1
+    assert "37 1/2 in. by 59 1/2 in." in berkley[0]

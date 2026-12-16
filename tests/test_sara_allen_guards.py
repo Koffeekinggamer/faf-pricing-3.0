@@ -440,7 +440,7 @@ def test_option_groups_keep_each_price_on_its_label(tmp_path: Path):
 
 def test_catalog_entry_multiplier_and_sort_order():
     builders = load_builders(REPO / "data" / "builders.json")
-    assert len(builders) == 171
+    assert len(builders) == 176
     names = [row["name"] for row in builders]
     index = names.index(BUILDER)
     assert names[index - 1] == "Sandtree Heirloom Furniture"
