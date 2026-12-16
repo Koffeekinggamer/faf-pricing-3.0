@@ -136,9 +136,25 @@ def test_leaf_code_keeps_hyphen_and_prose_range_uses_to():
 def test_multiplier_is_two_point_seven_and_not_passthrough():
     names = load_passthrough_builders()
     assert BUILDER not in names
-    assert names == frozenset({"Smith Brothers"})
+    assert names == frozenset({
+        "Barnwood Furniture",
+        "Levi's Outdoor Furniture",
+        "Meadow Rock Furniture",
+        "Millers Woodshop",
+        "Ridgeview Woodcraft",
+        "Smith Brothers",
+    })
     raw = (REPO / "data" / "retail_passthrough.json").read_bytes()
-    assert raw == b'[\n  "Smith Brothers"\n]'
+    assert raw == (
+        b'[\n'
+        b'  "Barnwood Furniture",\n'
+        b'  "Levi\'s Outdoor Furniture",\n'
+        b'  "Meadow Rock Furniture",\n'
+        b'  "Millers Woodshop",\n'
+        b'  "Ridgeview Woodcraft",\n'
+        b'  "Smith Brothers"\n'
+        b']\n'
+    )
     multipliers = load_multipliers(REPO / "data" / "multipliers.json")
     assert multipliers[BUILDER] == MULTIPLIER == 2.7
     assert retail_whole_dollar(1699, MULTIPLIER) == 4588
@@ -146,7 +162,7 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
 
 def test_catalog_entry_sorted_in_the_w_section():
     builders = load_builders(REPO / "data" / "builders.json")
-    assert len(builders) == 160
+    assert len(builders) == 165
     names = [row["name"] for row in builders]
     index = names.index(BUILDER)
     assert names[index - 1] == "Wengerd Wood Products"

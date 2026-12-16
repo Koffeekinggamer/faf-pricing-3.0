@@ -63,6 +63,12 @@
     "price_list_date": "2026-06-01"
   },
   {
+    "name": "Barnwood Furniture",
+    "pdf": "sheets/Barnwood_Furniture.pdf",
+    "updated": "2026-12-15",
+    "price_list_date": "2026-01-01"
+  },
+  {
     "name": "Berlin Woodworking",
     "pdf": "sheets/Berlin_Woodworking.pdf",
     "updated": "2026-11-12"
@@ -465,6 +471,12 @@
     "price_list_date": "2026-11-01"
   },
   {
+    "name": "Levi's Outdoor Furniture",
+    "pdf": "sheets/Levi_s_Outdoor_Furniture.pdf",
+    "updated": "2026-12-15",
+    "price_list_date": "2026-01-01"
+  },
+  {
     "name": "LR Furniture",
     "pdf": "sheets/LR_Furniture.pdf",
     "updated": "2026-11-29",
@@ -507,6 +519,12 @@
     "price_list_date": "2026-03-01"
   },
   {
+    "name": "Meadow Rock Furniture",
+    "pdf": "sheets/Meadow_Rock_Furniture.pdf",
+    "updated": "2026-12-15",
+    "price_list_date": "2026-01-01"
+  },
+  {
     "name": "Meadow Wood",
     "pdf": "sheets/Meadow_Wood.pdf",
     "updated": "2026-11-12",
@@ -541,6 +559,12 @@
     "pdf": "sheets/Miller_s_Furniture.pdf",
     "updated": "2026-12-01",
     "price_list_date": "2022-06-01"
+  },
+  {
+    "name": "Millers Woodshop",
+    "pdf": "sheets/Millers_Woodshop.pdf",
+    "updated": "2026-12-15",
+    "price_list_date": "2026-01-01"
   },
   {
     "name": "Millwood Quality Furniture",
@@ -679,6 +703,12 @@
     "pdf": "sheets/RH_Yoder.pdf",
     "updated": "2026-11-27",
     "price_list_date": "2026-11-27"
+  },
+  {
+    "name": "Ridgeview Woodcraft",
+    "pdf": "sheets/Ridgeview_Woodcraft.pdf",
+    "updated": "2026-12-15",
+    "price_list_date": "2026-01-01"
   },
   {
     "name": "Rock Country Furniture",
