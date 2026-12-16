@@ -645,7 +645,12 @@ def _parse_block(title: str, words: list[Word]) -> dict[str, Any] | None:
                 row = [group["label"], size, *prices]
             else:
                 store = _wrap(_clean_store(_join_band(line_words, 312, 430)))
-                base = _format_base(_join_base(line_words))
+                base = _repair_lexington_solid_base(
+                    title,
+                    group["label"],
+                    size,
+                    _format_base(_join_base(line_words)),
+                )
                 note = _retail_prose(_row_note(words, line_top))
                 row = [group["label"], size, *prices, store, base]
                 if note:
@@ -1024,6 +1029,24 @@ def _quickship_note(words: list[Word]) -> list[str]:
         if details:
             notes.append("Quickship: " + "; ".join(details) + ".")
     return notes
+
+
+def _repair_lexington_solid_base(title: str, label: str, size: str, base: str) -> str:
+    """Put the missing inch mark back on one Lexington Leg base.
+
+    The source prints that solid 48 x 72 base as 37½" 59½, with no quote
+    on the second measure, so formatting stops at "37 1/2 in. 59 1/2".
+    The 42 x 72 neighbor on the same table is "31 1/2 in. by 59 1/2 in."
+    Other rows that share the dropped quote stay as they were.
+    """
+    if (
+        title == "LEXINGTON LEG TABLE"
+        and label == "Solid top"
+        and size == "48 x 72 in."
+        and base == "37 1/2 in. 59 1/2"
+    ):
+        return "37 1/2 in. by 59 1/2 in."
+    return base
 
 
 def _format_base(raw: str) -> str:
