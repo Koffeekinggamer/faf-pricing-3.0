@@ -237,7 +237,7 @@ def test_synthetic_book_marks_up_once_and_drops_contact_lines():
 
 def test_catalog_entry_multiplier_and_sort_order():
     builders = load_builders(REPO / "data" / "builders.json")
-    assert len(builders) == 165
+    assert len(builders) == 170
     names = [row["name"] for row in builders]
     index = names.index(BUILDER)
     assert names[index - 1] == "Country Cupola"

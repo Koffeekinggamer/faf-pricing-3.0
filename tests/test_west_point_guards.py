@@ -20,6 +20,7 @@ from scripts.west_point_book import (
     Word,
     _customizing_rows,
     _fabric_rows,
+    _format_base,
     _parse_block,
     _wood_note_rows,
     clean_customer_text,
@@ -138,6 +139,7 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
     assert BUILDER not in names
     assert names == frozenset({
         "Barnwood Furniture",
+        "Gable Valley",
         "Levi's Outdoor Furniture",
         "Meadow Rock Furniture",
         "Millers Woodshop",
@@ -148,6 +150,7 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
     assert raw == (
         b'[\n'
         b'  "Barnwood Furniture",\n'
+        b'  "Gable Valley",\n'
         b'  "Levi\'s Outdoor Furniture",\n'
         b'  "Meadow Rock Furniture",\n'
         b'  "Millers Woodshop",\n'
@@ -162,7 +165,7 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
 
 def test_catalog_entry_sorted_in_the_w_section():
     builders = load_builders(REPO / "data" / "builders.json")
-    assert len(builders) == 165
+    assert len(builders) == 170
     names = [row["name"] for row in builders]
     index = names.index(BUILDER)
     assert names[index - 1] == "Wengerd Wood Products"
@@ -208,3 +211,20 @@ def test_committed_pdf_prices_wording_dashes_and_margins():
     assert "9-12 in. leaves" in body
     assert "16 to 20 in." in body
     assert "Finished" in body
+
+
+def test_lexington_leg_base_has_no_stray_chart():
+    """The 48 x 72 solid base is a size. "chart" was a wrapped note fragment."""
+    assert _format_base('37½" 59½ chart') == "37 1/2 in. 59 1/2"
+    assert "chart" not in _format_base("37 1/2 in. 59 1/2 chart").casefold()
+    with pdfplumber.open(PDF) as doc:
+        body = "\n".join((page.extract_text() or "") for page in doc.pages)
+    assert "59 1/2 chart" not in body
+    assert "37 1/2 in. 59 1/2" in body
+    for line in body.splitlines():
+        if re.search(r"\bchart\b", line, re.I):
+            assert re.search(
+                r"price chart|customizing chart|use the chart|this chart",
+                line,
+                re.I,
+            ), line

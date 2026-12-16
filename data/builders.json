@@ -272,6 +272,18 @@
     "updated": "2026-11-12"
   },
   {
+    "name": "Gable Valley",
+    "pdf": "sheets/Gable_Valley.pdf",
+    "updated": "2026-12-16",
+    "price_list_date": "2026-01-21"
+  },
+  {
+    "name": "Glenmont Furniture Company",
+    "pdf": "sheets/Glenmont_Furniture_Company.pdf",
+    "updated": "2026-12-16",
+    "price_list_date": "2026-01-01"
+  },
+  {
     "name": "Heritage Wood Designs",
     "pdf": "sheets/Heritage_Wood_Designs.pdf",
     "updated": "2026-11-22",
@@ -290,6 +302,12 @@
     "price_list_date": "2026-04-01"
   },
   {
+    "name": "Hickory Lane Woodworking",
+    "pdf": "sheets/Hickory_Lane_Woodworking.pdf",
+    "updated": "2026-12-16",
+    "price_list_date": "2026-04-01"
+  },
+  {
     "name": "Hillside Chair",
     "pdf": "sheets/Hillside_Chair.pdf",
     "updated": "2026-11-23",
@@ -300,6 +318,12 @@
     "pdf": "sheets/Hilltop_Hickory_Furniture.pdf",
     "updated": "2026-11-23",
     "price_list_date": "2026-01-01"
+  },
+  {
+    "name": "Hobby Hill Woodworking",
+    "pdf": "sheets/Hobby_Hill_Woodworking.pdf",
+    "updated": "2026-12-16",
+    "price_list_date": "2026-04-01"
   },
   {
     "name": "Hochstetler Lawn Furniture",
@@ -637,6 +661,12 @@
     "pdf": "sheets/Pines_Wood_Creations.pdf",
     "updated": "2026-12-04",
     "price_list_date": "2026-01-21"
+  },
+  {
+    "name": "Pioneer Woodworking",
+    "pdf": "sheets/Pioneer_Woodworking.pdf",
+    "updated": "2026-12-16",
+    "price_list_date": "2025-04-01"
   },
   {
     "name": "Playmor",
