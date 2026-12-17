@@ -645,12 +645,7 @@ def _parse_block(title: str, words: list[Word]) -> dict[str, Any] | None:
                 row = [group["label"], size, *prices]
             else:
                 store = _wrap(_clean_store(_join_band(line_words, 312, 430)))
-                base = _repair_lexington_solid_base(
-                    title,
-                    group["label"],
-                    size,
-                    _format_base(_join_base(line_words)),
-                )
+                base = _format_base(_join_base(line_words))
                 note = _retail_prose(_row_note(words, line_top))
                 row = [group["label"], size, *prices, store, base]
                 if note:
@@ -1031,25 +1026,21 @@ def _quickship_note(words: list[Word]) -> list[str]:
     return notes
 
 
-def _repair_lexington_solid_base(title: str, label: str, size: str, base: str) -> str:
-    """Put the missing inch mark back on one Lexington Leg base.
-
-    The source prints that solid 48 x 72 base as 37½" 59½, with no quote
-    on the second measure, so formatting stops at "37 1/2 in. 59 1/2".
-    The 42 x 72 neighbor on the same table is "31 1/2 in. by 59 1/2 in."
-    Other rows that share the dropped quote stay as they were.
-    """
-    if (
-        title == "LEXINGTON LEG TABLE"
-        and label == "Solid top"
-        and size == "48 x 72 in."
-        and base == "37 1/2 in. 59 1/2"
-    ):
-        return "37 1/2 in. by 59 1/2 in."
-    return base
+# A base is two sizes. A leading count is allowed ("3 12 in. 24 in." is
+# three 12 in. bases). The source sometimes drops the second inch mark
+# ("37½" 59½") and never prints the word "by".
+_TWO_MEASURE_BASE_RE = re.compile(
+    r"^(\d[\d\s/]*?)\s+in\.\s+(?:by\s+)?(\d[\d\s/]*?)(?:\s+in\.)?$"
+)
 
 
 def _format_base(raw: str) -> str:
+    """Two base measures read as ``A in. by B in.``
+
+    The source sometimes prints the second measure without an inch mark
+    (``37½" 59½``). Both measures are sizes, so the missing mark and the
+    word "by" are filled in for every row, not for one table.
+    """
     t = clean_customer_text(raw)
     # A wrapped note word ("chart" from "see customizing chart") can sit in
     # the base band. Base cells are sizes, not chart captions.
@@ -1057,9 +1048,11 @@ def _format_base(raw: str) -> str:
     t = re.sub(r"\s{2,}", " ", t).strip(" ,;")
     if not t or re.fullmatch(r"(?:[Xx]\s*)+", t):
         return ""
-    if re.fullmatch(r"\d[\d\s/]*in\.\s+\d[\d\s/]*in\.", t):
-        t = re.sub(r"in\.\s+", "in. by ", t, count=1)
-        return t
+    measured = _TWO_MEASURE_BASE_RE.match(t)
+    if measured:
+        left = " ".join(measured.group(1).split())
+        right = " ".join(measured.group(2).split())
+        return f"{left} in. by {right} in."
     if re.match(r"^[A-Za-z]+\s+\d", t):
         return re.sub(r"^([A-Za-z]+)\s+", r"\1 / ", t, count=1)
     return t

@@ -6,6 +6,12 @@
     "price_list_date": "2026-04-06"
   },
   {
+    "name": "A&J Woodworking",
+    "pdf": "sheets/A_J_Woodworking.pdf",
+    "updated": "2026-12-16",
+    "price_list_date": "2025-03-01"
+  },
+  {
     "name": "A&L Furniture (OH)",
     "pdf": "sheets/A_L_Furniture_OH.pdf",
     "updated": "2026-11-12"
@@ -158,6 +164,12 @@
     "name": "Countryside Tables",
     "pdf": "sheets/Countryside_Tables.pdf",
     "updated": "2026-11-12"
+  },
+  {
+    "name": "Creative Wood Design",
+    "pdf": "sheets/Creative_Wood_Design.pdf",
+    "updated": "2026-12-16",
+    "price_list_date": "2026-01-01"
   },
   {
     "name": "Criswell Furniture",
@@ -765,6 +777,18 @@
     "price_list_date": "2026-03-16"
   },
   {
+    "name": "Schwartz Creations",
+    "pdf": "sheets/Schwartz_Creations.pdf",
+    "updated": "2026-12-16",
+    "price_list_date": "2025-04-01"
+  },
+  {
+    "name": "Schwartz Woodworking",
+    "pdf": "sheets/Schwartz_Woodworking.pdf",
+    "updated": "2026-12-16",
+    "price_list_date": "2026-03-18"
+  },
+  {
     "name": "Sharp Run Wood",
     "pdf": "sheets/Sharp_Run_Wood.pdf",
     "updated": "2026-12-07"
@@ -923,6 +947,12 @@
     "pdf": "sheets/Walnut_Lane_Poly.pdf",
     "updated": "2026-12-12",
     "price_list_date": "2026-11-01"
+  },
+  {
+    "name": "Weavers Custom Finishing",
+    "pdf": "sheets/Weavers_Custom_Finishing.pdf",
+    "updated": "2026-12-16",
+    "price_list_date": "2026-04-06"
   },
   {
     "name": "Wengerd Wood Products",

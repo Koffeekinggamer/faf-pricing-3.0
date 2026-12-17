@@ -73,6 +73,10 @@ def test_backfill_matches_builders_json():
             "Meadow Rock Furniture",
             "Millers Woodshop",
             "Ridgeview Woodcraft",
+            "A&J Woodworking",
+            "Creative Wood Design",
+            "Schwartz Creations",
+            "Schwartz Woodworking",
         }:
             assert mult == 1.0
         elif name == "Rainbow Bedding":

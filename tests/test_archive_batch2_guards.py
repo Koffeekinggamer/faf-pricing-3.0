@@ -113,7 +113,7 @@ def test_customer_wording_drops_dealer_terms():
 def test_catalog_entries_order_dates_and_multipliers():
     builders = load_builders(REPO / "data" / "builders.json")
     names = [row["name"] for row in builders]
-    assert len(builders) == 171
+    assert len(builders) == 176
     assert names == sorted(names, key=sort_key)
     multipliers = load_multipliers(REPO / "data" / "multipliers.json")
     passthrough = set(load_passthrough_builders())
