@@ -15,6 +15,7 @@ and are not committed.
 from __future__ import annotations
 
 import re
+import statistics
 import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal, ROUND_CEILING
@@ -47,7 +48,7 @@ BUILDERS: tuple[dict[str, str | float | bool], ...] = (
     {
         "key": "creations",
         "name": "Schwartz Creations",
-        "title": "Schwartz Creations Retail Price List",
+        "title": "Schwartz Creations Retail Price List, Effective April 1, 2025",
         "price_list_date": "2025-04-01",
         "multiplier": 1.0,
         "passthrough": True,
@@ -137,6 +138,7 @@ _TYPOS = {
     "lamiante": "Laminate",
     "availabel": "available",
     "miniture": "Miniature",
+    "farmhosue": "Farmhouse",
     "upholstry": "Upholstery",
     "softclose": "soft-close",
 }
@@ -1054,8 +1056,7 @@ def _joins_pending_note(fragment: str, pending: str) -> bool:
     return len(fragment.split()) >= 2
 
 
-def _availability_note(section: str, phrase: str) -> str:
-    """One sentence under the group, in the sheet's own wood order."""
+def _availability_woods(phrase: str) -> str:
     phrase = _expand_wood_words(phrase)
     match = re.match(r"(?i)^only available in\s+(.+)$", phrase)
     woods = match.group(1) if match else phrase
@@ -1064,12 +1065,168 @@ def _availability_note(section: str, phrase: str) -> str:
     parts = [part.strip(" ,.") for part in re.split(r",|\band\b", woods) if part.strip(" ,.")]
     if len(parts) >= 2:
         woods = ", ".join(parts[:-1]) + " and " + parts[-1]
-    title = section or "These items"
+    return woods
+
+
+def _limited_price_row(row: list[str]) -> bool:
+    prices = [str(cell) for cell in row[2:]]
+    return any(prices) and any(not cell for cell in prices)
+
+
+def _finished_banner(text: str) -> str | None:
+    """'WALL UNITS --FINISHED--' becomes 'Wall Units'. Bare markers are dropped."""
+    raw = " ".join((text or "").split())
+    if "--" not in raw or not re.search(r"(?i)finished", raw):
+        return None
+    cleaned = re.sub(r"(?i)-+\s*finished\s*-*", " ", raw)
+    cleaned = cleaned.replace("--", " ")
+    cleaned = re.sub(r"(?i)\bfinished\b", "", cleaned)
+    cleaned = polish(cleaned)
+    if not cleaned or re.fullmatch(r"(?i)prices?", cleaned):
+        return ""
+    if re.search(r"(?i)unfinished|suggested|password", cleaned):
+        return ""
+    return _title_heading(cleaned)
+
+
+def _item_sku(item: str) -> str:
+    match = re.match(r"^(SC[A-Z0-9-]*)", item.strip(), re.I)
+    return match.group(1) if match else item.split()[0]
+
+
+def _availability_subject(items: list[str], section: str) -> str:
+    """Name the rows a note covers so two notes in one table do not contradict."""
+    cleaned = [item.strip() for item in items if item.strip()]
+    if not cleaned:
+        return section or "These items"
+    if all(re.search(r"(?i)corner", item) for item in cleaned):
+        skus: list[str] = []
+        for item in cleaned:
+            sku = _item_sku(item)
+            if sku not in skus:
+                skus.append(sku)
+        return "Corner units (" + ", ".join(skus) + ")"
+    skus = []
+    tails: list[str] = []
+    for item in cleaned:
+        sku = _item_sku(item)
+        if sku not in skus:
+            skus.append(sku)
+        rest = re.sub(r"^SC[A-Z0-9-]*\s*", "", item, count=1, flags=re.I)
+        rest = re.sub(r"\([^)]*\)", "", rest)
+        tails.append(rest.strip())
+    common: set[str] | None = None
+    for tail in tails:
+        words = set(tail.split())
+        common = words if common is None else common & words
+    shared = ""
+    if tails and common:
+        shared = " ".join(word for word in tails[0].split() if word in common)
+        if shared.casefold() in {"table", "unit", "stand", "tv"}:
+            shared = ""
+    if len(skus) == 1:
+        sku_text = skus[0]
+    elif len(skus) == 2:
+        sku_text = f"{skus[0]} and {skus[1]}"
+    else:
+        sku_text = ", ".join(skus[:-1]) + ", and " + skus[-1]
+    return f"{sku_text} {shared}".strip()
+
+
+def _availability_note(section: str, phrase: str, items: list[str] | None = None) -> str:
+    """One sentence under the rows the source limits, in that sheet's wood order."""
+    woods = _availability_woods(phrase)
+    title = _availability_subject(items or [], section)
     return f"{title}: available in {woods} only."
+
+
+_PRICE_CELL_RE = re.compile(r"^\$([\d,]+)$")
+
+
+def find_row_price_outliers(table: list[list[str]]) -> list[tuple[int, int, int]]:
+    """Prices more than 3x the median of the other woods on the row and the
+    same column on the adjacent rows. A row with only one price is skipped.
+    """
+
+    def amounts(row: list[str]) -> list[tuple[int, int]]:
+        found: list[tuple[int, int]] = []
+        for index, cell in enumerate(row):
+            match = _PRICE_CELL_RE.match((cell or "").strip())
+            if match:
+                found.append((index, int(match.group(1).replace(",", ""))))
+        return found
+
+    priced = [index for index, row in enumerate(table) if amounts(row)]
+    hits: list[tuple[int, int, int]] = []
+    for slot, row_index in enumerate(priced):
+        values = amounts(table[row_index])
+        if len(values) < 2:
+            continue
+        for col, value in values:
+            neighbors = [other for other_col, other in values if other_col != col]
+            for adj in (slot - 1, slot + 1):
+                if not 0 <= adj < len(priced):
+                    continue
+                for other_col, other in amounts(table[priced[adj]]):
+                    if other_col == col:
+                        neighbors.append(other)
+            if not neighbors:
+                continue
+            middle = statistics.median(neighbors)
+            if middle > 0 and value > 3 * middle:
+                hits.append((row_index, col, value))
+    return hits
+
+
+def _blank_price_outliers(rows: list[ProcessedRow]) -> list[ProcessedRow]:
+    """Blank a price the sheet prints that is more than 3x its wood neighbors."""
+    out: list[ProcessedRow] = []
+    index = 0
+    while index < len(rows):
+        current = rows[index]
+        if current.kind != RowKind.WIDE or not current.cells:
+            out.append(current)
+            index += 1
+            continue
+        header = [str(cell) for cell in current.cells]
+        if any(_PRICE_CELL_RE.match(cell.strip()) for cell in header):
+            out.append(current)
+            index += 1
+            continue
+        out.append(current)
+        index += 1
+        block: list[list[str]] = []
+        while index < len(rows) and rows[index].kind == RowKind.WIDE:
+            block.append([str(cell) for cell in rows[index].cells])
+            index += 1
+        table = [header, *block]
+        notes: list[str] = []
+        for row_index, col, _amount in find_row_price_outliers(table):
+            data_index = row_index - 1
+            if not 0 <= data_index < len(block) or col >= len(block[data_index]):
+                continue
+            woods = header[col].replace("\n", " or ") if col < len(header) else "this wood"
+            woods = re.sub(r"\s{2,}", " ", woods).strip()
+            item = block[data_index][0].strip()
+            block[data_index][col] = ""
+            note = f"{item} in {woods}: price pending vendor confirmation."
+            if note not in notes:
+                notes.append(note)
+        for cells in block:
+            out.append(ProcessedRow(RowKind.WIDE, cells))
+        for note in notes:
+            out.append(ProcessedRow(RowKind.PROSE, [note]))
+    return out
 
 
 def _parse_creations(path: Path, stats: Stats) -> list[ProcessedRow]:
     rows: list[ProcessedRow] = []
+    rows.append(
+        ProcessedRow(
+            RowKind.TITLE,
+            ["Schwartz Creations Retail Price List, Effective April 1, 2025"],
+        )
+    )
     rows.append(
         ProcessedRow(
             RowKind.PROSE,
@@ -1107,15 +1264,39 @@ def _creations_page(
     notes: list[str] = []
     pending = ""
     pending_top = -1000.0
+    pending_items: list[str] = []
+    covered_items: set[str] = set()
+
+    def remember_item(item: str) -> None:
+        cleaned = item.strip()
+        if cleaned and cleaned not in pending_items:
+            pending_items.append(cleaned)
+
+    def attach_preceding_limited() -> None:
+        extra: list[str] = []
+        for prev in reversed(body[:-1]):
+            if not _limited_price_row(prev):
+                break
+            name = str(prev[0]).strip()
+            if not name or name in covered_items:
+                break
+            if name in pending_items or name in extra:
+                continue
+            extra.append(name)
+        for name in reversed(extra):
+            pending_items.insert(0, name)
 
     def commit() -> None:
-        nonlocal pending
+        nonlocal pending, pending_items
         if not pending:
+            pending_items = []
             return
-        note = _availability_note(section, pending)
+        note = _availability_note(section, pending, pending_items)
         if note and note not in notes:
             notes.append(note)
+        covered_items.update(item for item in pending_items if item)
         pending = ""
+        pending_items = []
 
     def take_availability(fragment: str, top: float) -> None:
         nonlocal pending, pending_top
@@ -1170,10 +1351,21 @@ def _creations_page(
             cleaned = polish(text)
             if not cleaned or should_drop_text(cleaned):
                 continue
+            if re.fullmatch(r"(?:19|20)\d{2}", cleaned):
+                continue
+            banner = _finished_banner(text)
+            if banner is not None:
+                flush()
+                if banner:
+                    rows.append(ProcessedRow(RowKind.SECTION, [banner]))
+                continue
             top = line[0].top
             close = abs(top - pending_top) <= 24
             if _AVAIL_START_RE.match(cleaned) or (close and _joins_pending_note(cleaned, pending)):
                 take_availability(cleaned, top)
+                if pending and not pending_items and body and _limited_price_row(body[-1]):
+                    remember_item(str(body[-1][0]))
+                    attach_preceding_limited()
                 continue
             if re.search(r"(?i)catalog|page #|brown maple|rustic|oak$", cleaned):
                 continue
@@ -1222,15 +1414,24 @@ def _creations_page(
         aside = polish(" ".join(extra))
         top = line[0].top
         close = abs(top - pending_top) <= 24
+        fresh_phrase = False
         if aside and (
             _AVAIL_START_RE.match(aside) or (close and _joins_pending_note(aside, pending))
         ):
+            fresh_phrase = bool(_AVAIL_START_RE.match(aside)) and not (
+                close and _joins_pending_note(aside, pending)
+            )
             take_availability(aside, top)
+            fresh_phrase = fresh_phrase and bool(pending) and not pending_items
         elif aside and not _is_availability_phrase(aside):
             item = polish(f"{item} {aside}")
         if not item or not any(cells):
             continue
         body.append([item, page_no, *cells])
+        if pending and (fresh_phrase or _limited_price_row(body[-1])):
+            remember_item(item)
+            if fresh_phrase:
+                attach_preceding_limited()
     flush()
     return section
 
@@ -1828,7 +2029,8 @@ def process_builder_pdf(path: Path, builder_key: str) -> tuple[list[ProcessedRow
         rows = _parse_weavers(path, stats)
     else:
         raise KeyError(builder_key)
-    rows = _scrub_cells(_dedupe_prose(collapse_blank_rows(_pull_notes_from_price_cells(rows))))
+    rows = _blank_price_outliers(_pull_notes_from_price_cells(rows))
+    rows = _scrub_cells(_dedupe_prose(collapse_blank_rows(rows)))
     hits = forbidden_hits(rows)
     if hits:
         raise ValueError(f"{spec['name']} output still has customer-forbidden wording: {hits[:8]}")

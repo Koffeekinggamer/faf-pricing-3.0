@@ -14,7 +14,12 @@ from pathlib import Path
 
 import pdfplumber
 
-from scripts.archive_batch3_book import BUILDERS, _title_heading, ceil_whole_dollars
+from scripts.archive_batch3_book import (
+    BUILDERS,
+    _title_heading,
+    ceil_whole_dollars,
+    find_row_price_outliers,
+)
 from scripts.pricing_lib import retail_whole_dollar
 from scripts.builders_data import load_builders, slugify, sort_key
 from scripts.multipliers_data import is_retail_passthrough, load_multipliers, load_passthrough_builders
@@ -34,7 +39,7 @@ NEIGHBORS = {
 PAGE_COUNTS = {
     "A_J_Woodworking.pdf": 27,
     "Creative_Wood_Design.pdf": 14,
-    "Schwartz_Creations.pdf": 31,
+    "Schwartz_Creations.pdf": 30,
     "Schwartz_Woodworking.pdf": 57,
     "Weavers_Custom_Finishing.pdf": 96,
 }
@@ -117,12 +122,23 @@ def test_farmhouse_availability_is_a_note():
     with pdfplumber.open(path) as doc:
         body = "\n".join((page.extract_text() or "") for page in doc.pages)
     assert "Only available" not in body
-    assert "Farmhouse: available in Oak, Brown Maple and Rustic Hickory only." in body
-    assert "Farmhouse: available in Oak, Rustic Hickory and Brown Maple only." in body
-    assert "Farmhouse: available in Oak and Rustic Hickory only." in body
+    assert "SC-60 and SC-50 Farmhouse: available in Oak, Brown Maple and Rustic Hickory only." in body
+    assert "Corner units (SC-050C, SC-061C): available in Oak and Rustic Hickory only." in body
+    assert "SC-54 and SC-66 Farmhouse: available in Oak, Rustic Hickory and Brown Maple only." in body
+    assert "SC-3848, SC-3860, and SC-3872 Farmhouse Bookcase: available in Oak and Rustic Hickory only." in body
     assert "$9,877" in body and "$10,336" in body
+    assert "30,872" not in body and "30872" not in body
+    assert (
+        "SC-65 Harvest in Rustic QSWO or Sap Cherry: price pending vendor confirmation."
+        in body
+    )
+    assert "Schwartz Creations Retail Price List, Effective April 1, 2025" in body
+    assert "Wall Units" in body
+    assert "WALL UNITS" not in body
     for line in body.splitlines():
-        if "available" in line.casefold():
+        assert line.strip() not in {"2025", "2026"}
+        assert "--" not in line
+        if "available" in line.casefold() or "pending" in line.casefold():
             assert "$" not in line
 
 
@@ -179,7 +195,12 @@ def test_catalog_entries_order_dates_and_passthrough():
         assert entry["price_list_date"] == spec["price_list_date"]
         assert entry["updated"] == "2026-12-16"
         assert "note" not in entry
-        assert spec["title"] == f"{name} Retail Price List"
+        if name == "Schwartz Creations":
+            assert spec["title"] == (
+                "Schwartz Creations Retail Price List, Effective April 1, 2025"
+            )
+        else:
+            assert spec["title"] == f"{name} Retail Price List"
         if name == "Weavers Custom Finishing":
             assert multipliers[name] == 2.7
             assert name not in passthrough
@@ -211,3 +232,18 @@ def test_committed_pdfs_are_finished_retail_only():
         assert "unfinished" not in body.casefold()
         for token in spots:
             assert token in body, f"{filename} missing {token}"
+
+
+def test_batch3_pdfs_have_no_3x_price_outliers():
+    for filename in PAGE_COUNTS:
+        path = REPO / "sheets" / filename
+        with pdfplumber.open(path) as doc:
+            for page in doc.pages:
+                for table in page.extract_tables() or []:
+                    cleaned = [
+                        [(cell or "").replace("\n", " ") for cell in row]
+                        for row in table
+                        if row
+                    ]
+                    hits = find_row_price_outliers(cleaned)
+                    assert hits == [], f"{filename} {hits}"
