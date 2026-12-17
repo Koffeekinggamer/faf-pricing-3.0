@@ -32,7 +32,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 # Distinct from Miller's Furniture, Meadow Lane, Meadow Wood, and Meadowview.
 NEIGHBORS = {
-    "Barnwood Furniture": ("Barkman Furniture", "Berlin Woodworking"),
+    "Barnwood Furniture": ("Barkman Furniture", "Beaverdam Outdoor"),
     "Levi's Outdoor Furniture": ("Lehman's Lawn Furniture", "LR Furniture"),
     "Meadow Rock Furniture": ("Meadow Lane Wood", "Meadow Wood"),
     "Millers Woodshop": ("Miller's Furniture", "Millwood Quality Furniture"),
@@ -200,7 +200,7 @@ def test_passthrough_entries_are_one_point_zero():
 def test_catalog_entries_sort_order_and_dates():
     builders = load_builders(REPO / "data" / "builders.json")
     names = [row["name"] for row in builders]
-    assert len(builders) == 176
+    assert len(builders) == 180
     assert names == sorted(names, key=sort_key)
     for spec in BUILDERS:
         name = spec["name"]

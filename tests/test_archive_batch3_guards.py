@@ -174,7 +174,7 @@ def test_creative_cents_round_up_to_the_next_dollar():
 def test_catalog_entries_order_dates_and_passthrough():
     builders = load_builders(REPO / "data" / "builders.json")
     names = [row["name"] for row in builders]
-    assert len(builders) == 176
+    assert len(builders) == 180
     assert names == sorted(names, key=sort_key)
     multipliers = load_multipliers(REPO / "data" / "multipliers.json")
     passthrough = set(load_passthrough_builders())
