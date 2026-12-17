@@ -142,10 +142,12 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
         "Barnwood Furniture",
         "Creative Wood Design",
         "Gable Valley",
+        "Genuine Oak Designs",
         "Levi's Outdoor Furniture",
         "Meadow Rock Furniture",
         "Millers Woodshop",
         "Ridgeview Woodcraft",
+        "Salt Creek Tables",
         "Schwartz Creations",
         "Schwartz Woodworking",
         "Smith Brothers",
@@ -157,10 +159,12 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
         b'  "Barnwood Furniture",\n'
         b'  "Creative Wood Design",\n'
         b'  "Gable Valley",\n'
+        b'  "Genuine Oak Designs",\n'
         b'  "Levi\'s Outdoor Furniture",\n'
         b'  "Meadow Rock Furniture",\n'
         b'  "Millers Woodshop",\n'
         b'  "Ridgeview Woodcraft",\n'
+        b'  "Salt Creek Tables",\n'
         b'  "Schwartz Creations",\n'
         b'  "Schwartz Woodworking",\n'
         b'  "Smith Brothers"\n'
@@ -173,7 +177,7 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
 
 def test_catalog_entry_sorted_in_the_w_section():
     builders = load_builders(REPO / "data" / "builders.json")
-    assert len(builders) == 176
+    assert len(builders) == 180
     names = [row["name"] for row in builders]
     index = names.index(BUILDER)
     assert names[index - 1] == "Wengerd Wood Products"

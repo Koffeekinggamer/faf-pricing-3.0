@@ -26,8 +26,8 @@ from scripts.pricing_lib import retail_whole_dollar
 REPO = Path(__file__).resolve().parents[1]
 
 NEIGHBORS = {
-    "Gable Valley": ("Frog Pond Furniture", "Glenmont Furniture Company"),
-    "Glenmont Furniture Company": ("Gable Valley", "Heritage Wood Designs"),
+    "Gable Valley": ("Frog Pond Furniture", "Genuine Oak Designs"),
+    "Glenmont Furniture Company": ("Genuine Oak Designs", "Heritage Wood Designs"),
     "Hickory Lane Woodworking": ("Hershy Way LTD", "Hillside Chair"),
     "Hobby Hill Woodworking": ("Hilltop Hickory Furniture", "Hochstetler Lawn Furniture"),
     "Pioneer Woodworking": ("Pines Wood Creations", "Playmor"),
@@ -113,7 +113,7 @@ def test_customer_wording_drops_dealer_terms():
 def test_catalog_entries_order_dates_and_multipliers():
     builders = load_builders(REPO / "data" / "builders.json")
     names = [row["name"] for row in builders]
-    assert len(builders) == 176
+    assert len(builders) == 180
     assert names == sorted(names, key=sort_key)
     multipliers = load_multipliers(REPO / "data" / "multipliers.json")
     passthrough = set(load_passthrough_builders())

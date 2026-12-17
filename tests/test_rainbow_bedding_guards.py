@@ -305,6 +305,18 @@ ARCHIVE_BATCH3_PDFS = (
     "Schwartz_Woodworking.pdf",
     "Weavers_Custom_Finishing.pdf",
 )
+ARCHIVE_BATCH4_BUILDERS = (
+    "Beaverdam Outdoor",
+    "Genuine Oak Designs",
+    "Rustic Barrel Designs",
+    "Salt Creek Tables",
+)
+ARCHIVE_BATCH4_PDFS = (
+    "Beaverdam_Outdoor.pdf",
+    "Genuine_Oak_Designs.pdf",
+    "Rustic_Barrel_Designs.pdf",
+    "Salt_Creek_Tables.pdf",
+)
 
 # data/builders.json and data/multipliers.json with the Rainbow Bedding
 # entry removed, re-serialized via the shared save_* helpers — i.e. `main`
@@ -434,6 +446,8 @@ def test_builders_json_adds_only_rainbow_bedding():
         assert names.count(name) == 1
     for name in ARCHIVE_BATCH3_BUILDERS:
         assert names.count(name) == 1
+    for name in ARCHIVE_BATCH4_BUILDERS:
+        assert names.count(name) == 1
     added = {
         BUILDER_NAME,
         *DAY20261203_BUILDERS,
@@ -456,6 +470,7 @@ def test_builders_json_adds_only_rainbow_bedding():
         *ARCHIVE_BATCH2_BUILDERS,
         *SPECTRUM_BUILDERS,
         *ARCHIVE_BATCH3_BUILDERS,
+        *ARCHIVE_BATCH4_BUILDERS,
     }
     without = [b for b in builders if b["name"] not in added]
 
@@ -522,6 +537,11 @@ def test_multipliers_json_adds_only_rainbow_bedding():
             assert multipliers.get(name) == 2.7
         else:
             assert multipliers.get(name) == 1.0
+    for name in ARCHIVE_BATCH4_BUILDERS:
+        if name in {"Beaverdam Outdoor", "Rustic Barrel Designs"}:
+            assert multipliers.get(name) == 2.7
+        else:
+            assert multipliers.get(name) == 1.0
     added = {
         BUILDER_NAME,
         *DAY20261203_BUILDERS,
@@ -544,6 +564,7 @@ def test_multipliers_json_adds_only_rainbow_bedding():
         *ARCHIVE_BATCH2_BUILDERS,
         *SPECTRUM_BUILDERS,
         *ARCHIVE_BATCH3_BUILDERS,
+        *ARCHIVE_BATCH4_BUILDERS,
     }
     without = {k: v for k, v in multipliers.items() if k not in added}
 
@@ -604,6 +625,8 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
         assert (sheets_dir / name).is_file(), name
     for name in ARCHIVE_BATCH3_PDFS:
         assert (sheets_dir / name).is_file(), name
+    for name in ARCHIVE_BATCH4_PDFS:
+        assert (sheets_dir / name).is_file(), name
     excluded = {
         "Rainbow_Bedding.pdf",
         *DAY20261203_PDFS,
@@ -626,6 +649,7 @@ def test_only_one_new_pdf_and_other_builders_pdfs_are_byte_identical():
         *ARCHIVE_BATCH2_PDFS,
         *SPECTRUM_PDFS,
         *ARCHIVE_BATCH3_PDFS,
+        *ARCHIVE_BATCH4_PDFS,
     }
     others = sorted(p for p in sheets_dir.glob("*.pdf") if p.name not in excluded)
     h = hashlib.sha256()

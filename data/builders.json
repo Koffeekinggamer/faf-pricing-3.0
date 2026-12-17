@@ -75,6 +75,12 @@
     "price_list_date": "2026-01-01"
   },
   {
+    "name": "Beaverdam Outdoor",
+    "pdf": "sheets/Beaverdam_Outdoor.pdf",
+    "updated": "2026-12-17",
+    "price_list_date": "2026-01-01"
+  },
+  {
     "name": "Berlin Woodworking",
     "pdf": "sheets/Berlin_Woodworking.pdf",
     "updated": "2026-11-12"
@@ -288,6 +294,12 @@
     "pdf": "sheets/Gable_Valley.pdf",
     "updated": "2026-12-16",
     "price_list_date": "2026-01-21"
+  },
+  {
+    "name": "Genuine Oak Designs",
+    "pdf": "sheets/Genuine_Oak_Designs.pdf",
+    "updated": "2026-12-17",
+    "price_list_date": "2025-07-01"
   },
   {
     "name": "Glenmont Furniture Company",
@@ -756,6 +768,18 @@
     "name": "Rock Country Furniture",
     "pdf": "sheets/Rock_Country_Furniture.pdf",
     "updated": "2026-12-06",
+    "price_list_date": "2026-01-01"
+  },
+  {
+    "name": "Rustic Barrel Designs",
+    "pdf": "sheets/Rustic_Barrel_Designs.pdf",
+    "updated": "2026-12-17",
+    "price_list_date": "2026-04-01"
+  },
+  {
+    "name": "Salt Creek Tables",
+    "pdf": "sheets/Salt_Creek_Tables.pdf",
+    "updated": "2026-12-17",
     "price_list_date": "2026-01-01"
   },
   {
