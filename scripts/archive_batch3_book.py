@@ -1,9 +1,11 @@
 """Archive batch 3 sheets → customer ProcessedRows.
 
-A&J Woodworking, Creative Wood Design, Schwartz Creations, Schwartz
-Woodworking, and Weavers Custom Finishing are already retail. Prices pass
-through at 1.0×. Creative Wood Design prints cents; each amount is rounded
-up to the next whole dollar. Every other printed dollar stays as printed.
+A&J Woodworking, Creative Wood Design, Schwartz Creations, and Schwartz
+Woodworking are already retail. Those prices pass through at 1.0×. Creative
+Wood Design prints cents; each amount is rounded up to the next whole
+dollar, and only the single-unit price is kept. Weavers Custom Finishing
+is below comparable retail, so each printed dollar is multiplied by 2.7
+and rounded up once. Percent add-ons stay percentages.
 
 Floor sheets show finished prices only. Unfinished columns, unfinished-only
 rows, and unfinished-only notes are dropped. Sources are read at import time
@@ -21,6 +23,7 @@ from pathlib import Path
 import pdfplumber
 
 from scripts.dealer_book import ProcessedRow, RowKind, collapse_blank_rows
+from scripts.pricing_lib import retail_whole_dollar, transform_text_prices
 
 BUILDERS: tuple[dict[str, str | float | bool], ...] = (
     {
@@ -64,8 +67,8 @@ BUILDERS: tuple[dict[str, str | float | bool], ...] = (
         "name": "Weavers Custom Finishing",
         "title": "Weavers Custom Finishing Retail Price List",
         "price_list_date": "2026-04-06",
-        "multiplier": 1.0,
-        "passthrough": True,
+        "multiplier": 2.7,
+        "passthrough": False,
         "layout": "landscape",
     },
 )
@@ -505,6 +508,10 @@ def _dedupe_prose(rows: list[ProcessedRow]) -> list[ProcessedRow]:
     for pr in rows:
         if pr.kind == RowKind.PROSE:
             key = " ".join(str(pr.cells[0]).split()).casefold()
+            # The same availability sentence can apply to more than one group.
+            if ": available in " in key:
+                out.append(pr)
+                continue
             if not key or key in seen:
                 continue
             seen.add(key)
@@ -685,6 +692,8 @@ _CREATIVE_SKIP_HEADER = re.compile(
 _DEALER_DISPLAY_RE = re.compile(
     r"(?i)\bdisplay(?:\s+kits?)?\b|\bdisplay\s+racks?\b|\bdrying\s+racks?\b|\bstocking[-\s]?only\b"
 )
+# Quantity breaks (12+, 24+, 120+, case). The 1+ column is the single-unit price.
+_VOLUME_TIER_RE = re.compile(r"(?i)\bper\s+case\b|\bcases?\b|(?<!\d)(?:12|24|120)\s*\+")
 
 
 def _creative_value_tokens(line: list[Tok]) -> list[Tok]:
@@ -954,7 +963,7 @@ def _creative_emit(rows: list[ProcessedRow], stats: Stats, block: dict) -> None:
                 amount = money_amount(tok.text)
                 if amount is not None:
                     values[slot] = price_cell(amount)
-        item = polish(" ".join(item_bits + extra_bits))
+        item = polish(_VOLUME_TIER_RE.sub(" ", " ".join(item_bits + extra_bits)))
         kept_values = [values[i] for i in keep]
         if not item or not any(kept_values):
             continue
@@ -968,8 +977,22 @@ def _creative_emit(rows: list[ProcessedRow], stats: Stats, block: dict) -> None:
             stats.drop(polish(text)[:90])
             continue
         note = _safe_note(text)
-        if note:
+        if note and not _VOLUME_TIER_RE.search(note):
             notes.append(note)
+    if any(_VOLUME_TIER_RE.search(header) for header in headers):
+        if _VOLUME_TIER_RE.search(headers[0]):
+            stats.drop(block["title"] + " (volume pricing only)")
+            return
+        kept_body: list[list[str]] = []
+        for row in body:
+            if len(row) > 1 and row[1].strip():
+                kept_body.append([row[0], row[1]])
+            else:
+                stats.drop((row[0] or block["title"])[:90] + " (volume price only)")
+        headers = ["Price"]
+        body = kept_body
+    if not body:
+        return
     _emit_table(rows, stats, block["title"], ["Item", *headers], body, notes)
 
 
@@ -984,6 +1007,65 @@ _SC_WOODS = [
     "Rustic QSWO\nSap Cherry",
 ]
 _SC_CENTERS = [324.0, 392.0, 458.0, 522.0]
+_AVAIL_START_RE = re.compile(r"(?i)^only avalible\b|^only available\b")
+# "&" is not a word character, so it cannot sit in front of a word boundary.
+_AVAIL_CONT_RE = re.compile(
+    r"(?i)^(?:&\s*)?(?:and|hickory|brown|rustic|oak|maple|cherry|qswo|elm|walnut|rough)\b"
+)
+
+
+def _expand_wood_words(text: str) -> str:
+    cleaned = polish(text)
+    cleaned = re.sub(r"(?i)\bavalible\b", "available", cleaned)
+    cleaned = re.sub(r"(?i)\brst\b", "Rustic", cleaned)
+    cleaned = re.sub(r"(?i)\brus\b", "Rustic", cleaned)
+    cleaned = re.sub(r"(?i)\bbr\b", "Brown", cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip(" ,.;")
+
+
+def _is_availability_phrase(text: str) -> bool:
+    cleaned = _expand_wood_words(text)
+    if not cleaned or re.search(r"\$\d", cleaned):
+        return False
+    if _AVAIL_START_RE.match(cleaned):
+        return True
+    if len(cleaned.split()) > 6:
+        return False
+    if re.search(r"(?i)\b(?:catalog|page #|wormy|sap|qswo)\b", cleaned):
+        return False
+    return bool(_AVAIL_CONT_RE.match(cleaned))
+
+
+def _joins_pending_note(fragment: str, pending: str) -> bool:
+    """A spilled wood list, not a repeated column header."""
+    fragment = _expand_wood_words(fragment)
+    if not pending or not fragment or _AVAIL_START_RE.match(fragment):
+        return False
+    if len(fragment.split()) > 6:
+        return False
+    if re.search(r"(?i)\b(?:catalog|wormy|qswo|elm)\b", fragment):
+        return False
+    if not _AVAIL_CONT_RE.match(fragment):
+        return False
+    if fragment.startswith("&"):
+        return True
+    if re.search(r"(?i)rustic$", pending.rstrip(" ,.&")):
+        return True
+    return len(fragment.split()) >= 2
+
+
+def _availability_note(section: str, phrase: str) -> str:
+    """One sentence under the group, in the sheet's own wood order."""
+    phrase = _expand_wood_words(phrase)
+    match = re.match(r"(?i)^only available in\s+(.+)$", phrase)
+    woods = match.group(1) if match else phrase
+    woods = woods.replace("&", " and ")
+    woods = re.sub(r"\s{2,}", " ", woods).strip(" ,.")
+    parts = [part.strip(" ,.") for part in re.split(r",|\band\b", woods) if part.strip(" ,.")]
+    if len(parts) >= 2:
+        woods = ", ".join(parts[:-1]) + " and " + parts[-1]
+    title = section or "These items"
+    return f"{title}: available in {woods} only."
 
 
 def _parse_creations(path: Path, stats: Stats) -> list[ProcessedRow]:
@@ -996,6 +1078,7 @@ def _parse_creations(path: Path, stats: Stats) -> list[ProcessedRow]:
     )
     stats.price_rows += 0
     started = False
+    carried = ""
     for index, lines in _pdf_lines(path):
         blob = "\n".join(_line_text(line) for line in lines)
         if re.search(r"(?i)password|excel pricelist", blob):
@@ -1008,19 +1091,71 @@ def _parse_creations(path: Path, stats: Stats) -> list[ProcessedRow]:
                 continue
         if re.search(r"(?i)suggested", blob):
             stats.drop("Finished prices herein are suggested")
-        _creations_page(rows, stats, lines)
+        carried = _creations_page(rows, stats, lines, carried)
     return rows
 
 
-def _creations_page(rows: list[ProcessedRow], stats: Stats, lines: list[list[Tok]]) -> None:
-    section = ""
+def _creations_page(
+    rows: list[ProcessedRow],
+    stats: Stats,
+    lines: list[list[Tok]],
+    carried: str,
+) -> str:
+    section = carried
+    saw_heading = False
     body: list[list[str]] = []
     notes: list[str] = []
+    pending = ""
+    pending_top = -1000.0
+
+    def commit() -> None:
+        nonlocal pending
+        if not pending:
+            return
+        note = _availability_note(section, pending)
+        if note and note not in notes:
+            notes.append(note)
+        pending = ""
+
+    def take_availability(fragment: str, top: float) -> None:
+        nonlocal pending, pending_top
+        fragment = _expand_wood_words(fragment)
+        if not fragment:
+            return
+        close = abs(top - pending_top) <= 24
+        if close and _joins_pending_note(fragment, pending):
+            if fragment.startswith("&") or re.search(r"(?i)rustic$", pending.rstrip(" ,.&")):
+                pending = polish(pending.rstrip(" ,") + " " + fragment)
+            else:
+                pending = polish(pending.rstrip(" ,") + ", " + fragment)
+            pending_top = top
+            return
+        if not _AVAIL_START_RE.match(fragment):
+            return
+        commit()
+        pending = fragment
+        pending_top = top
 
     def flush() -> None:
         nonlocal body, notes
-        if body:
-            _emit_table(rows, stats, section, ["Item", "Catalog page", *_SC_WOODS], body, notes)
+        commit()
+        avail = [note for note in notes if ": available in " in note]
+        other = [note for note in notes if note not in avail]
+        # A page that continues a section does not repeat the heading.
+        title = section if saw_heading else ""
+        if body or other:
+            _emit_table(
+                rows,
+                stats,
+                title,
+                ["Item", "Catalog page", *_SC_WOODS],
+                body,
+                other,
+            )
+        elif title and avail:
+            rows.append(ProcessedRow(RowKind.SECTION, [title]))
+        for note in avail:
+            rows.append(ProcessedRow(RowKind.PROSE, [note]))
         body = []
         notes = []
 
@@ -1035,11 +1170,17 @@ def _creations_page(rows: list[ProcessedRow], stats: Stats, lines: list[list[Tok
             cleaned = polish(text)
             if not cleaned or should_drop_text(cleaned):
                 continue
+            top = line[0].top
+            close = abs(top - pending_top) <= 24
+            if _AVAIL_START_RE.match(cleaned) or (close and _joins_pending_note(cleaned, pending)):
+                take_availability(cleaned, top)
+                continue
             if re.search(r"(?i)catalog|page #|brown maple|rustic|oak$", cleaned):
                 continue
             if len(line) <= 6 and line[0].x0 < 160 and cleaned.upper() == text.strip().upper():
                 flush()
                 section = _title_heading(cleaned)
+                saw_heading = True
                 continue
             note = _safe_note(text)
             if note:
@@ -1056,17 +1197,9 @@ def _creations_page(rows: list[ProcessedRow], stats: Stats, lines: list[list[Tok
                 rows.append(ProcessedRow(RowKind.PROSE, [f"{label}: {price_cell(amount)}."]))
             continue
         cells = [""] * 4
-        side_bits: list[str] = []
         for tok in line:
-            if tok.x0 < 250 and money_amount(tok.text) is None:
-                side_bits.append(tok.text)
-                continue
-            if money_amount(tok.text) is None:
-                if tok.x0 > 280:
-                    side_bits.append(tok.text)
-                continue
             amount = money_amount(tok.text)
-            if amount is None:
+            if amount is None or tok.x0 <= 250:
                 continue
             slot = _nearest(tok.x0, _SC_CENTERS)
             if abs(tok.x0 - _SC_CENTERS[slot]) <= 36:
@@ -1080,7 +1213,6 @@ def _creations_page(rows: list[ProcessedRow], stats: Stats, lines: list[list[Tok
                 page_no = tok.text
                 continue
             name_bits.append(tok.text)
-        # Availability phrases that landed in the price area.
         extra = [
             tok.text
             for tok in line
@@ -1088,17 +1220,19 @@ def _creations_page(rows: list[ProcessedRow], stats: Stats, lines: list[list[Tok
         ]
         item = polish(" ".join(name_bits))
         aside = polish(" ".join(extra))
-        if aside and not any(cells[2:]):
-            # The phrase belongs in the empty species cells, not the item name.
-            if not cells[2]:
-                cells[2] = aside
-            aside = ""
-        if aside:
+        top = line[0].top
+        close = abs(top - pending_top) <= 24
+        if aside and (
+            _AVAIL_START_RE.match(aside) or (close and _joins_pending_note(aside, pending))
+        ):
+            take_availability(aside, top)
+        elif aside and not _is_availability_phrase(aside):
             item = polish(f"{item} {aside}")
         if not item or not any(cells):
             continue
         body.append([item, page_no, *cells])
     flush()
+    return section
 
 
 # ---------------------------------------------------------------------------
@@ -1179,6 +1313,17 @@ def _sw_page(lines: list[list[Tok]], stats: Stats) -> list[ProcessedRow]:
     # Drop a stray center that is really a description number.
     centers = [center for center in centers if center > 280]
     headers = _sw_headers(standard, centers, header_lines, blob)
+    # "Included finishing charge" is already inside the species price. The
+    # barnwood texture column is a real optional add and stays.
+    keep_slots = [
+        index
+        for index, label in enumerate(headers)
+        if not re.search(r"(?i)\bfinishing\b|\bcharge\b", label)
+    ]
+    if keep_slots and len(keep_slots) < len(headers):
+        headers = [headers[index] for index in keep_slots]
+    else:
+        keep_slots = list(range(len(headers)))
     section = ""
     body: list[list[str]] = []
     notes: list[str] = []
@@ -1303,6 +1448,7 @@ def _sw_page(lines: list[list[Tok]], stats: Stats) -> list[ProcessedRow]:
             slot = _nearest(tok.x0, centers)
             if abs(tok.x0 - centers[slot]) <= 22:
                 values[slot] = price_cell(amount)
+        values = [values[index] for index in keep_slots]
         if item and any(values):
             body.append([item, *values])
     flush_body()
@@ -1348,10 +1494,10 @@ def _sw_headers(standard: bool, centers: list[float], header_lines: list[list[To
         label = _header_label(" ".join(words))
         label = re.sub(r"(?i)\bincluded\b", "", label)
         label = re.sub(r"\s{2,}", " ", label).strip()
-        if re.search(r"(?i)finishing|charge", label):
+        if re.search(r"(?i)\bfinishing\b|\bcharge\b", label):
             label = "Finishing charge"
         if not label:
-            label = "Finishing charge" if centers[slot] > 500 else "Price"
+            label = "Price"
         labels.append(label)
     return labels
 
@@ -1415,6 +1561,12 @@ def _weavers_title(line: list[Tok]) -> str:
     return ""
 
 
+def _weavers_note(text: str) -> str:
+    """Dollar add-ons follow the 2.7 floor. Percentages stay percentages."""
+    multiplier = float(builder_by_key("weavers")["multiplier"])
+    return _safe_note(transform_text_prices(polish(text), multiplier))
+
+
 def _parse_weavers(path: Path, stats: Stats) -> list[ProcessedRow]:
     rows: list[ProcessedRow] = []
     for _index, lines in _pdf_lines(path):
@@ -1448,7 +1600,12 @@ def _parse_weavers(path: Path, stats: Stats) -> list[ProcessedRow]:
                                 prices[slot] = "n/a"
                             else:
                                 number = int(tok.text.replace(",", ""))
-                                prices[slot] = format_dollars(number)
+                                prices[slot] = format_dollars(
+                                    retail_whole_dollar(
+                                        number,
+                                        float(builder_by_key("weavers")["multiplier"]),
+                                    )
+                                )
                     if any(prices):
                         table.append([item, size, *prices])
                 _emit_table(rows, stats, section, ["Item", "Size", *headers], table, features)
@@ -1511,7 +1668,7 @@ def _parse_weavers(path: Path, stats: Stats) -> list[ProcessedRow]:
             if not started and any(tok.x0 > 300 and len(tok.text) > 2 for tok in line):
                 header_lines.append(line)
                 continue
-            note = _safe_note(cleaned)
+            note = _weavers_note(cleaned)
             if not note:
                 continue
             if started:
@@ -1590,6 +1747,70 @@ def detect_builder_key(path: Path) -> str:
     raise ValueError(f"Could not tell which archive-batch 3 builder this PDF is: {path}")
 
 
+_NON_PRICE_COL_RE = re.compile(
+    r"(?i)^(item|size|catalog page|wood|description|sku|code|page)$"
+)
+_PLAIN_PRICE_RE = re.compile(r"^(?:\$[\d,]+|n/a|\d+(?:\.\d+)?%)$", re.I)
+
+
+def _pull_notes_from_price_cells(rows: list[ProcessedRow]) -> list[ProcessedRow]:
+    """Move note sentences out of species and price cells, under that table."""
+    out: list[ProcessedRow] = []
+    index = 0
+    section = ""
+    while index < len(rows):
+        current = rows[index]
+        if current.kind == RowKind.SECTION and current.cells:
+            section = str(current.cells[0])
+        if current.kind != RowKind.WIDE or not current.cells:
+            out.append(current)
+            index += 1
+            continue
+        headers = [str(cell) for cell in current.cells]
+        out.append(current)
+        index += 1
+        pulled_notes: list[str] = []
+        while index < len(rows) and rows[index].kind == RowKind.WIDE:
+            data = rows[index]
+            index += 1
+            cells = [str(cell) for cell in data.cells]
+            pulled: list[str] = []
+            rewritten: list[str] = []
+            for col, cell in enumerate(cells):
+                header = headers[col] if col < len(headers) else ""
+                first = header.split("\n", 1)[0].strip()
+                text = cell.strip()
+                if (
+                    text
+                    and re.search(r"[A-Za-z]", text)
+                    and not _NON_PRICE_COL_RE.match(first)
+                    and not _PLAIN_PRICE_RE.match(text)
+                    and not re.fullmatch(
+                        r"[\d\s/xX.,]+(?:in\.|high|wide|long|round)?",
+                        text,
+                    )
+                ):
+                    pulled.append(text)
+                    rewritten.append("")
+                else:
+                    rewritten.append(cell)
+            out.append(ProcessedRow(RowKind.WIDE, rewritten))
+            if not pulled:
+                continue
+            phrase = polish(" ".join(pulled))
+            if not phrase:
+                continue
+            if _is_availability_phrase(phrase) or re.search(r"(?i)\bavailable\b", phrase):
+                note = _availability_note(section, phrase)
+            else:
+                note = f"{section}: {phrase}." if section else phrase
+            if note not in pulled_notes:
+                pulled_notes.append(note)
+        for note in pulled_notes:
+            out.append(ProcessedRow(RowKind.PROSE, [note]))
+    return out
+
+
 def process_builder_pdf(path: Path, builder_key: str) -> tuple[list[ProcessedRow], dict]:
     spec = builder_by_key(builder_key)
     stats = Stats()
@@ -1607,7 +1828,7 @@ def process_builder_pdf(path: Path, builder_key: str) -> tuple[list[ProcessedRow
         rows = _parse_weavers(path, stats)
     else:
         raise KeyError(builder_key)
-    rows = _scrub_cells(_dedupe_prose(collapse_blank_rows(rows)))
+    rows = _scrub_cells(_dedupe_prose(collapse_blank_rows(_pull_notes_from_price_cells(rows))))
     hits = forbidden_hits(rows)
     if hits:
         raise ValueError(f"{spec['name']} output still has customer-forbidden wording: {hits[:8]}")

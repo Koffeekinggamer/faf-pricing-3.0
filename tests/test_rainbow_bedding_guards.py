@@ -289,7 +289,8 @@ ARCHIVE_BATCH2_PDFS = (
 SPECTRUM_BUILDERS = ("Spectrum Finishing",)
 SPECTRUM_PDFS = ("Spectrum_Finishing.pdf",)
 # Archive batch 3 landed after Spectrum. Strip these so the pinned
-# pre-Rainbow hashes stay valid. All five are retail pass-through (1.0).
+# pre-Rainbow hashes stay valid. Weavers Custom Finishing is 2.7.
+# The other four are retail pass-through (1.0).
 ARCHIVE_BATCH3_BUILDERS = (
     "A&J Woodworking",
     "Creative Wood Design",
@@ -517,7 +518,10 @@ def test_multipliers_json_adds_only_rainbow_bedding():
     for name in SPECTRUM_BUILDERS:
         assert multipliers.get(name) == 2.7
     for name in ARCHIVE_BATCH3_BUILDERS:
-        assert multipliers.get(name) == 1.0
+        if name == "Weavers Custom Finishing":
+            assert multipliers.get(name) == 2.7
+        else:
+            assert multipliers.get(name) == 1.0
     added = {
         BUILDER_NAME,
         *DAY20261203_BUILDERS,

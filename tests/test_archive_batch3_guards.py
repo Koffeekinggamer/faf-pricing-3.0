@@ -1,7 +1,9 @@
 """Guards for archive batch 3 (five finished retail books).
 
-Prices pass through at 1.0. Creative Wood Design cents round up to the
-next whole dollar. Catalog and PDF checks read the committed price book.
+A&J, Creative Wood Design, Schwartz Creations, and Schwartz Woodworking
+pass through at 1.0. Creative Wood Design cents round up to the next whole
+dollar, and only the single-unit price is kept. Weavers Custom Finishing
+is 2.7, rounded up once. Catalog and PDF checks read the committed price book.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from pathlib import Path
 import pdfplumber
 
 from scripts.archive_batch3_book import BUILDERS, _title_heading, ceil_whole_dollars
+from scripts.pricing_lib import retail_whole_dollar
 from scripts.builders_data import load_builders, slugify, sort_key
 from scripts.multipliers_data import is_retail_passthrough, load_multipliers, load_passthrough_builders
 from scripts.pdf_overlap_check import assert_pdfs_no_overlap
@@ -31,17 +34,27 @@ NEIGHBORS = {
 PAGE_COUNTS = {
     "A_J_Woodworking.pdf": 27,
     "Creative_Wood_Design.pdf": 14,
-    "Schwartz_Creations.pdf": 30,
-    "Schwartz_Woodworking.pdf": 63,
+    "Schwartz_Creations.pdf": 31,
+    "Schwartz_Woodworking.pdf": 57,
     "Weavers_Custom_Finishing.pdf": 96,
 }
 
 SPOTS = {
     "A_J_Woodworking.pdf": ("AJW1LWB", "$1,332", "AJW2LWD", "$1,726", "AJW4LWC", "$900"),
-    "Creative_Wood_Design.pdf": ("Marble Towel Holder", "$26", "$23", "$22", "Sofa Mate", "$365", "$608"),
+    "Creative_Wood_Design.pdf": ("Marble Towel Holder", "$26", "Sofa Mate", "$365", "$608"),
     "Schwartz_Creations.pdf": ("SC-66W", "$10,668", "SC-54W", "$10,184"),
     "Schwartz_Woodworking.pdf": ("ABD72", "$5,071", "FHDR6", "$49", "Adessa King", "$3,475"),
-    "Weavers_Custom_Finishing.pdf": ("1-A Coffee Table", "$807", "$888", "36x48 HV ST", "$1,158"),
+    "Weavers_Custom_Finishing.pdf": (
+        "1-P Small Writing Table",
+        "$2,565",
+        "$2,822",
+        "$3,076",
+        "$2,611",
+        "1-A Coffee Table",
+        "$2,179",
+        "36x48 HV ST",
+        "$3,127",
+    ),
 }
 
 _FORBIDDEN = re.compile(
@@ -71,6 +84,57 @@ def test_aj_headings_keep_skus_uppercase():
         body = "\n".join((page.extract_text() or "") for page in doc.pages)
     assert re.search(r"\bAjw", body) is None
     assert "AJW1LWB Lattice Weave Bench" in body
+
+
+def test_creative_keeps_only_the_single_unit_price():
+    path = REPO / "sheets" / "Creative_Wood_Design.pdf"
+    with pdfplumber.open(path) as doc:
+        body = "\n".join((page.extract_text() or "") for page in doc.pages)
+    assert re.search(r"\bcases?\b", body, re.I) is None
+    assert re.search(r"12\s*\+", body) is None
+    assert re.search(r"120\s*\+", body) is None
+    assert re.search(r"per\s+case", body, re.I) is None
+    assert "Counter Display" not in body
+    assert re.search(r"Marble Towel Holder Mix or", body)
+    assert re.search(r"(?m)^match$", body)
+    assert "$26" in body
+
+
+def test_weavers_floor_is_two_point_seven_once():
+    assert retail_whole_dollar(950, 2.7) == 2565
+    assert retail_whole_dollar(1045, 2.7) == 2822
+    assert retail_whole_dollar(1139, 2.7) == 3076
+    assert retail_whole_dollar(967, 2.7) == 2611
+    assert retail_whole_dollar(807, 2.7) == 2179
+    assert retail_whole_dollar(1158, 2.7) == 3127
+    spec = next(row for row in BUILDERS if row["name"] == "Weavers Custom Finishing")
+    assert spec["multiplier"] == 2.7
+    assert spec["passthrough"] is False
+
+
+def test_farmhouse_availability_is_a_note():
+    path = REPO / "sheets" / "Schwartz_Creations.pdf"
+    with pdfplumber.open(path) as doc:
+        body = "\n".join((page.extract_text() or "") for page in doc.pages)
+    assert "Only available" not in body
+    assert "Farmhouse: available in Oak, Brown Maple and Rustic Hickory only." in body
+    assert "Farmhouse: available in Oak, Rustic Hickory and Brown Maple only." in body
+    assert "Farmhouse: available in Oak and Rustic Hickory only." in body
+    assert "$9,877" in body and "$10,336" in body
+    for line in body.splitlines():
+        if "available" in line.casefold():
+            assert "$" not in line
+
+
+def test_schwartz_woodworking_drops_included_finishing_charge():
+    path = REPO / "sheets" / "Schwartz_Woodworking.pdf"
+    with pdfplumber.open(path) as doc:
+        body = "\n".join((page.extract_text() or "") for page in doc.pages)
+    assert "Finishing charge" not in body
+    assert "Included finishing" not in body
+    assert "Barnwood texture" in body
+    assert "$5,071" in body
+    assert "$49" in body
 
 
 def test_creative_drops_dealer_display_kits():
@@ -116,9 +180,14 @@ def test_catalog_entries_order_dates_and_passthrough():
         assert entry["updated"] == "2026-12-16"
         assert "note" not in entry
         assert spec["title"] == f"{name} Retail Price List"
-        assert multipliers[name] == 1.0
-        assert name in passthrough
-        assert is_retail_passthrough(name)
+        if name == "Weavers Custom Finishing":
+            assert multipliers[name] == 2.7
+            assert name not in passthrough
+            assert not is_retail_passthrough(name)
+        else:
+            assert multipliers[name] == 1.0
+            assert name in passthrough
+            assert is_retail_passthrough(name)
         assert "wholesale" not in name.casefold()
         assert (REPO / entry["pdf"]).is_file()
 

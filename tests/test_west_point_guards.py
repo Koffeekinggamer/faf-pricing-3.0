@@ -149,7 +149,6 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
         "Schwartz Creations",
         "Schwartz Woodworking",
         "Smith Brothers",
-        "Weavers Custom Finishing",
     })
     raw = (REPO / "data" / "retail_passthrough.json").read_bytes()
     assert raw == (
@@ -164,8 +163,7 @@ def test_multiplier_is_two_point_seven_and_not_passthrough():
         b'  "Ridgeview Woodcraft",\n'
         b'  "Schwartz Creations",\n'
         b'  "Schwartz Woodworking",\n'
-        b'  "Smith Brothers",\n'
-        b'  "Weavers Custom Finishing"\n'
+        b'  "Smith Brothers"\n'
         b']\n'
     )
     multipliers = load_multipliers(REPO / "data" / "multipliers.json")

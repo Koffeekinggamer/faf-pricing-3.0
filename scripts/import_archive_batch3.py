@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Import archive-batch 3 retail sheets.
 
-A&J Woodworking, Creative Wood Design, Schwartz Creations, Schwartz
-Woodworking, and Weavers Custom Finishing are already retail (1.0x
-pass-through). Each builder keeps its own price-list date. Creative Wood
+A&J Woodworking, Creative Wood Design, Schwartz Creations, and Schwartz
+Woodworking are retail pass-through (1.0x). Weavers Custom Finishing is
+stored at 2.7. Each builder keeps its own price-list date. Creative Wood
 Design cents are rounded up to the next whole dollar.
 """
 
@@ -32,15 +32,26 @@ from scripts.pdf_quality_check import assert_pdfs_quality
 SHEETS_DIR = REPO_ROOT / "sheets"
 
 
-def _save_passthrough_builder(name: str) -> None:
-    names = set(load_passthrough_builders())
-    if sort_key(name) not in {sort_key(n) for n in names}:
-        names.add(name)
+def _write_passthrough(names: set[str]) -> None:
     ordered = sorted(names, key=sort_key)
     PASSTHROUGH_PATH.parent.mkdir(parents=True, exist_ok=True)
     with PASSTHROUGH_PATH.open("w", encoding="utf-8") as handle:
         json.dump(ordered, handle, indent=2, ensure_ascii=False)
         handle.write("\n")
+
+
+def _save_passthrough_builder(name: str) -> None:
+    names = set(load_passthrough_builders())
+    if sort_key(name) not in {sort_key(n) for n in names}:
+        names.add(name)
+    _write_passthrough(names)
+
+
+def _remove_passthrough_builder(name: str) -> None:
+    key = sort_key(name)
+    names = {n for n in load_passthrough_builders() if sort_key(n) != key}
+    if len(names) != len(load_passthrough_builders()):
+        _write_passthrough(names)
 
 
 def collect_pdf_paths(raw_paths: list[str]) -> list[Path]:
@@ -81,6 +92,8 @@ def import_one(path: Path, updated: str) -> dict:
     set_stored_multiplier(name, float(stats["multiplier"]))
     if stats["passthrough"]:
         _save_passthrough_builder(name)
+    else:
+        _remove_passthrough_builder(name)
     return {
         "builder": name,
         "slug": slug,
