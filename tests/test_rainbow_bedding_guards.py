@@ -348,6 +348,9 @@ ARCHIVE_BATCH4_PDFS = (
 # Re-pinned when FN Chairs updated moved to 2026-12-18 after the upholstery
 # rebuild, on top of the Dutch Creek pin. price_list_date stays 2026-09-01.
 # Every other pre-Rainbow entry is still in this hash.
+# Re-pinned when the seven Savannah Batch A builders moved updated to
+# 2026-12-18, on top of the FN Chairs pin. Every other pre-Rainbow entry is
+# still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "404851766c8f6d953ad5297843bfbc56fe1d82276705e0dd180fff6ad8a76c85"
 )
@@ -401,6 +404,9 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when sheets/FN_Chairs.pdf was rebuilt with finished upholstery
 # add-ons, repeating wood and fabric headers, and no dealer wording, on top
 # of the Dutch Creek PDF. Every other pre-Rainbow PDF is still in this hash.
+# Re-pinned when the seven Savannah Batch A PDFs were rebuilt with repeating
+# wood headers and finished retail prices, on top of the FN Chairs PDF.
+# Every other pre-Rainbow PDF is still in this hash.
 OTHER_PDFS_SHA256 = "96af9745ab7eef9eb0ed7c94256c30d4786ef104c5282c18951c6eda8cf47dfa"
 
 
