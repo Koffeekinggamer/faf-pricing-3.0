@@ -48,7 +48,7 @@ _ADD = Decimal("2.21")
 
 _FORBIDDEN_PDF = re.compile(
     r"wholesale|dealer|\bcosts?\b|markup|multiplier|net\s*30|discontinued|"
-    r"approx|call\s+for|contact",
+    r"approx|call\s+for|contact|quick\s*ship",
     re.I,
 )
 _CENTS = re.compile(r"\$\d[\d,]*\.\d")
@@ -195,7 +195,8 @@ def test_synthetic_book_marks_up_once_and_drops_contact_lines():
     ]
     assert items["Regular Rocker with Flat Arms"][1:] == [_money(_OAK), _money(_HICK)]
     assert items["Hall Tree"] == ["Hall Tree", "", _money(_HALL)]
-    assert "Seat and Back Combo for Quick Ship" in body
+    assert "Seat and Back Combo" in body
+    assert "quick ship" not in body.casefold()
     assert _money(_COMBO) in body
     cushion = next(cells for name, cells in items.items() if "separately" in name)
     assert cushion[1] == _money(_EACH)
@@ -245,7 +246,7 @@ def test_catalog_entry_multiplier_and_sort_order():
     entry = builders[index]
     assert entry["pdf"] == "sheets/Country_Hill_Rocker_Shop.pdf"
     assert entry["price_list_date"] == "2026-03-01"
-    assert entry["updated"] == "2026-12-15"
+    assert entry["updated"] == "2026-12-18"
     assert "note" not in entry
     multipliers = load_multipliers(REPO / "data" / "multipliers.json")
     assert multipliers[BUILDER] == 2.7
@@ -303,7 +304,8 @@ def test_committed_pdf_spot_prices_wording_and_margins():
     assert "Optional rubbed through finish" in body
     assert "Prices effective March 2026" in body
     assert "All Prices Include Finishing" in body
-    assert "Quick Ship" in body
+    assert "quick ship" not in body.casefold()
+    assert "Seat and Back Combo" in body
     assert "Call for pricing" not in body
     flat_rockers = {
         re.sub(r"\s+", " ", (row[0] or "")).strip(): row
@@ -368,6 +370,7 @@ def test_vendor_pdf_spot_checks_when_present():
     assert items["Dayton Chair"][2] == "$1,356"
     combo = next(cells for name, cells in items.items() if name.startswith("Seat and Back Combo"))
     assert combo[1] == "$694"
+    assert "quick ship" not in combo[0].casefold()
     each = next(cells for name, cells in items.items() if "separately" in name)
     assert each[1] == "$351"
     assert each[0].endswith(", each")
@@ -375,6 +378,7 @@ def test_vendor_pdf_spot_checks_when_present():
     assert addon[1] == "$106"
     text = _flat(rows)
     assert "call for" not in text.casefold()
+    assert "quick ship" not in text.casefold()
     assert "fredericksburg" not in text.casefold()
     assert "330" not in text
     assert "-" not in text

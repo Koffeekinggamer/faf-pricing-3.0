@@ -59,7 +59,8 @@ _FORBIDDEN_RE = re.compile(
     r"|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b"
     r"|\bfredericksburg\b"
     r"|\bsalt\s+creek\b"
-    r"|\b44627\b",
+    r"|\b44627\b"
+    r"|quick\s*ship",
     re.I,
 )
 _DASHES = ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212")
@@ -417,6 +418,16 @@ def _clean_label(text: str) -> str:
         .replace("\u2019", "'")
     )
     t = re.sub(r"\bseperately\b", "separately", t, flags=re.I)
+    t = re.sub(r"\s+for\s+Quick Ship\b", "", t, flags=re.I)
+    t = re.sub(r"\bQuick Ship\s+", "", t, flags=re.I)
+    t = re.sub(r"\bQuick Ship\b", "", t, flags=re.I)
+    t = re.sub(r"\s{2,}", " ", t)
+    t = re.sub(
+        r"Seat and Back Combo\s*\(\s*see the catalog\s+Fabrics\s*\)",
+        "Seat and Back Combo (see the catalog for fabrics)",
+        t,
+        flags=re.I,
+    )
     t = re.sub(r"\bseparately\s+Regular\b", "separately, Regular", t)
     t = re.sub(r"\bw\s*/\s*", "with ", t, flags=re.I)
     t = t.replace("*", "")
