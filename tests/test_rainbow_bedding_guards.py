@@ -343,8 +343,10 @@ ARCHIVE_BATCH4_PDFS = (
 # pre-Rainbow entry is still in this hash.
 # Re-pinned when Bluestone Poly was removed from the catalog, on top of the
 # Five Star Tables pin. Every other pre-Rainbow entry is still in this hash.
+# Re-pinned when Dutch Creek Design updated moved to 2026-12-18. Every other
+# pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "6f639c2508839a3972c1186a2062617d1fcb76388a242f90d23ac2e761c409e7"
+    "4d8c370f7f38dbb1bc9461c4654ca2fab3c0d7ee9b56f061ce629c8d794449ba"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -391,7 +393,9 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # pre-Rainbow PDF is still in this hash.
 # Re-pinned when sheets/Bluestone_Poly.pdf was removed, on top of the
 # Woodside Woodworks PDF. Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "278b83e37e1756efa84ca7fe8df35993095c1cfcb11ec6cf593c0eab7136ac2c"
+# Re-pinned when sheets/Dutch_Creek_Design.pdf was rebuilt from the 2026
+# bookcase and furniture lists. Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "4a87235fb160c15e90de430800d3d563d507fade59388a260b4ff5002d7ae23f"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
