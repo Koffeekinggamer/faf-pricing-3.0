@@ -345,8 +345,11 @@ ARCHIVE_BATCH4_PDFS = (
 # Five Star Tables pin. Every other pre-Rainbow entry is still in this hash.
 # Re-pinned when Dutch Creek Design updated moved to 2026-12-18. Every other
 # pre-Rainbow entry is still in this hash.
+# Re-pinned when FN Chairs updated moved to 2026-12-18 after the upholstery
+# rebuild, on top of the Dutch Creek pin. price_list_date stays 2026-09-01.
+# Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "4d8c370f7f38dbb1bc9461c4654ca2fab3c0d7ee9b56f061ce629c8d794449ba"
+    "404851766c8f6d953ad5297843bfbc56fe1d82276705e0dd180fff6ad8a76c85"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -395,7 +398,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Woodside Woodworks PDF. Every other pre-Rainbow PDF is still in this hash.
 # Re-pinned when sheets/Dutch_Creek_Design.pdf was rebuilt from the 2026
 # bookcase and furniture lists. Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "4a87235fb160c15e90de430800d3d563d507fade59388a260b4ff5002d7ae23f"
+# Re-pinned when sheets/FN_Chairs.pdf was rebuilt with finished upholstery
+# add-ons, repeating wood and fabric headers, and no dealer wording, on top
+# of the Dutch Creek PDF. Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "96af9745ab7eef9eb0ed7c94256c30d4786ef104c5282c18951c6eda8cf47dfa"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
