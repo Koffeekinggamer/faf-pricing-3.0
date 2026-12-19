@@ -55,7 +55,6 @@ CALL_FOR_CONTACT_EXEMPT_PDFS = frozenset(
         "J_Troyer_and_Co.pdf",
         "Millcraft.pdf",
         "Smith_Brothers.pdf",
-        "Townline_Furniture.pdf",
     }
 )
 
