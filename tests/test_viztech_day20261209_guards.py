@@ -1080,7 +1080,10 @@ def test_builders_are_registered_with_dates_and_multiplier():
     for name, when in DATES.items():
         entry = builders[name]
         assert entry["pdf"] == f"sheets/{slugify(name)}.pdf"
-        assert entry["updated"] == "2026-12-09"
+        if name == "Sunrise Cabinets":
+            assert entry["updated"] == "2026-12-19"
+        else:
+            assert entry["updated"] == "2026-12-09"
         assert entry["price_list_date"] == when
         assert "multiplier" not in entry
         assert multipliers[name] == 2.7
@@ -1235,6 +1238,10 @@ def test_committed_pdf_text_matches_parser_regen(tmp_path):
             return "\n".join((page.extract_text() or "") for page in pdf.pages)
 
     for name, filename in PACK_FILES.items():
+        # Sunrise Cabinets was rebuilt from the visible Retail sheet after
+        # this day pack. The dedicated book script owns that PDF now.
+        if name == "Sunrise Cabinets":
+            continue
         result = merge_builder_files([root / filename], builder_name=name, multiplier=2.7)
         assert not result.warnings
         built = tmp_path / f"{slugify(name)}.pdf"
