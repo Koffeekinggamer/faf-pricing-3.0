@@ -351,8 +351,11 @@ ARCHIVE_BATCH4_PDFS = (
 # Re-pinned when the seven Savannah Batch A builders moved updated to
 # 2026-12-18, on top of the FN Chairs pin. Every other pre-Rainbow entry is
 # still in this hash.
+# Re-pinned when the six Savannah Batch B builders moved updated to
+# 2026-12-19, on top of the Batch A pin. Every other pre-Rainbow entry is
+# still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "310ca8b91035c41033471ae21e8b7dfe377bbe42ac276b64583a95c4b1611adc"
+    "b14125969494c667c6ed7ba346bc8e20012386f46a45b7b60e8bb8885aab52dc"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -409,7 +412,13 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Every other pre-Rainbow PDF is still in this hash.
 # Re-pinned when sheets/Buckeye_Rockers.pdf dropped quantity discount tiers
 # and sample tools. Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "8998311da4f8032ec2df20840b800363d777978d1c3b2d3222a162082c6d0dad"
+# Re-pinned when the six Savannah Batch B PDFs were rebuilt with repeating
+# wood headers and finished retail prices, on top of the Buckeye pin. Every
+# other pre-Rainbow PDF is still in this hash.
+# Re-pinned when Townline option tables kept N/C rows as data and Hoosier
+# Home blanked the Charleston low outlier, on top of the Batch B pin. Every
+# other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "d8f7306abca3083389aa11866dc85fb7fad442213e6b013d644b6ce8bc2f6b07"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
