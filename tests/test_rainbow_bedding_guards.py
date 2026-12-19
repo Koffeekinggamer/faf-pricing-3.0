@@ -352,7 +352,7 @@ ARCHIVE_BATCH4_PDFS = (
 # 2026-12-18, on top of the FN Chairs pin. Every other pre-Rainbow entry is
 # still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "404851766c8f6d953ad5297843bfbc56fe1d82276705e0dd180fff6ad8a76c85"
+    "310ca8b91035c41033471ae21e8b7dfe377bbe42ac276b64583a95c4b1611adc"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -407,7 +407,9 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when the seven Savannah Batch A PDFs were rebuilt with repeating
 # wood headers and finished retail prices, on top of the FN Chairs PDF.
 # Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "96af9745ab7eef9eb0ed7c94256c30d4786ef104c5282c18951c6eda8cf47dfa"
+# Re-pinned when sheets/Buckeye_Rockers.pdf dropped quantity discount tiers
+# and sample tools. Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "8998311da4f8032ec2df20840b800363d777978d1c3b2d3222a162082c6d0dad"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():

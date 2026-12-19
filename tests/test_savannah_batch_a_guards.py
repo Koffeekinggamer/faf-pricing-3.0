@@ -41,7 +41,7 @@ CENTS_RE = re.compile(r"\$[\d,]+\.\d{2}")
 SHEET_LABEL_RE = re.compile(r"(?i)\bsheet\s*\d+\b")
 
 PAGE_COUNTS = {
-    "sheets/Buckeye_Rockers.pdf": 12,
+    "sheets/Buckeye_Rockers.pdf": 10,
     "sheets/Criswell_Furniture.pdf": 143,
     "sheets/Crystal_Valley_Hardwoods.pdf": 27,
     "sheets/Ebony_Woodworking.pdf": 7,
@@ -145,6 +145,25 @@ def test_buckeye_descriptions_and_leather_price():
     assert "Sheet1" not in blob
     assert "Heartland Ultra" in blob
     assert "Rustic Qswo" in blob
+    assert "Priority Order" in blob
+    assert "Combo Disc" in blob
+    assert "Half Hide add" in blob
+    for banned in (
+        "Quantity Pricing",
+        "5, 9 hides",
+        "10, 19 hides",
+        "20, 29 hides",
+        "30 + hides",
+        "Qty Disc",
+        "Quantity Disc",
+        "Qty discount",
+        "Leather Sample Tools",
+        "LEA-SAM",
+        "NAIL-T BRD",
+        "book per retail location is free",
+        "50+ singles",
+    ):
+        assert banned not in blob, banned
 
 
 def test_hillside_option_notes_are_retail():

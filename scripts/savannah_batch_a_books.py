@@ -615,6 +615,16 @@ def _buckeye_header() -> list[str]:
     return header
 
 
+def _buckeye_qty_discount(text: str) -> bool:
+    return bool(
+        re.search(
+            r"(?i)quantity\s+pricing|\bhides\b|qty\s*disc|quantity\s*disc|"
+            r"qty\s+discount|order quantity for a discount",
+            text or "",
+        )
+    )
+
+
 def _parse_buckeye_product_sheet(
     grid: Grid, multiplier: Decimal, out: list[ProcessedRow]
 ) -> None:
@@ -669,7 +679,8 @@ def _parse_buckeye_product_sheet(
                 label = _stacked_cell(grid.raw(r, c))
                 if not label:
                     continue
-                if "quick" in label.casefold():
+                folded = label.casefold()
+                if "quick" in folded or "qty" in folded or "quantity" in folded:
                     continue
                 option_cols.append(c)
                 labels.append(label)
@@ -709,7 +720,11 @@ def _parse_buckeye_product_sheet(
         if _buckeye_header_noise(joined):
             continue
         note = _keep_note(joined)
-        if note and "not available" not in note.casefold():
+        if (
+            note
+            and "not available" not in note.casefold()
+            and not _buckeye_qty_discount(note)
+        ):
             notes.append(note)
     flush_products()
     flush_options()
@@ -741,6 +756,8 @@ def process_buckeye(
             leather_rows.append(
                 [left_name, format_retail(_as_decimal(left_price), multiplier)]
             )
+        if right_name and _buckeye_qty_discount(right_name):
+            continue
         if (
             right_name
             and _is_number(right_price)
@@ -762,7 +779,11 @@ def process_buckeye(
                 extras.append(
                     ["Half Hide add", format_retail(Decimal("12"), multiplier)]
                 )
-            elif note and _norm(note) not in {"name", "whole hide"}:
+            elif (
+                note
+                and _norm(note) not in {"name", "whole hide"}
+                and not _buckeye_qty_discount(note)
+            ):
                 notes.append(note)
     _emit_section(out, "Authentex Leather")
     _emit_table(out, ["Name", "Price / sq ft"], leather_rows)
@@ -798,13 +819,22 @@ def process_buckeye(
         note = _keep_note(left)
         if note:
             _emit_note(out, note)
-    com_rows: list[list[str]] = []
+    sample_start = misc.nrows
     for r in range(misc.nrows):
+        if _norm(misc.text(r, 1)) == "leather and sales tools":
+            sample_start = r
+            break
+    com_rows: list[list[str]] = []
+    for r in range(sample_start):
         for item_c, yds_c, ded_c in ((8, 9, 10), (12, 13, 14)):
             item = misc.text(r, item_c)
             yds = misc.raw(r, yds_c)
             deduct = misc.raw(r, ded_c)
-            if item and _norm(item) not in {"item", "c o m"}:
+            if (
+                item
+                and _norm(item) not in {"item", "c o m"}
+                and re.search(r"[A-Za-z]", item)
+            ):
                 com_rows.append(
                     [
                         item,
@@ -817,18 +847,6 @@ def process_buckeye(
     if com_rows:
         _emit_section(out, "C.O.M. Yardage")
         _emit_table(out, ["Item", "Yards", "Fabric Deduct"], com_rows)
-    tool_rows: list[list[str]] = []
-    for r in range(misc.nrows):
-        item = misc.text(r, 1)
-        desc = misc.text(r, 3)
-        price = misc.raw(r, 8)
-        if item and desc and _is_number(price):
-            tool_rows.append(
-                [item, desc, format_retail(_as_decimal(price), multiplier)]
-            )
-    if tool_rows:
-        _emit_section(out, "Leather Sample Tools")
-        _emit_table(out, ["Item", "Description", "Price"], tool_rows)
     return out
 
 
