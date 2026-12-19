@@ -22,6 +22,7 @@ from scripts.savannah_batch_b_books import (
     BUILDERS,
     MULTIPLIER,
     UPDATED,
+    _blank_outlier_prices,
     default_sources,
     process_builder,
     retail_ceil,
@@ -41,7 +42,7 @@ CENTS_RE = re.compile(r"\.00\b")
 SHEET_LABEL_RE = re.compile(r"(?i)\bsheet\s*\d+\b")
 
 PAGE_COUNTS = {
-    "sheets/Townline_Furniture.pdf": 111,
+    "sheets/Townline_Furniture.pdf": 82,
     "sheets/Hoosier_Crafts.pdf": 32,
     "sheets/Hoosier_Home_Furniture.pdf": 9,
     "sheets/J_R_Woodworking.pdf": 69,
@@ -94,6 +95,23 @@ def test_retail_ceil_uses_round_ceiling():
     assert retail_ceil(955, MULTIPLIER) == 2579
 
 
+def test_outlier_check_blanks_high_and_low_row_neighbors():
+    low, low_blanked = _blank_outlier_prices(
+        [645, 712.725, 666, 179, 1102.4, 1290.45, 743.685, 800.205]
+    )
+    assert low_blanked == [3]
+    assert low[3] is None
+    assert low[2] == 666 and low[4] == 1102.4
+
+    high, high_blanked = _blank_outlier_prices([350, 360, 1200, 370, 380])
+    assert high_blanked == [2]
+    assert high[2] is None
+
+    kept, kept_blanked = _blank_outlier_prices([100, 120, 130])
+    assert kept_blanked == []
+    assert kept == [100, 120, 130]
+
+
 def test_builders_index_dates_and_multipliers():
     builders = {row["name"]: row for row in load_builders(REPO / "data" / "builders.json")}
     multipliers = load_multipliers(REPO / "data" / "multipliers.json")
@@ -141,6 +159,65 @@ def test_townline_keeps_five_wood_groups_and_overlap_price():
     assert "Rustic Hickory" in blob
     assert "4425 S" not in blob
     assert "Hardware cost" not in blob
+
+
+def test_townline_option_blocks_stay_one_table_with_nc_data_rows():
+    pdf = REPO / "sheets" / "Townline_Furniture.pdf"
+    with pdfplumber.open(pdf) as doc:
+        page_tables = doc.pages[0].extract_tables() or []
+        option_tables = []
+        for page in doc.pages:
+            for table in page.extract_tables() or []:
+                if not table:
+                    continue
+                header = " ".join((cell or "") for cell in table[0])
+                if len(table) > 1:
+                    header += " " + " ".join((cell or "") for cell in table[1])
+                if "Standard Feature" in header:
+                    option_tables.append(table)
+                first = " ".join((cell or "") for cell in table[0])
+                assert not (
+                    "N/C" in first and "Standard Feature" not in first
+                ), first
+    assert option_tables
+    page1 = None
+    for table in page_tables:
+        joined = " ".join((cell or "") for row in table for cell in row)
+        if "Standard Feature" in joined and "Overlay doors" in joined:
+            page1 = table
+            break
+    assert page1 is not None
+    rows = [
+        [cell or "" for cell in row]
+        for row in page1
+        if any((cell or "").strip() for cell in row)
+    ]
+    header_at = next(
+        i for i, row in enumerate(rows) if "Standard Feature" in " ".join(row)
+    )
+    body = rows[header_at + 1 :]
+    assert ["Overlay doors", "Bevel glass / no mullions", "N/C"] in body
+    assert any(
+        row[0].startswith("Mullions w/ plain glass") and row[-1] == "N/C"
+        for row in body
+    )
+    assert sum(1 for row in body if "Standard Feature" in " ".join(row)) == 0
+
+
+def test_hoosier_home_blanks_charleston_low_outlier():
+    blob = "\n".join(_pdf_pages(REPO / "sheets" / "Hoosier_Home_Furniture.pdf"))
+    assert (
+        'Charleston 42 x 66 w/2-12" leaves (Cherry, Hickory, Hard Maple): '
+        "price pending vendor confirmation."
+    ) in blob
+    pages = _pdf_pages(REPO / "sheets" / "Hoosier_Home_Furniture.pdf")
+    row = next(
+        line
+        for line in pages[0].splitlines()
+        if '42 x 66 w/2-12" leaves' in line
+    )
+    assert "$1,742" in row and "$1,799" in row and "$2,977" in row
+    assert "$484" not in row
 
 
 def test_hoosier_crafts_labels_woods_and_hutch_note():

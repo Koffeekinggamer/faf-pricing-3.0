@@ -415,7 +415,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when the six Savannah Batch B PDFs were rebuilt with repeating
 # wood headers and finished retail prices, on top of the Buckeye pin. Every
 # other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "75e08a59073b50bf10020a462caef00ab5bba2cdecf8e9a2fcc3a802a3a49373"
+# Re-pinned when Townline option tables kept N/C rows as data and Hoosier
+# Home blanked the Charleston low outlier, on top of the Batch B pin. Every
+# other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "d8f7306abca3083389aa11866dc85fb7fad442213e6b013d644b6ce8bc2f6b07"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():

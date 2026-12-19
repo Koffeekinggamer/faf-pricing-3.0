@@ -408,10 +408,16 @@ def _transform_embedded_prices(text: str, multiplier: Decimal) -> str:
 
 def _blank_outlier_prices(
     values: list[Any],
-) -> tuple[list[Any], bool]:
+) -> tuple[list[Any], list[int]]:
+    """Blank a source price that is more than 3x off its row neighbors.
+
+    High outliers are more than 3x every adjacent neighbor. Low outliers are
+    less than one third of every adjacent neighbor. Both are source typos
+    until the vendor confirms the price.
+    """
     numbers = [_as_decimal(v) for v in values]
     out = list(values)
-    flagged = False
+    blanked: list[int] = []
     for i, number in enumerate(numbers):
         if number is None or number <= 0:
             continue
@@ -420,10 +426,14 @@ def _blank_outlier_prices(
             neighbors.append(numbers[i - 1])
         if i + 1 < len(numbers) and numbers[i + 1] is not None and numbers[i + 1] > 0:
             neighbors.append(numbers[i + 1])
-        if neighbors and all(number > (n * 3) for n in neighbors):
+        if not neighbors:
+            continue
+        high = all(number > (n * 3) for n in neighbors)
+        low = all(n > (number * 3) for n in neighbors)
+        if high or low:
             out[i] = None
-            flagged = True
-    return out, flagged
+            blanked.append(i)
+    return out, blanked
 
 
 @dataclass
@@ -545,9 +555,20 @@ def savannah_forbidden(rows: list[ProcessedRow]) -> list[str]:
     return bad
 
 
-def _pending_note(item: str) -> str:
+def _wood_label(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").replace("\n", " ")).strip()
+
+
+def _pending_notes(item: str, woods: list[str], blanked: list[int]) -> list[str]:
     label = _clean_text(item) or "Item"
-    return f"{label}: price pending vendor confirmation."
+    notes: list[str] = []
+    for index in blanked:
+        wood = _wood_label(woods[index]) if index < len(woods) else ""
+        if wood:
+            notes.append(f"{label} ({wood}): price pending vendor confirmation.")
+        else:
+            notes.append(f"{label}: price pending vendor confirmation.")
+    return notes
 
 
 # ---------------------------------------------------------------------------
@@ -618,14 +639,14 @@ def process_townline(
         if _TL_SKU_RE.match(item):
             flush_options()
             raw_prices = [grid.raw(r, c) for c in price_cols]
-            scrubbed, flagged = _blank_outlier_prices(raw_prices)
+            scrubbed, blanked = _blank_outlier_prices(raw_prices)
             prices = [
                 _price_cell(val, multiplier, number_format=grid.fmt(r, price_cols[i]))
                 for i, val in enumerate(scrubbed)
             ]
             table_rows.append([item, desc] + prices)
-            if flagged:
-                pending.append(_pending_note(item))
+            if blanked:
+                pending.extend(_pending_notes(item, woods, blanked))
             if not section:
                 section = desc or item
             r += 1
@@ -731,7 +752,7 @@ def process_hoosier_crafts(
         prices_here = any(_is_number(grid.raw(r, c)) for c in price_cols)
         if b and prices_here and not in_options:
             raw_prices = [grid.raw(r, c) for c in price_cols]
-            scrubbed, flagged = _blank_outlier_prices(raw_prices)
+            scrubbed, blanked = _blank_outlier_prices(raw_prices)
             prices = [
                 _price_cell(val, multiplier, number_format=grid.fmt(r, price_cols[i]))
                 for i, val in enumerate(scrubbed)
@@ -739,8 +760,8 @@ def process_hoosier_crafts(
             table_rows.append(
                 [b, grid.text(r, 2), grid.text(r, 3), grid.text(r, 4)] + prices
             )
-            if flagged:
-                pending.append(_pending_note(b))
+            if blanked:
+                pending.extend(_pending_notes(b, woods, blanked))
             r += 1
             continue
         if a and not b and not prices_here:
@@ -770,14 +791,19 @@ def process_hoosier_crafts(
             label = grid.text(r, 2) or a or b
             raw_prices = [grid.raw(r, c) for c in price_cols]
             if any(_is_number(v) or _clean_text(v) for v in raw_prices):
+                scrubbed, blanked = _blank_outlier_prices(raw_prices)
                 prices = [
                     _price_cell(v, multiplier, number_format=grid.fmt(r, price_cols[i]))
                     if _is_number(v)
                     else (_transform_embedded_prices(str(v), multiplier) if v else "")
-                    for i, v in enumerate(raw_prices)
+                    for i, v in enumerate(scrubbed)
                 ]
                 if any(prices):
                     option_rows.append([_clean_text(label)] + prices)
+                    if blanked:
+                        pending.extend(
+                            _pending_notes(_clean_text(label), woods, blanked)
+                        )
                     r += 1
                     continue
         flush()
@@ -850,7 +876,7 @@ def process_hoosier_home(
             continue
         if pie_mode and a and any(_is_number(grid.raw(r, c)) for c in range(4, 8)):
             raw_prices = [grid.raw(r, c) for c in range(4, 8)]
-            scrubbed, flagged = _blank_outlier_prices(raw_prices)
+            scrubbed, blanked = _blank_outlier_prices(raw_prices)
             prices = [
                 _price_cell(val, multiplier, number_format=grid.fmt(r, 4 + i))
                 for i, val in enumerate(scrubbed)
@@ -864,22 +890,34 @@ def process_hoosier_home(
                 ]
                 + prices
             )
-            if flagged:
-                pending.append(_pending_note(a))
+            if blanked:
+                pending.extend(
+                    _pending_notes(
+                        f"{section} {a}".strip(),
+                        list(_HHF_PIE_WOODS),
+                        blanked,
+                    )
+                )
             r += 1
             continue
         if (not pie_mode) and a and any(
             _is_number(grid.raw(r, c)) for c in range(3, 11)
         ):
             raw_prices = [grid.raw(r, c) for c in range(3, 11)]
-            scrubbed, flagged = _blank_outlier_prices(raw_prices)
+            scrubbed, blanked = _blank_outlier_prices(raw_prices)
             prices = [
                 _price_cell(val, multiplier, number_format=grid.fmt(r, 3 + i))
                 for i, val in enumerate(scrubbed)
             ]
             table_rows.append([a] + prices)
-            if flagged:
-                pending.append(_pending_note(a))
+            if blanked:
+                pending.extend(
+                    _pending_notes(
+                        f"{section} {a}".strip(),
+                        list(_HHF_WOODS),
+                        blanked,
+                    )
+                )
             r += 1
             continue
         flush()
@@ -980,7 +1018,7 @@ def process_jr(path: Path, *, multiplier: Decimal = MULTIPLIER) -> list[Processe
         )
         if a and prices_here and re.match(r"^JR", a, re.I):
             raw_prices = [grid.raw(r, c) for c in price_cols]
-            scrubbed, flagged = _blank_outlier_prices(raw_prices)
+            scrubbed, blanked = _blank_outlier_prices(raw_prices)
             prices = [
                 _price_cell(val, multiplier, number_format=grid.fmt(r, price_cols[i]))
                 for i, val in enumerate(scrubbed)
@@ -989,8 +1027,8 @@ def process_jr(path: Path, *, multiplier: Decimal = MULTIPLIER) -> list[Processe
             table_rows.append(
                 [a, desc, grid.text(r, 4), grid.text(r, 5), grid.text(r, 6)] + prices
             )
-            if flagged:
-                pending.append(_pending_note(a))
+            if blanked:
+                pending.extend(_pending_notes(a, woods, blanked))
             r += 1
             continue
 
@@ -1266,7 +1304,7 @@ def process_kohler(
             prices_here = any(_is_number(grid.raw(r, c)) for c in price_cols)
             if prices_here:
                 raw_prices = [grid.raw(r, c) for c in price_cols]
-                scrubbed, flagged = _blank_outlier_prices(raw_prices)
+                scrubbed, blanked = _blank_outlier_prices(raw_prices)
                 prices = [
                     _price_cell(
                         val, multiplier, number_format=grid.fmt(r, price_cols[i])
@@ -1286,8 +1324,8 @@ def process_kohler(
                     label_item = ""
                     label_desc = item
                 table_rows.append([label_item, label_desc] + prices + [tone])
-                if flagged:
-                    pending.append(_pending_note(item or desc))
+                if blanked:
+                    pending.extend(_pending_notes(item or desc, woods, blanked))
                 r += 1
                 continue
             text = item or desc
@@ -1494,15 +1532,15 @@ def _parse_ln_grid(
         ]
         prices_here = bool(money_prices)
         if prices_here and (a or b) and _norm(b) not in {"price", "cost"}:
-            scrubbed, flagged = _blank_outlier_prices(raw_prices)
+            scrubbed, blanked = _blank_outlier_prices(raw_prices)
             prices = [
                 _price_cell(val, multiplier, number_format=grid.fmt(r, price_cols[i]))
                 for i, val in enumerate(scrubbed)
             ]
             third = grid.text(r, 2)
             table_rows.append([a, b, third] + prices)
-            if flagged:
-                pending.append(_pending_note(a or b))
+            if blanked:
+                pending.extend(_pending_notes(a or b, woods, blanked))
             r += 1
             continue
         flush()
@@ -1619,16 +1657,41 @@ def write_retail_pdf(
     *,
     updated: str = UPDATED,
 ) -> int:
+    from contextlib import contextmanager
+
     from scripts.pdf_builder import build_retail_pdf_processed
+    import scripts.pdf_table_layout as table_layout
+
+    @contextmanager
+    def _nc_rows_stay_data():
+        # The pinned layout treats a 3-cell row with no dollar price as a new
+        # header. N/C is a real option price, so those rows must stay data.
+        original = table_layout._row_looks_like_header
+
+        def _looks_like_header(row, **kwargs):
+            adjusted = [
+                "quote"
+                if re.fullmatch(r"n/?[ac]", str(cell or "").strip(), re.I)
+                else cell
+                for cell in row
+            ]
+            return original(adjusted, **kwargs)
+
+        table_layout._row_looks_like_header = _looks_like_header
+        try:
+            yield
+        finally:
+            table_layout._row_looks_like_header = original
 
     spec = builder_by_key(key)
-    return build_retail_pdf_processed(
-        rows,
-        builder_name=spec["name"],
-        updated=updated,
-        output_path=output_path,
-        **pdf_build_options(spec["name"]),
-    )
+    with _nc_rows_stay_data():
+        return build_retail_pdf_processed(
+            rows,
+            builder_name=spec["name"],
+            updated=updated,
+            output_path=output_path,
+            **pdf_build_options(spec["name"]),
+        )
 
 
 def update_builders_index(updated: str = UPDATED) -> None:
