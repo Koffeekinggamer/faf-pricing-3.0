@@ -28,7 +28,6 @@ ADD_UPCHARGE_EXEMPT_PDFS = frozenset(
     {
         "Brookside_Home_Furnishings.pdf",  # edge fractions like "Add 0.3", not % cells
         "D_N_Wood_Design.pdf",  # prose "…, add" without a source value
-        "Indian_Trail_Furniture.pdf",  # "add 0.1 of regular price" baked in
     }
 )
 
@@ -47,13 +46,11 @@ CALL_FOR_CONTACT_EXEMPT_PDFS = frozenset(
         "Cloverleaf_Woodworking.pdf",
         "Country_Cupola.pdf",
         "Country_Side_Rustic_Log_Furniture.pdf",
-        "Crystal_Valley_Hardwoods.pdf",
         "D_N_Wood_Design.pdf",
         "Dry_Creek_Furniture.pdf",
         "Fighting_Creek_Furniture.pdf",
         "Frog_Pond_Furniture.pdf",
         "Heritage_Wood_Designs.pdf",
-        "Indian_Trail_Furniture.pdf",
         "JF_Hardwood_Designs.pdf",
         "J_Troyer_and_Co.pdf",
         "Millcraft.pdf",
