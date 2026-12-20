@@ -163,7 +163,7 @@
   {
     "name": "Country View Oak",
     "pdf": "sheets/Country_View_Oak.pdf",
-    "updated": "2026-11-14",
+    "updated": "2026-12-20",
     "price_list_date": "2025-04-15"
   },
   {
@@ -207,7 +207,8 @@
   {
     "name": "Dover Road Wood",
     "pdf": "sheets/Dover_Road_Wood.pdf",
-    "updated": "2026-11-12"
+    "updated": "2026-12-20",
+    "price_list_date": "2026-10-01"
   },
   {
     "name": "Dry Creek Furniture",
@@ -240,7 +241,8 @@
   {
     "name": "Farmside Woodworking",
     "pdf": "sheets/Farmside_Woodworking.pdf",
-    "updated": "2026-11-12"
+    "updated": "2026-12-20",
+    "price_list_date": "2026-04-07"
   },
   {
     "name": "Fighting Creek Furniture",
@@ -575,7 +577,7 @@
   {
     "name": "Meadow Wood",
     "pdf": "sheets/Meadow_Wood.pdf",
-    "updated": "2026-11-12",
+    "updated": "2026-12-20",
     "price_list_date": "2026-07-01"
   },
   {
@@ -623,8 +625,8 @@
   {
     "name": "Nisley Cabinet LLC",
     "pdf": "sheets/Nisley_Cabinet_LLC.pdf",
-    "updated": "2026-12-02",
-    "price_list_date": "2026-10-01"
+    "updated": "2026-12-20",
+    "price_list_date": "2026-04-01"
   },
   {
     "name": "Northpole Furniture",
