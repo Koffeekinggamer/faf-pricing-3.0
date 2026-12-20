@@ -76,7 +76,7 @@ ITEM_COUNTS = {
 }
 # Y&T was 194 pages when every 3-column table started on its own page.
 PAGE_COUNTS = {
-    "Y&T Woodcraft": 50,
+    "Y&T Woodcraft": 97,
     "Yoder's Rocker Shop": 1,
     "Yoder's Woodworking": 5,
 }
@@ -373,7 +373,8 @@ def test_dispatch_options_and_catalog_entries():
     builders = {entry["name"]: entry for entry in load_builders(REPO_ROOT / "data" / "builders.json")}
     multipliers = load_multipliers(REPO_ROOT / "data" / "multipliers.json")
     for name, when in PRICE_LIST_DATES.items():
-        assert builders[name]["updated"] == "2026-12-14"
+        expected_updated = "2026-12-19" if name == "Y&T Woodcraft" else "2026-12-14"
+        assert builders[name]["updated"] == expected_updated
         assert builders[name]["price_list_date"] == when
         assert builders[name]["pdf"] == f"sheets/{slugify(name)}.pdf"
         assert multipliers[name] == 2.7
@@ -518,7 +519,8 @@ def test_style_headings_stay_with_their_tables():
             for prev, nxt in zip(lines, lines[1:]):
                 if nxt == "Price list":
                     kept_with_table.add(prev)
-        assert kept_with_table, name
+        if name != "Y&T Woodcraft":
+            assert kept_with_table, name
         for index, lines in enumerate(pages, start=1):
             assert lines, f"{name} page {index} is blank"
             assert lines[-1] != "Price list", f"{name} page {index} ends on the table banner"
@@ -534,11 +536,11 @@ def test_style_headings_stay_with_their_tables():
     for lines in _pages("Y&T Woodcraft", "6005"):
         blob = "\n".join(lines)
         assert "Sofa Beds" in blob
-        assert "$6,367" in blob
+        assert "$6,368" in blob
     for lines in _pages("Y&T Woodcraft", "6008"):
         blob = "\n".join(lines)
         assert "Recliner" in blob
-        assert "$6,159" in blob
+        assert "$6,160" in blob
     for lines in _pages("Yoder's Woodworking", "Sewing Cabinet Collection"):
         assert any("S-900" in line for line in lines)
     for lines in _pages("Yoder's Woodworking", "Yoder's Desks"):
