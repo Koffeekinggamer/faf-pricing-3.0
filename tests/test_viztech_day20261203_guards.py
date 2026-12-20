@@ -735,13 +735,12 @@ def test_committed_pdf_text_matches_parser_regen(tmp_path):
             root / "oakland-wood__OW_2026_Finished_Chair_Pricelist_1126.xlsx",
             root / "oakland-wood__OW_2026_Table_Pricelist_1026.xlsx",
         ],
-        "Old Town Oak": [root / "old-town-oak__OTO_2026_Pricelist_0226.xlsx"],
+        # Old Town Oak committed PDF is the Batch C rebuild.
         "Outdoor Retreat": [root / "outdoor-retreat__OR_2026_PriceList_1126.xlsx"],
     }
     slugs = {
         "Northpole Furniture": "Northpole_Furniture.pdf",
         "Oakland Wood": "Oakland_Wood.pdf",
-        "Old Town Oak": "Old_Town_Oak.pdf",
         "Outdoor Retreat": "Outdoor_Retreat.pdf",
     }
 

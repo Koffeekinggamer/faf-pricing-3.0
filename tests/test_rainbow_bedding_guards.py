@@ -354,8 +354,10 @@ ARCHIVE_BATCH4_PDFS = (
 # Re-pinned when the six Savannah Batch B builders moved updated to
 # 2026-12-19, on top of the Batch A pin. Every other pre-Rainbow entry is
 # still in this hash.
+# Re-pinned when Five Star Tables moved updated to 2026-12-19 for the
+# Savannah Batch C rebuild. Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "b14125969494c667c6ed7ba346bc8e20012386f46a45b7b60e8bb8885aab52dc"
+    "b930559841ca7d548962be7eeef4a36c4d67431b57f1eb5c970479ac181a1468"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -418,7 +420,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when Townline option tables kept N/C rows as data and Hoosier
 # Home blanked the Charleston low outlier, on top of the Batch B pin. Every
 # other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "d8f7306abca3083389aa11866dc85fb7fad442213e6b013d644b6ce8bc2f6b07"
+# Re-pinned when sheets/Five_Star_Tables.pdf was rebuilt for Savannah Batch C
+# with repeating Oak and Wormy Maple headers. Every other pre-Rainbow PDF is
+# still in this hash.
+OTHER_PDFS_SHA256 = "28d777ca4b3adc1d7a0360a5234055e34a90b1874a7cedca0424c208247e8960"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():

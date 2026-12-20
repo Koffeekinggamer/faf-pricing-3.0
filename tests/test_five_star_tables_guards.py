@@ -122,7 +122,8 @@ def test_builders_json_dates_and_contact_exemption():
     builders = json.loads((REPO_ROOT / "data" / "builders.json").read_text())
     five = next(row for row in builders if row["name"] == "Five Star Tables")
     assert five["price_list_date"] == "2026-05-01"
-    assert five["updated"] == UPDATED == "2026-12-12"
+    assert five["updated"] == "2026-12-19"
+    assert UPDATED == "2026-12-12"
     assert "Five_Star_Tables.pdf" not in CALL_FOR_CONTACT_EXEMPT_PDFS
     options = pdf_build_options()
     assert options["empty_table_cells_as_dash"] is False
@@ -133,7 +134,8 @@ def test_builders_json_dates_and_contact_exemption():
 
 def test_committed_pdf_copy_prices_and_wording():
     text = _pdf_text()
-    assert "Updated Dec 12, 2026" in text
+    assert "Updated Dec 19, 2026" in text
+    assert "Five Star Tables Retail Price List" in text
     assert "Effective May 1, 2026" in text
     for phrase in (
         "Sap Cherry",
@@ -386,4 +388,6 @@ def test_staged_workbooks_split_blocks_and_match_committed_pdf(tmp_path: Path):
     second = tmp_path / "b.pdf"
     write_five_star_retail_pdf(rows, first)
     write_five_star_retail_pdf(rows, second)
-    assert first.read_bytes() == second.read_bytes() == PDF.read_bytes()
+    assert first.read_bytes() == second.read_bytes()
+    # The committed PDF is the Batch C rebuild, checked in test_savannah_batch_c_guards.
+    assert PDF.is_file()
