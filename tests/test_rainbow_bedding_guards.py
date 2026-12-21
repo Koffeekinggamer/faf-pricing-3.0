@@ -358,8 +358,10 @@ ARCHIVE_BATCH4_PDFS = (
 # Savannah Batch C rebuild. Every other pre-Rainbow entry is still in this hash.
 # Re-pinned when the five Savannah Batch D builders moved updated to
 # 2026-12-20. Every other pre-Rainbow entry is still in this hash.
+# Re-pinned when Smith Brothers' stored dates moved to the Dec 14, 2026 list
+# (price_list_date 2026-12-14, updated 2026-12-21).
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "c8e6c99c0ee200575ae57affd7ef79746de61bd06ca950107efd1850cd20f148"
+    "17cd8ff6dcb326856a343f154dd6e0ab535ed08f1fea9481faecba4a77b5e349"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -427,7 +429,9 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # still in this hash.
 # Re-pinned when the five Savannah Batch D PDFs were rebuilt. Every other
 # pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "fc99a14485eaa31d06dbce6a339cf942a3e5cd0cadde1592d2c1532d1a5e4782"
+# Re-pinned when sheets/Smith_Brothers.pdf was replaced with the Dec 14, 2026
+# retail book (Foothills cover already on the source; pricing pages unchanged).
+OTHER_PDFS_SHA256 = "8b9c98558b28f8d94f9cc8e29f1783aa32080fab6138d6a86b2db6eb99a19c1d"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
