@@ -360,8 +360,11 @@ ARCHIVE_BATCH4_PDFS = (
 # 2026-12-20. Every other pre-Rainbow entry is still in this hash.
 # Re-pinned when Smith Brothers' stored dates moved to the Dec 14, 2026 list
 # (price_list_date 2026-12-14, updated 2026-12-21).
+# Re-pinned when D&E Workshop updated moved to 2026-12-21 and gained
+# price_list_date 2026-06-01, on top of the Smith Brothers pin. Every other
+# pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "17cd8ff6dcb326856a343f154dd6e0ab535ed08f1fea9481faecba4a77b5e349"
+    "b42e74bb60d82bf6d0d82f9f374a84bf79330db37a5680d28b7f549c8597c889"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -431,7 +434,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # pre-Rainbow PDF is still in this hash.
 # Re-pinned when sheets/Smith_Brothers.pdf was replaced with the Dec 14, 2026
 # retail book (Foothills cover already on the source; pricing pages unchanged).
-OTHER_PDFS_SHA256 = "8b9c98558b28f8d94f9cc8e29f1783aa32080fab6138d6a86b2db6eb99a19c1d"
+# Re-pinned when sheets/D_E_Workshop.pdf was rebuilt from the June 1, 2026
+# Wholesale list with finished retail prices, on top of the Smith Brothers
+# PDF. Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "4f967c486e79dc4f7ba4dd4195644cee3fd53d7b5ef85fe70b5f07381b45efb6"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
