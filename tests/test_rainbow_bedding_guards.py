@@ -363,8 +363,11 @@ ARCHIVE_BATCH4_PDFS = (
 # Re-pinned when D&E Workshop updated moved to 2026-12-21 and gained
 # price_list_date 2026-06-01, on top of the Smith Brothers pin. Every other
 # pre-Rainbow entry is still in this hash.
+# Re-pinned when Hershy Way LTD and Hoosier Poly moved updated to
+# 2026-12-21 for the Savannah Batch E rebuild, on top of the D&E Workshop
+# pin. Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "b42e74bb60d82bf6d0d82f9f374a84bf79330db37a5680d28b7f549c8597c889"
+    "a5790088737aecc95035fb36338deedda17f0de79bae78ab8288fe5aa646e4e1"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -437,7 +440,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when sheets/D_E_Workshop.pdf was rebuilt from the June 1, 2026
 # Wholesale list with finished retail prices, on top of the Smith Brothers
 # PDF. Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "4f967c486e79dc4f7ba4dd4195644cee3fd53d7b5ef85fe70b5f07381b45efb6"
+# Re-pinned when sheets/Hershy_Way_LTD.pdf and sheets/Hoosier_Poly.pdf were
+# rebuilt for Savannah Batch E, on top of the D&E Workshop PDF. Every other
+# pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "d771ddad3785340a898e4493ed9264999cffa562feadf59bdc7f26f01c93f4d6"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():

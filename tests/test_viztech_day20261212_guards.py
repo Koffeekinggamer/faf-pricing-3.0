@@ -333,7 +333,8 @@ def test_dispatch_options_and_catalog_entries():
     builders = {entry["name"]: entry for entry in load_builders(REPO_ROOT / "data" / "builders.json")}
     multipliers = load_multipliers(REPO_ROOT / "data" / "multipliers.json")
     for name, when in PRICE_LIST_DATES.items():
-        assert builders[name]["updated"] == "2026-12-12"
+        expected_updated = "2026-12-21" if name == "Wengerd Wood Products" else "2026-12-12"
+        assert builders[name]["updated"] == expected_updated
         assert builders[name]["price_list_date"] == when
         assert builders[name]["pdf"] == f"sheets/{slugify(name)}.pdf"
         if name == "Walnut Lane Poly":
