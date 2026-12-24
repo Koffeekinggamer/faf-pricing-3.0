@@ -55,7 +55,8 @@
   {
     "name": "Ashery Oak",
     "pdf": "sheets/Ashery_Oak.pdf",
-    "updated": "2026-11-12"
+    "updated": "2026-12-24",
+    "price_list_date": "2026-09-01"
   },
   {
     "name": "Bamm's Woodcraft",
@@ -88,7 +89,8 @@
   {
     "name": "Black Horse Furniture",
     "pdf": "sheets/Black_Horse_Furniture.pdf",
-    "updated": "2026-11-12"
+    "updated": "2026-12-24",
+    "price_list_date": "2026-07-01"
   },
   {
     "name": "Blu Furniture",
@@ -98,7 +100,8 @@
   {
     "name": "Brookside Home Furnishings",
     "pdf": "sheets/Brookside_Home_Furnishings.pdf",
-    "updated": "2026-11-12"
+    "updated": "2026-12-24",
+    "price_list_date": "2026-06-01"
   },
   {
     "name": "Buckeye Furniture",
@@ -220,7 +223,8 @@
   {
     "name": "Dutch Boy Poly",
     "pdf": "sheets/Dutch_Boy_Poly.pdf",
-    "updated": "2026-11-12"
+    "updated": "2026-12-24",
+    "price_list_date": "2026-09-01"
   },
   {
     "name": "Dutch Creek Design",

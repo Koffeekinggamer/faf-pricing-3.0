@@ -26,7 +26,6 @@ QUALITY_EXEMPT_PDFS = frozenset({"Smith_Brothers.pdf"})
 # Still scanned for markup/dealer/contact; exempt only from Add/percent-upcharge rules.
 ADD_UPCHARGE_EXEMPT_PDFS = frozenset(
     {
-        "Brookside_Home_Furnishings.pdf",  # edge fractions like "Add 0.3", not % cells
         "D_N_Wood_Design.pdf",  # prose "…, add" without a source value
     }
 )
@@ -38,10 +37,8 @@ CALL_FOR_CONTACT_EXEMPT_PDFS = frozenset(
         "AJ_s_Furniture.pdf",
         "A_L_Furniture_OH.pdf",
         "Arista_Wood.pdf",
-        "Ashery_Oak.pdf",
         "Berlin_Woodworking.pdf",
         "Blu_Furniture.pdf",
-        "Brookside_Home_Furnishings.pdf",
         "Buss_Woodcraft.pdf",
         "Cloverleaf_Woodworking.pdf",
         "Country_Cupola.pdf",
