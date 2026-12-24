@@ -366,8 +366,12 @@ ARCHIVE_BATCH4_PDFS = (
 # Re-pinned when Hershy Way LTD and Hoosier Poly moved updated to
 # 2026-12-21 for the Savannah Batch E rebuild, on top of the D&E Workshop
 # pin. Every other pre-Rainbow entry is still in this hash.
+# Re-pinned when Dutch Boy Poly, Ashery Oak, Black Horse Furniture, and
+# Brookside Home Furnishings moved updated to 2026-12-24 and gained
+# price_list_date values for Missing-Price Batch 1. Every other
+# pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "a5790088737aecc95035fb36338deedda17f0de79bae78ab8288fe5aa646e4e1"
+    "da8f112f2825039b1bb42f398239ffd867d5e90ba4cebc7a0ec748b752eceb66"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -443,7 +447,11 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Re-pinned when sheets/Hershy_Way_LTD.pdf and sheets/Hoosier_Poly.pdf were
 # rebuilt for Savannah Batch E, on top of the D&E Workshop PDF. Every other
 # pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "d771ddad3785340a898e4493ed9264999cffa562feadf59bdc7f26f01c93f4d6"
+# Re-pinned when sheets/Dutch_Boy_Poly.pdf, sheets/Ashery_Oak.pdf,
+# sheets/Black_Horse_Furniture.pdf, and sheets/Brookside_Home_Furnishings.pdf
+# were rebuilt with finished retail prices, on top of the Savannah Batch E
+# PDFs. Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "7a1f8f107812fb6a133de51a566231b3e1f8abc75ca946b52a04c6f59214d406"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
