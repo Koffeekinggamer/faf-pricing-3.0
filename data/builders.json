@@ -39,7 +39,8 @@
   {
     "name": "Arista Wood",
     "pdf": "sheets/Arista_Wood.pdf",
-    "updated": "2026-11-12"
+    "updated": "2026-12-24",
+    "price_list_date": "2026-04-01"
   },
   {
     "name": "Armani Woodshop",
@@ -138,7 +139,8 @@
   {
     "name": "Country Cupola",
     "pdf": "sheets/Country_Cupola.pdf",
-    "updated": "2026-11-12"
+    "updated": "2026-12-24",
+    "price_list_date": "2026-04-01"
   },
   {
     "name": "Country Hill Rocker Shop",
@@ -206,7 +208,8 @@
   {
     "name": "D&N Wood Design",
     "pdf": "sheets/D_N_Wood_Design.pdf",
-    "updated": "2026-11-12"
+    "updated": "2026-12-24",
+    "price_list_date": "2026-03-01"
   },
   {
     "name": "Dover Road Wood",
@@ -217,8 +220,8 @@
   {
     "name": "Dry Creek Furniture",
     "pdf": "sheets/Dry_Creek_Furniture.pdf",
-    "updated": "2026-11-14",
-    "price_list_date": "2026-03-01"
+    "updated": "2026-12-24",
+    "price_list_date": "2026-03-17"
   },
   {
     "name": "Dutch Boy Poly",
