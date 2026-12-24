@@ -24,11 +24,7 @@ QUALITY_EXEMPT_PDFS = frozenset({"Smith_Brothers.pdf"})
 
 # Older sheets baked before percent/Add guards; cannot regenerate without sources.
 # Still scanned for markup/dealer/contact; exempt only from Add/percent-upcharge rules.
-ADD_UPCHARGE_EXEMPT_PDFS = frozenset(
-    {
-        "D_N_Wood_Design.pdf",  # prose "…, add" without a source value
-    }
-)
+ADD_UPCHARGE_EXEMPT_PDFS = frozenset()
 
 # Older sheets with baked-in call-for / contact wording; regenerate when sources return.
 CALL_FOR_CONTACT_EXEMPT_PDFS = frozenset(
@@ -36,15 +32,11 @@ CALL_FOR_CONTACT_EXEMPT_PDFS = frozenset(
         "AAA_Furniture.pdf",
         "AJ_s_Furniture.pdf",
         "A_L_Furniture_OH.pdf",
-        "Arista_Wood.pdf",
         "Berlin_Woodworking.pdf",
         "Blu_Furniture.pdf",
         "Buss_Woodcraft.pdf",
         "Cloverleaf_Woodworking.pdf",
-        "Country_Cupola.pdf",
         "Country_Side_Rustic_Log_Furniture.pdf",
-        "D_N_Wood_Design.pdf",
-        "Dry_Creek_Furniture.pdf",
         "Fighting_Creek_Furniture.pdf",
         "Frog_Pond_Furniture.pdf",
         "Heritage_Wood_Designs.pdf",

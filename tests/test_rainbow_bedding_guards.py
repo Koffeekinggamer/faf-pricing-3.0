@@ -370,8 +370,11 @@ ARCHIVE_BATCH4_PDFS = (
 # Brookside Home Furnishings moved updated to 2026-12-24 and gained
 # price_list_date values for Missing-Price Batch 1. Every other
 # pre-Rainbow entry is still in this hash.
+# Re-pinned when Country Cupola, Dry Creek Furniture, D&N Wood Design, and
+# Arista Wood moved updated to 2026-12-24 and gained price_list_date values
+# for Missing-Price Batch 2. Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "da8f112f2825039b1bb42f398239ffd867d5e90ba4cebc7a0ec748b752eceb66"
+    "b3b5b40ba791b80eed0ac730e1c32aabcf1503bb4c12d85eac701952a8a50e20"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -451,7 +454,11 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # sheets/Black_Horse_Furniture.pdf, and sheets/Brookside_Home_Furnishings.pdf
 # were rebuilt with finished retail prices, on top of the Savannah Batch E
 # PDFs. Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "7a1f8f107812fb6a133de51a566231b3e1f8abc75ca946b52a04c6f59214d406"
+# Re-pinned when sheets/Country_Cupola.pdf, sheets/Dry_Creek_Furniture.pdf,
+# sheets/D_N_Wood_Design.pdf, and sheets/Arista_Wood.pdf were rebuilt with
+# finished retail prices, on top of the Missing-Price Batch 1 PDFs. Every
+# other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "63e96c6a46730b146216a54355a26f6cc79dc18a1e915bab6ef02586fe1b9126"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
