@@ -156,7 +156,7 @@
   {
     "name": "Country Side Rustic Log Furniture",
     "pdf": "sheets/Country_Side_Rustic_Log_Furniture.pdf",
-    "updated": "2026-11-12",
+    "updated": "2026-12-25",
     "price_list_date": "2026-09-15"
   },
   {
@@ -197,7 +197,8 @@
   {
     "name": "Curveside Wood Products",
     "pdf": "sheets/Curveside_Wood_Products.pdf",
-    "updated": "2026-11-12"
+    "updated": "2026-12-25",
+    "price_list_date": "2026-10-01"
   },
   {
     "name": "D&E Workshop",
@@ -645,7 +646,7 @@
   {
     "name": "Oakland Wood",
     "pdf": "sheets/Oakland_Wood.pdf",
-    "updated": "2026-12-03",
+    "updated": "2026-12-25",
     "price_list_date": "2027-01-01"
   },
   {

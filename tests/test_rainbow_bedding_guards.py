@@ -378,7 +378,7 @@ ARCHIVE_BATCH4_PDFS = (
 # and Hilltop gained price_list_date 2026-03-01. Every other pre-Rainbow
 # entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "a98a440266b1c9a2954ee47a0a421c53299fc564239302b90e5aba1da407841a"
+    "7879c6fb2373e098297d3c3728a0b3b1d780ad17f08b973dcfd81f3c879dfc34"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -466,7 +466,7 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # sheets/Nisley_Cabinet_LLC.pdf, and sheets/J_M_Woodworking.pdf were rebuilt
 # with finished retail prices, on top of the Missing-Price Batch 2 PDFs.
 # Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "e7048d3f48ddc3b8a697fc581f534b3085d28436251325d92171854f756963c2"
+OTHER_PDFS_SHA256 = "ddc4e2882db457a23935a268d58ce3640f24b25d3ae6e82bf206295433fcb745"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
