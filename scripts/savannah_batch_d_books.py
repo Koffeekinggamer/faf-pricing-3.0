@@ -1601,7 +1601,10 @@ def process_meadow(path: Path, *, multiplier: Decimal = MULTIPLIER) -> list[Proc
 # Nisley Cabinet LLC
 # ---------------------------------------------------------------------------
 
-_NISLEY_SKU_RE = re.compile(r"^[A-Z]{1,4}-?\d", re.I)
+# Letter-leading SKUs (AL-4039, PF-401) and digit-leading Storage Rail SKUs
+# (532-SR-K, 685-FDS-K). Digit-leading IDs were previously treated as notes,
+# so Storage Rail Upgrades printed with blank prices.
+_NISLEY_SKU_RE = re.compile(r"^(?:[A-Z]{1,4}-?\d|\d{2,4}-[A-Z])", re.I)
 
 
 def _nisley_skip_sheet(name: str) -> bool:
@@ -1854,7 +1857,13 @@ def _emit_nisley_block(
                     priced = _price_cell(amount, multiplier)
                     if priced:
                         option_rows.append([label, priced])
-                elif label and table_rows and not table_rows[-1][0].casefold().startswith("for sizes not listed"):
+                elif (
+                    label
+                    and table_rows
+                    and not table_rows[-1][0].casefold().startswith("for sizes not listed")
+                    and label.casefold() not in {"not available", "n/a", "na"}
+                    and not _NISLEY_SKU_RE.match(label)
+                ):
                     prev = table_rows[-1][1]
                     table_rows[-1][1] = f"{prev}; {label}" if prev else label
                 elif label:
