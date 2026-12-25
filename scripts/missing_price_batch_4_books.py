@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import argparse
 import re
+from contextlib import contextmanager
 from decimal import Decimal, ROUND_CEILING
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 import openpyxl
 
@@ -351,6 +352,38 @@ def pdf_build_options(title: str) -> dict[str, Any]:
     }
 
 
+_FREE_OR_NC_RE = re.compile(r"^(?:free|n/?[ac])$", re.I)
+
+
+@contextmanager
+def _free_rows_stay_data() -> Iterator[None]:
+    """Keep FREE and N/C option rows as data.
+
+    The pinned table layout treats a 3-cell row with no dollar or percent
+    token as a column header. OPT-LD | Light Distressed | FREE matches that
+    test, so the real Item | Description | Add header is flushed as an
+    empty table and OPT-LD is painted as the dark header. Rewriting those
+    tokens to a price-like placeholder only during header detection keeps
+    the customer-facing cell as FREE.
+    """
+    from scripts import pdf_table_layout as table_layout
+
+    original = table_layout._row_looks_like_header
+
+    def _looks_like_header(row, **kwargs):
+        adjusted = [
+            "quote" if _FREE_OR_NC_RE.fullmatch(str(cell or "").strip()) else cell
+            for cell in row
+        ]
+        return original(adjusted, **kwargs)
+
+    table_layout._row_looks_like_header = _looks_like_header
+    try:
+        yield
+    finally:
+        table_layout._row_looks_like_header = original
+
+
 def write_retail_pdf(
     rows: list[ProcessedRow],
     output_path: Path,
@@ -361,13 +394,14 @@ def write_retail_pdf(
 ) -> int:
     from scripts.pdf_builder import build_retail_pdf_processed
 
-    return build_retail_pdf_processed(
-        rows,
-        builder_name=builder_name,
-        updated=updated,
-        output_path=output_path,
-        **pdf_build_options(title),
-    )
+    with _free_rows_stay_data():
+        return build_retail_pdf_processed(
+            rows,
+            builder_name=builder_name,
+            updated=updated,
+            output_path=output_path,
+            **pdf_build_options(title),
+        )
 
 
 def _sheet_matrix(ws, *, max_col: int | None = None) -> list[list[Any]]:

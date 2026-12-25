@@ -144,11 +144,36 @@ def test_oakland_table_options_and_chair_headers():
     assert "$" not in opt125
     with pdfplumber.open(REPO / "sheets" / "Oakland_Wood.pdf") as pdf:
         header_only = []
+        orphan_option_headers = []
+        table_option_tables = []
         for index, page in enumerate(pdf.pages, start=1):
             body = page.extract_text() or ""
             if "Finished Chair" in body and "$" not in body:
                 header_only.append(index)
+            for table in page.extract_tables() or []:
+                rows = [
+                    [(cell or "").replace("\n", " ").strip() for cell in row]
+                    for row in table
+                ]
+                if not rows:
+                    continue
+                title = rows[0][0]
+                if title == "Table Options":
+                    table_option_tables.append((index, rows))
+                # A section title plus only the column header, with no data.
+                if (
+                    len(rows) == 2
+                    and rows[1][:3] == ["Item", "Description", "Add"]
+                ):
+                    orphan_option_headers.append((index, title))
         assert header_only == []
+        assert orphan_option_headers == []
+        assert len(table_option_tables) == 1
+        _page, option_rows = table_option_tables[0]
+        assert option_rows[1][:3] == ["Item", "Description", "Add"]
+        assert option_rows[2][0] == "OPT-LD"
+        assert "Light Distressed" in option_rows[2][1]
+        assert option_rows[2][2] == "FREE"
 
 
 def test_curveside_drops_quick_ship_and_keeps_finished_grinnel():
