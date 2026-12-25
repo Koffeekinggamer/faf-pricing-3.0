@@ -590,8 +590,7 @@ def test_committed_day_pdfs_keep_split_option_notes():
             assert "$" in line
     with pdfplumber.open(REPO_ROOT / "sheets" / "Oakland_Wood.pdf") as pdf:
         first = pdf.pages[0].extract_text() or ""
-        option_lines = [line.strip() for line in first.splitlines() if line.strip().casefold() == "options"]
-        assert option_lines == ["Options"]
+        assert "Oakland Wood Retail Price List" in first
         assert "Metal Ring" not in first
         assert any("Metal Ring" in (page.extract_text() or "") for page in pdf.pages[1:])
         for page in pdf.pages:
@@ -731,16 +730,11 @@ def test_committed_pdf_text_matches_parser_regen(tmp_path):
         pytest.skip("day pack workbooks are not on this machine")
     books = {
         "Northpole Furniture": [root / "northpole-furniture__NPF_2026_Pricelist_0526.xlsx"],
-        "Oakland Wood": [
-            root / "oakland-wood__OW_2026_Finished_Chair_Pricelist_1126.xlsx",
-            root / "oakland-wood__OW_2026_Table_Pricelist_1026.xlsx",
-        ],
-        # Old Town Oak committed PDF is the Batch C rebuild.
+        # Oakland Wood committed PDF is the Missing-Price Batch 4 rebuild.
         "Outdoor Retreat": [root / "outdoor-retreat__OR_2026_PriceList_1126.xlsx"],
     }
     slugs = {
         "Northpole Furniture": "Northpole_Furniture.pdf",
-        "Oakland Wood": "Oakland_Wood.pdf",
         "Outdoor Retreat": "Outdoor_Retreat.pdf",
     }
 

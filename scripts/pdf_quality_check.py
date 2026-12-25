@@ -36,7 +36,6 @@ CALL_FOR_CONTACT_EXEMPT_PDFS = frozenset(
         "Blu_Furniture.pdf",
         "Buss_Woodcraft.pdf",
         "Cloverleaf_Woodworking.pdf",
-        "Country_Side_Rustic_Log_Furniture.pdf",
         "Fighting_Creek_Furniture.pdf",
         "Frog_Pond_Furniture.pdf",
         "Heritage_Wood_Designs.pdf",
