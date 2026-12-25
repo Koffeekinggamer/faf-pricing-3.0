@@ -373,8 +373,12 @@ ARCHIVE_BATCH4_PDFS = (
 # Re-pinned when Country Cupola, Dry Creek Furniture, D&N Wood Design, and
 # Arista Wood moved updated to 2026-12-24 and gained price_list_date values
 # for Missing-Price Batch 2. Every other pre-Rainbow entry is still in this hash.
+# Re-pinned when Hilltop Hickory Furniture, Fireside Log, Nisley Cabinet LLC,
+# and J&M Woodworking moved updated to 2026-12-25 for Missing-Price Batch 3,
+# and Hilltop gained price_list_date 2026-03-01. Every other pre-Rainbow
+# entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "b3b5b40ba791b80eed0ac730e1c32aabcf1503bb4c12d85eac701952a8a50e20"
+    "a98a440266b1c9a2954ee47a0a421c53299fc564239302b90e5aba1da407841a"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -458,7 +462,11 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # sheets/D_N_Wood_Design.pdf, and sheets/Arista_Wood.pdf were rebuilt with
 # finished retail prices, on top of the Missing-Price Batch 1 PDFs. Every
 # other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "63e96c6a46730b146216a54355a26f6cc79dc18a1e915bab6ef02586fe1b9126"
+# Re-pinned when sheets/Hilltop_Hickory_Furniture.pdf, sheets/Fireside_Log.pdf,
+# sheets/Nisley_Cabinet_LLC.pdf, and sheets/J_M_Woodworking.pdf were rebuilt
+# with finished retail prices, on top of the Missing-Price Batch 2 PDFs.
+# Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "e7048d3f48ddc3b8a697fc581f534b3085d28436251325d92171854f756963c2"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
