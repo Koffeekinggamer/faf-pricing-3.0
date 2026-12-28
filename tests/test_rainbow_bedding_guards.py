@@ -377,9 +377,9 @@ ARCHIVE_BATCH4_PDFS = (
 # and J&M Woodworking moved updated to 2026-12-25 for Missing-Price Batch 3,
 # and Hilltop gained price_list_date 2026-03-01. Every other pre-Rainbow
 # entry is still in this hash.
-# Re-pinned when Smith Brothers updated moved to 2026-12-28 after the Dec 28
-# source replacement. price_list_date stays 2026-12-14. Every other
-# pre-Rainbow entry is still in this hash.
+# Re-pinned when Smith Brothers updated moved to 2026-12-28 after re-importing
+# the Dec 28 source. The compressed PDF bytes match main, so price_list_date
+# stays 2026-12-14. Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "0578e693a8f240bb009f5640a07d1a0d072d031dc1d94c4c1537b95c4c8871ed"
 )
