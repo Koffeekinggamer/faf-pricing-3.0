@@ -41,7 +41,7 @@ PAGE_COUNTS = {
     "Creative_Wood_Design.pdf": 14,
     "Schwartz_Creations.pdf": 30,
     "Schwartz_Woodworking.pdf": 57,
-    "Weavers_Custom_Finishing.pdf": 96,
+    "Weavers_Custom_Finishing.pdf": 95,
 }
 
 SPOTS = {
@@ -51,14 +51,20 @@ SPOTS = {
     "Schwartz_Woodworking.pdf": ("ABD72", "$5,071", "FHDR6", "$49", "Adessa King", "$3,475"),
     "Weavers_Custom_Finishing.pdf": (
         "1-P Small Writing Table",
-        "$2,565",
-        "$2,822",
-        "$3,076",
-        "$2,611",
+        "$951",
+        "$1,045",
+        "$1,140",
+        "$967",
         "1-A Coffee Table",
-        "$2,179",
+        "$808",
+        "1-ASQ Coffee Table",
+        "$1,132",
         "36x48 HV ST",
-        "$3,127",
+        "$1,159",
+        "$2,341",
+        "$2,987",
+        "$270",
+        "$351",
     ),
 }
 
@@ -193,7 +199,8 @@ def test_catalog_entries_order_dates_and_passthrough():
         slug = slugify(name)
         assert entry["pdf"] == f"sheets/{slug}.pdf"
         assert entry["price_list_date"] == spec["price_list_date"]
-        assert entry["updated"] == "2026-12-16"
+        expected_updated = "2026-12-28" if name == "Weavers Custom Finishing" else "2026-12-16"
+        assert entry["updated"] == expected_updated
         assert "note" not in entry
         if name == "Schwartz Creations":
             assert spec["title"] == (
