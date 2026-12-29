@@ -219,7 +219,7 @@ def test_committed_pdf_prices_wording_dashes_and_margins():
     assert "$3,764" in hampton[0]
     assert "There is a $203 minimum charge for a customization." in body
     assert "An Ogee edge on an extension table adds $270." in body
-    assert "$978 plus a $284 upcharge, $1,262" in body
+    assert "$905 plus a $284 upcharge, $1,189" in body
     assert "$227" in body and "$454" in body and "$284" in body
     assert "9-12 in. leaves" in body
     assert "16 to 20 in." in body

@@ -59,6 +59,13 @@ _FRACTIONS = (
     ("⅓", " 1/3"),
     ("⅔", " 2/3"),
 )
+_WP_CHERRY_ONLY = {
+    "LAMESA TRESTLE",
+    "LAPORTE BENCH",
+    "LAPORTE TRESTLE",
+    "LIVE EDGE BENCH",
+    "LIVE EDGE TABLE",
+}
 _WP_SKIP_TITLES = {
     "BENCH SIZE",
     "TABLE SIZE",
@@ -163,7 +170,15 @@ def format_price_cell(value: Any) -> str:
 
 
 def _hidden_columns(ws: Worksheet) -> set[str]:
-    return {letter for letter, dim in ws.column_dimensions.items() if dim.hidden}
+    hidden: set[str] = set()
+    for letter, dim in ws.column_dimensions.items():
+        if not dim.hidden:
+            continue
+        start = dim.min or column_index_from_string(letter)
+        end = dim.max or start
+        for col in range(start, end + 1):
+            hidden.add(get_column_letter(col))
+    return hidden
 
 
 def _hidden_rows(ws: Worksheet) -> set[int]:
@@ -351,7 +366,7 @@ def load_west_point_rows(path: Path) -> tuple[list[SourceRow], dict[str, Any]]:
         if in_fabric and c not in (None, ""):
             # E and G are hidden on this sheet. The same fabric dollars sit in
             # visible H (standard), F (genuine), and M (premium).
-            fabric_cols = (("H", 8), ("F", 6), ("M", 13))
+            fabric_cols = (("H", 8), ("N", 14), ("Q", 17))
             raws = [_visible(ws, r, col, hidden_cols, hidden_rows) for _letter, col in fabric_cols]
             if all(isinstance(x, (int, float)) and x > 0 for x in raws):
                 cells = []
@@ -371,7 +386,13 @@ def load_west_point_rows(path: Path) -> tuple[list[SourceRow], dict[str, Any]]:
         if c not in (None, "") and any(p.wholesale is not None for p in prices):
             if section.upper().startswith("WOOD SPECIE"):
                 continue
-            rows.append(SourceRow(ws.title, r, section, item, str(c), prices))
+            extra = {}
+            section_u = section.upper()
+            if section_u in _WP_CHERRY_ONLY:
+                extra["price_columns"] = "O"
+            elif sum(1 for p in prices if p.wholesale is not None) == 1:
+                extra["price_columns"] = "N"
+            rows.append(SourceRow(ws.title, r, section, item, str(c), prices, extra=extra))
         for col in range(17, 40):
             raw = _visible(ws, r, col, hidden_cols, hidden_rows)
             if raw == 120 or raw == 120.0:
@@ -559,7 +580,11 @@ def load_weavers_rows(path: Path) -> tuple[list[SourceRow], list[SourceRow], dic
             for col, raw in zip((17, 18, 19), qrs):
                 letter = get_column_letter(col)
                 wholesale = wholesale_decimal(raw) if isinstance(raw, (int, float)) and raw > 0 else None
-                retail = format_price_cell(raw) if raw not in (None, "") else ""
+                if isinstance(raw, (int, float)) and raw > 0:
+                    retail = format_retail(raw)
+                else:
+                    # Missing Quick Ship chair prices stay in their species column as n/a.
+                    retail = "n/a"
                 cells.append(PriceCell("Quick Ship", f"{letter}{r}", wholesale, retail, raw))
             quick.append(
                 SourceRow(
@@ -631,24 +656,84 @@ def _consume_record(indexes: list[dict[Any, deque]], keys: list[Any], used: set[
     return None
 
 
-def _apply_retail(cells: list[Any], rec: SourceRow) -> list[Any]:
-    new_cells = list(cells)
-    slots = [i for i, cell in enumerate(new_cells) if _is_price_slot(cell)]
+_NON_PRICE_HEADERS = {
+    "item",
+    "size",
+    "self-store",
+    "self store",
+    "base",
+    "also",
+    "storage",
+}
+
+
+def _price_column_indexes(cells: list[Any], headers: list[Any] | None = None) -> list[int]:
+    if headers:
+        indexes = []
+        for i, header in enumerate(headers):
+            if i >= len(cells):
+                break
+            name = _norm_text(header).casefold()
+            if not name or name in _NON_PRICE_HEADERS:
+                continue
+            indexes.append(i)
+        if indexes:
+            return indexes
+    return [i for i, cell in enumerate(cells) if _is_price_slot(cell)]
+
+
+def _column_retails(rec: SourceRow, headers: list[Any] | None, cells: list[Any]) -> list[str]:
     values = [p.retail for p in rec.prices]
+    indexes = _price_column_indexes(cells, headers)
+    if rec.extra.get("price_columns") == "O":
+        cherry = values[1] if len(values) > 1 else (values[0] if values else "")
+        indexes = _price_column_indexes(cells, headers)
+        return [cherry] * max(len(indexes), 1)
+    if rec.extra.get("price_columns") == "N":
+        indexes = _price_column_indexes(cells, headers)
+        oak = values[0] if values else ""
+        return [oak] * max(len(indexes), 1)
+    if len(indexes) == len(values):
+        return values
     usable = [v for v in values if v]
-    if not slots:
-        return new_cells
-    if len(slots) == len(values):
-        chosen = values
-    elif len(slots) == len(usable):
-        chosen = usable
+    if len(indexes) == len(usable):
+        return usable
+    if len(indexes) == 1 and len(usable) == 1:
+        return usable
+    if len(usable) >= len(indexes):
+        return usable[: len(indexes)]
+    return values[: len(indexes)]
+
+
+def _apply_retail(
+    cells: list[Any],
+    rec: SourceRow,
+    headers: list[Any] | None = None,
+) -> list[Any]:
+    """Replace existing dollar cells only, keeping each price in its species column."""
+    new_cells = list(cells)
+    indexes = _price_column_indexes(new_cells, headers)
+    chosen = _column_retails(rec, headers, new_cells)
+    dollar_slots = [i for i in indexes if i < len(new_cells) and _is_dollar_cell(new_cells[i])]
+    if len(chosen) == len(indexes):
+        pairs = list(zip(indexes, chosen))
+    elif len(chosen) == len(dollar_slots):
+        pairs = list(zip(dollar_slots, chosen))
     else:
-        chosen = usable[: len(slots)] if len(usable) >= len(slots) else values[: len(slots)]
-    for slot, value in zip(slots, chosen):
-        if value:
-            new_cells[slot] = value
-        elif _is_dollar_cell(new_cells[slot]):
-            new_cells[slot] = ""
+        usable = [v for v in chosen if v and v != "n/a"]
+        pairs = list(zip(dollar_slots, usable))
+    for slot, value in pairs:
+        if slot >= len(new_cells):
+            continue
+        current = new_cells[slot]
+        if _is_dollar_cell(current):
+            new_cells[slot] = value if value and value != "n/a" else ""
+        elif str(current).strip() == "" and value == "n/a":
+            new_cells[slot] = "n/a"
+    if len(chosen) == len(indexes):
+        for slot, value in zip(indexes, chosen):
+            if slot < len(new_cells) and str(new_cells[slot]).strip() == "" and value == "n/a":
+                new_cells[slot] = "n/a"
     return new_cells
 
 
@@ -674,30 +759,57 @@ def _wp_chart_key(section: str) -> str:
     return _norm_key(section)
 
 
+def _wp_live_label(item: str) -> str:
+    text = _norm_text(item).upper().replace('"', " ")
+    text = text.replace("BF LF", "BUTTERFLY LEAF").replace(" BF", " BUTTERFLY")
+    if text.strip() in {"SOLID TOP", "SOLID TOP ONLY", "SOLID"}:
+        return "Solid top"
+    match = re.match(r"^(\d+)\s*-\s*(\d+)\s*(.*)$", text.strip())
+    if not match:
+        return _norm_text(item)
+    kind = match.group(3).strip()
+    kind_map = {
+        "LEAF": "leaf",
+        "LEAVES": "leaves",
+        "BUTTERFLY LEAF": "butterfly leaf",
+        "BUTTERFLY": "butterfly leaf",
+        "": "leaves",
+    }
+    return f"{match.group(1)}-{match.group(2)} in. {kind_map.get(kind, kind.lower())}".strip()
+
+
+def _wp_layout_section_key(section: str) -> str:
+    if "price chart" in section.casefold():
+        return _wp_chart_key(section)
+    return _wp_section_key(section)
+
+
+def _wp_source_section_key(section: str) -> str:
+    if "PRICE CHART" in section.upper():
+        return _wp_chart_key(section)
+    return _wp_section_key(section)
+
+
 def reprice_west_point(layout_pdf: Path, workbook: Path) -> tuple[list[ProcessedRow], MatchStats]:
     parsed, _stats = process_west_point_pdf(layout_pdf)
     source_rows, extras = load_west_point_rows(workbook)
     stats = MatchStats(WEST_POINT)
-    by_section_item_size: dict[tuple[str, str, str], deque] = defaultdict(deque)
-    by_chart_item_size: dict[tuple[str, str, str], deque] = defaultdict(deque)
+    by_section: dict[str, deque] = defaultdict(deque)
     for rec in source_rows:
-        item_key = _wp_item_key(rec.item)
-        size_key = _norm_size(rec.size)
-        if "PRICE CHART" in rec.section.upper():
-            by_chart_item_size[(_wp_chart_key(rec.section), item_key, size_key)].append(rec)
-        else:
-            by_section_item_size[(_wp_section_key(rec.section), item_key, size_key)].append(rec)
+        by_section[_wp_source_section_key(rec.section)].append(rec)
     fabric_by_size = {_norm_size(rec.size): rec for rec in extras["fabric"]}
     denver_bm = None
     for rec in source_rows:
-        if _norm_key(rec.section) == _norm_key("DENVER BENCH") and _wp_item_key(rec.item) == "solidtop" and _norm_size(rec.size) == "121/2x48":
-            denver_bm = rec.prices[1].wholesale if len(rec.prices) > 1 else None
+        if rec.row == 1505 and rec.prices:
+            denver_bm = rec.prices[0].wholesale
+            break
     section = ""
-    last_wp_match: dict[tuple[str, str, str], SourceRow] = {}
+    headers: list[Any] = []
     out: list[ProcessedRow] = []
     for row in parsed:
         if row.kind == RowKind.SECTION:
             section = str(row.cells[0])
+            headers = []
             out.append(row)
             continue
         if row.kind != RowKind.WIDE:
@@ -718,6 +830,10 @@ def reprice_west_point(layout_pdf: Path, workbook: Path) -> tuple[list[Processed
             out.append(row)
             continue
         cells = list(row.cells)
+        if cells and str(cells[0]) in {"Item", "Size"}:
+            headers = list(cells)
+            out.append(row)
+            continue
         note_blob = " ".join(str(c) for c in cells)
         if "**Note" in note_blob or note_blob.strip().startswith("**Note"):
             # The layout parser parked a Mansfield note across price columns.
@@ -744,30 +860,26 @@ def reprice_west_point(layout_pdf: Path, workbook: Path) -> tuple[list[Processed
                 stats.unmatched.append(f"fabric {cells[0]}")
                 out.append(ProcessedRow(row.kind, _clear_unmatched_prices(cells)))
                 continue
-            new_cells = _apply_retail(cells, rec)
+            new_cells = _apply_retail(cells, rec, headers)
             stats.matched_rows += 1
             stats.matched_cells += dollar_count
             _trace(stats, rec, new_cells)
             out.append(ProcessedRow(row.kind, new_cells))
             continue
-        item_key = _wp_item_key(cells[0])
         size_key = _norm_size(cells[1] if len(cells) > 1 else "")
-        if "price chart" in section.casefold():
-            match_key: tuple[str, str, str] = (_wp_chart_key(section), item_key, size_key)
-            rec = _consume(by_chart_item_size, match_key)
-        else:
-            match_key = (_wp_section_key(section), item_key, size_key)
-            rec = _consume(by_section_item_size, match_key)
-        if rec is None:
-            # The layout PDF repeats the last row of many tables. Reuse the
-            # same visible workbook cells rather than the old marked-up price.
-            rec = last_wp_match.get(match_key)
+        bucket = by_section.get(_wp_layout_section_key(section))
+        rec = None
+        if bucket:
+            candidate = bucket[0]
+            if _norm_size(candidate.size) == size_key:
+                rec = bucket.popleft()
         if rec is None:
             stats.unmatched.append(f"{section} | {cells[0]} | {cells[1] if len(cells) > 1 else ''}")
             out.append(ProcessedRow(row.kind, _clear_unmatched_prices(cells)))
             continue
-        last_wp_match[match_key] = rec
-        new_cells = _apply_retail(cells, rec)
+        new_cells = _apply_retail(cells, rec, headers)
+        if new_cells:
+            new_cells[0] = _wp_live_label(rec.item)
         stats.matched_rows += 1
         stats.matched_cells += dollar_count
         _trace(stats, rec, new_cells)
@@ -1075,6 +1187,17 @@ def _weavers_leak_row(row: ProcessedRow) -> str | None:
     return None
 
 
+def _weavers_size_text(rec: SourceRow) -> str:
+    dim = _norm_text(rec.extra.get("dim") or rec.size or "")
+    dim = dim.replace('"', " ").replace("″", " ")
+    dim = re.sub(r"(\d+(?:\.\d+)?)\s*H\b", r"\1 in. high", dim, flags=re.I)
+    dim = re.sub(r"(\d+(?:\s+\d/\d+)?)\s*wide\b", r"\1 in. wide", dim, flags=re.I)
+    dim = re.sub(r"\s+", " ", dim).strip()
+    dim = re.sub(r"\s+", " ", dim).strip()
+    dim = dim.replace("24.5H", "24.5 in. high")
+    return dim
+
+
 def _weavers_rebuilt_row(rec: SourceRow) -> ProcessedRow:
     retail_values = [p.retail for p in rec.prices if p.retail]
     if rec.item == "50-S" or rec.extra.get("special") == "50-S":
@@ -1087,10 +1210,22 @@ def _weavers_rebuilt_row(rec: SourceRow) -> ProcessedRow:
             ],
         )
     name = str(rec.extra.get("name") or "")
-    dim = _norm_text(rec.extra.get("dim") or rec.size or "")
-    dim = re.sub(r"(\d+(?:\.\d+)?)\s*H\b", r"\1 in. high", dim, flags=re.I)
-    dim = dim.replace("24.5H", "24.5 in. high")
+    dim = _weavers_size_text(rec)
     item = f"{rec.item} {name}".strip()
+    if rec.item.upper().startswith("HVMR") or str(rec.extra.get("dim") or "").strip().casefold() == "mirror":
+        item = "HVMR Mirror"
+        size_src = str(rec.extra.get("name") or rec.size)
+        dim = _weavers_size_text(
+            SourceRow(
+                rec.sheet,
+                rec.row,
+                rec.section,
+                rec.item,
+                size_src,
+                rec.prices,
+                {**rec.extra, "dim": size_src},
+            )
+        )
     if rec.item in {"59-C", "59-D"}:
         return ProcessedRow(RowKind.WIDE, [item, dim, retail_values[-1] if retail_values else ""])
     return ProcessedRow(RowKind.WIDE, [item, dim, *retail_values])
@@ -1117,8 +1252,9 @@ def reprice_weavers(layout_pdf: Path, workbook: Path) -> tuple[list[ProcessedRow
             quick_triple[_norm_key(rec.item)].append(rec)
 
     section = ""
-    section_seen: dict[str, int] = defaultdict(int)
+    headers: list[Any] = []
     in_quick = False
+    seen_hutton_bedroom = False
     used_catalog: set[int] = set()
     used_quick: set[int] = set()
     out: list[ProcessedRow] = []
@@ -1126,22 +1262,16 @@ def reprice_weavers(layout_pdf: Path, workbook: Path) -> tuple[list[ProcessedRow
     for row in parsed:
         if row.kind == RowKind.SECTION:
             section = str(row.cells[0])
-            section_seen[section] += 1
+            headers = []
+            if seen_hutton_bedroom:
+                in_quick = True
             if section == "Hutton Hills Bedroom":
+                seen_hutton_bedroom = True
                 in_quick = False
-            if section_seen[section] > 1 or (section == "Hometown Style" and section_seen[section] > 1):
-                in_quick = True
-            if section in {
-                "Hometown Style",
-                "Portland Style",
-                "Hartford Style",
-                "Master Style",
-                "Austin Style",
-                "Madison Bow Style",
-                "Greenfield Style",
-                "Tyron Style",
-            } and section_seen.get("Hutton Hills Bedroom", 0):
-                in_quick = True
+            out.append(row)
+            continue
+        if row.kind == RowKind.WIDE and row.cells and str(row.cells[0]) == "Item":
+            headers = list(row.cells)
             out.append(row)
             continue
         text = " ".join(str(c) for c in row.cells)
@@ -1190,10 +1320,7 @@ def reprice_weavers(layout_pdf: Path, workbook: Path) -> tuple[list[ProcessedRow
         item = str(cells[0])
         size = str(cells[1]) if len(cells) > 1 else ""
         rec = None
-        if in_quick or (section_seen.get("Hutton Hills Bedroom", 0) and section_seen[section] >= 1 and section in {
-            "Harvest Tables",
-            "Harvest Style",
-        } and section_seen[section] > 1):
+        if in_quick:
             if sum(1 for c in cells if _is_dollar_cell(c) or str(c).strip().casefold() == "n/a") <= 1 or "4 piece set" in item.casefold():
                 key_item = "4 piece Set" if "4 piece set" in item.casefold() else item.split(" ")[0]
                 rec = _consume_record(
@@ -1209,30 +1336,26 @@ def reprice_weavers(layout_pdf: Path, workbook: Path) -> tuple[list[ProcessedRow
                         [_norm_key(item.split(" Solid")[0].split(" Leaf")[0].split(" slat")[0])],
                         used_quick,
                     )
-        if rec is None:
+        else:
             rec = _consume_record([catalog_index], _weavers_parsed_keys(item, size), used_catalog)
-        if rec is None:
-            sku = item.split()[0] if item else ""
-            rec = _consume_record(
-                [catalog_sku_size],
-                [(_norm_key(sku), _norm_size(size))],
-                used_catalog,
-            )
+            if rec is None:
+                sku = item.split()[0] if item else ""
+                rec = _consume_record(
+                    [catalog_sku_size],
+                    [(_norm_key(sku), _norm_size(size))],
+                    used_catalog,
+                )
         if rec is None:
             stats.unmatched.append(f"{section} | {item} | {size}")
             out.append(ProcessedRow(row.kind, _clear_unmatched_prices(cells)))
             continue
         new_cells = list(cells)
-        if len(new_cells) > 1 and re.search(r"\s\d{3}$", str(new_cells[1])):
-            new_cells[1] = re.sub(r"\s\d{3}$", "", str(new_cells[1])).strip()
-        new_cells = _apply_retail(new_cells, rec)
-        # Restore a missing oak cell that leaked into the size text.
-        if rec.prices and rec.prices[0].retail and not any(_is_dollar_cell(c) for c in new_cells):
+        if rec.item.upper().startswith("HVMR"):
             new_cells = _weavers_rebuilt_row(rec).cells
-        elif rec.prices and rec.prices[0].retail:
-            slots = [i for i, c in enumerate(new_cells) if _is_price_slot(c) or str(c).strip() == ""]
-            if slots and not _is_dollar_cell(new_cells[slots[0]]) and str(new_cells[slots[0]]).strip() == "":
-                new_cells[slots[0]] = rec.prices[0].retail
+        else:
+            if len(new_cells) > 1 and re.search(r"\bin\.|\bH\b", str(new_cells[1])):
+                new_cells[1] = re.sub(r"(?:\s+\d{3})+$", "", str(new_cells[1])).strip()
+            new_cells = _apply_retail(new_cells, rec, headers)
         stats.matched_rows += 1
         stats.matched_cells += sum(1 for c in new_cells if _is_dollar_cell(c))
         _trace(stats, rec, new_cells)
