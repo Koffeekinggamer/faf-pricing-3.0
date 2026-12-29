@@ -185,7 +185,7 @@ def test_catalog_entry_sorted_in_the_w_section():
     entry = builders[index]
     assert entry["pdf"] == "sheets/West_Point_Woodworking.pdf"
     assert entry["price_list_date"] == PRICE_LIST_DATE
-    assert entry["updated"] == "2026-12-15"
+    assert entry["updated"] == "2026-12-28"
     assert "note" not in entry
     assert slugify(BUILDER) == "West_Point_Woodworking"
 
@@ -204,22 +204,23 @@ def test_committed_pdf_prices_wording_dashes_and_margins():
     assert "\u2014" not in body and "\u2013" not in body
     assert re.search(r"\$\d[\d,]*\.\d", body) is None
     assert "@" not in body
-    # Addison solid 30 x 42 finished Oak, source $1,699.
-    assert retail_whole_dollar(1699, 2.7) == 4588
-    assert "$4,588" in body
-    # Bennington 36 x 60 finished Oak, source $2,106 on source page 20.
-    assert retail_whole_dollar(2106, 2.7) == 5687
-    assert "$5,687" in body
-    # Hampton Trestle 42 x 60 finished Oak, source $2,744 (was output page 78).
-    assert retail_whole_dollar(2744, 2.7) == 7409
+    # Addison solid 30 x 42 finished Oak, true wholesale $629.
+    assert retail_whole_dollar(629, 2.7) == 1699
+    addison = [text for text in pages if "ADDISON SINGLE" in text]
+    assert addison
+    assert "Solid top 30 x 42 in. $1,699" in addison[0]
+    # Bennington 36 x 60 finished Oak, once from the true wholesale cell.
+    assert "$2,106" in body
+    # Hampton Trestle 42 x 60 finished Oak.
     hampton = [text for text in pages if "HAMPTON TRESTLE" in text]
     assert len(hampton) == 1
-    assert "$7,409" in hampton[0]
-    assert "$8,030" in hampton[0]
-    assert "$10,163" in hampton[0]
+    assert "$2,744" in hampton[0]
+    assert "$2,974" in hampton[0]
+    assert "$3,764" in hampton[0]
     assert "There is a $203 minimum charge for a customization." in body
     assert "An Ogee edge on an extension table adds $270." in body
-    assert "$2,444 plus a $767 upcharge, $3,211" in body
+    assert "$978 plus a $284 upcharge, $1,262" in body
+    assert "$227" in body and "$454" in body and "$284" in body
     assert "9-12 in. leaves" in body
     assert "16 to 20 in." in body
     assert "Finished" in body
@@ -260,7 +261,7 @@ def test_forty_eight_by_seventy_two_bases_name_both_measures():
     assert start >= 0
     window = lex[0][start : start + 280]
     assert "37 1/2 in. by 59 1/2 in." in window
-    assert "$5,905" in window and "$6,354" in window and "$7,860" in window
+    assert "$2,187" in window and "$2,353" in window and "$2,911" in window
     neighbor = lex[0].find("Solid top 42 x 72")
     assert "31 1/2 in. by 59 1/2 in." in lex[0][neighbor : neighbor + 220]
     berkley = [text for text in pages if "BERKLEY LEG TABLE" in text]

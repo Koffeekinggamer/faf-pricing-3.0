@@ -42,7 +42,19 @@ PAGE_COUNTS = {
 }
 
 SPOTS = {
-    "Hickory_Lane_Woodworking.pdf": ("Arlington Side Chair", "$1,116", "Athens Side Chair", "$1,858"),
+    "Hickory_Lane_Woodworking.pdf": (
+        "Arlington Side Chair",
+        "$406",
+        "Athens Side Chair",
+        "$621",
+        "Richfield Side Chair",
+        "$441",
+        "$498",
+        "$670",
+        "$81",
+        "$135",
+        "$108",
+    ),
     "Hobby_Hill_Woodworking.pdf": ("712SB", "$133", "SNEST", "$1,831", "Pie Safes - Finished"),
     "Pioneer_Woodworking.pdf": (
         "Millcreek Side Chair",
@@ -128,7 +140,8 @@ def test_catalog_entries_order_dates_and_multipliers():
         slug = slugify(name)
         assert entry["pdf"] == f"sheets/{slug}.pdf"
         assert entry["price_list_date"] == spec["price_list_date"]
-        assert entry["updated"] == "2026-12-16"
+        expected_updated = "2026-12-28" if name == "Hickory Lane Woodworking" else "2026-12-16"
+        assert entry["updated"] == expected_updated
         assert "note" not in entry
         assert spec["title"] == f"{name} Retail Price List"
         assert multipliers[name] == spec["multiplier"]
