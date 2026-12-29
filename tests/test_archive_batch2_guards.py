@@ -87,8 +87,10 @@ def test_markup_rounds_up_once_and_pioneer_adds_before_that_round():
     assert retail_whole_dollar(12, 2.7) == 33
     assert retail_whole_dollar(22, 2.7) == 60
     assert retail_whole_dollar(18, 2.7) == 49
-    # Pioneer Millcreek side chair oak is $78.0141 plus a $35 finish add, once.
-    assert finished_plus_add_retail(78.0141, 35) == 306
+    # Pioneer Millcreek arm chair oak is $96.767625 plus a $35 finish add.
+    # Adding first rounds to $356. Rounding each part first would total $357.
+    assert finished_plus_add_retail(96.767625, 35) == 356
+    assert retail_whole_dollar(96.767625, 2.7) + retail_whole_dollar(35, 2.7) == 357
     # Splendor is already finished. $230 x 2.7.
     assert retail_whole_dollar(230, 2.7) == 621
     # A percent is not a dollar charge.

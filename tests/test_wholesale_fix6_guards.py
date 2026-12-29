@@ -6,6 +6,7 @@ read-only store files are not on this machine.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -25,6 +26,12 @@ from scripts.wholesale_fix6_reprice import (
 
 REPO = Path(__file__).resolve().parents[1]
 STORE = DEFAULT_STORE
+
+PDF_SHA256 = {
+    "Glenmont_Furniture_Company.pdf": "0bfbcfcaf87e90c4fd0f62edf6397678adfaf7acf00d1006b729f17b26ae3e5c",
+    "Pioneer_Woodworking.pdf": "8e15e626ad44f540f965e2202d10059e4e89058ecf48eb48b898eb902a766730",
+    "Beaverdam_Outdoor.pdf": "0a8aab6931681d0c705f232ffabbf50a069b1886de367c0c2a33e3229be88e7d",
+}
 
 PAGE_COUNTS = {
     "Glenmont_Furniture_Company.pdf": 90,
@@ -55,7 +62,7 @@ SPOTS = {
         'add 6" to height',
         "$49",
         "$27",
-        "$2,992",
+        "$4,500",
     ),
     "Beaverdam_Outdoor.pdf": (
         "SU-BT10",
@@ -111,7 +118,7 @@ SPOTS = {
         "Add $122",
         "Add $108",
         "Add $3",
-        "add $405",
+        "add $324",
         "add $27",
     ),
     "Rustic_Barrel_Designs.pdf": (
@@ -180,6 +187,12 @@ def test_committed_pdfs_show_repriced_spots_and_dates():
     assert "$9,607" not in _body("Rustic_Barrel_Designs.pdf")[1]
 
 
+def test_repriced_pdf_hashes():
+    for name, expected in PDF_SHA256.items():
+        digest = hashlib.sha256((REPO / "sheets" / name).read_bytes()).hexdigest()
+        assert digest == expected, name
+
+
 def test_unchanged_addons_stay_on_the_committed_pdfs():
     _, glenmont = _body("Glenmont_Furniture_Company.pdf")
     assert "10%" in glenmont and "5%" in glenmont and "15%" in glenmont
@@ -188,7 +201,8 @@ def test_unchanged_addons_stay_on_the_committed_pdfs():
     assert "Add $135 for Distressing Tables" in rustic
     _, pioneer = _body("Pioneer_Woodworking.pdf")
     assert "For Tack on Fabric Seats Add $95" in pioneer
-    assert "With Leather add $405" in pioneer
+    assert "With Leather add $324" in pioneer
+    assert "With Leather add $405" not in pioneer
     _, country = _body("Country_Hill_Rocker_Shop.pdf")
     assert "Outdoor Finish available, add" in country and "$106" in country
 
@@ -230,6 +244,8 @@ def test_glenmont_review_fixes_keep_columns_and_option_groups():
     assert "$230" in ccs and "Self store leaves not" in ccs
     sl = text.split("SL48844", 1)[1][:240]
     assert "$135" in sl and "$392" in sl
+    hm = _line_with(lines, "HM1515")
+    assert "$4,500" in hm and "$2,992" not in hm
 
 
 def test_hobby_hill_cheval_and_coffeenook_species_order():
@@ -252,6 +268,8 @@ def test_pioneer_repeated_names_and_split_barstool_label():
     assert any(line.strip().startswith('30" Solid Barstools') and "Swivel" not in line for line in lines)
     assert any('24" or 30" Swivel round tops' in line for line in lines)
     assert not any('30" Solid Barstools 24"' in line for line in lines)
+    assert "With Leather add $324" in "\n".join(lines)
+    assert "$356" in _line_with(lines, "Millcreek Arm Chair")
 
 
 @pytest.mark.skipif(not STORE.is_dir(), reason="wholesale workbooks are not on this machine")
@@ -310,6 +328,8 @@ def test_workbook_match_counts_and_expected_rows():
         if name == "Glenmont Furniture Company":
             assert "CR2399" in blob and "$2,757" in blob and "$405" in blob
             assert "$1,500" in blob and "$230" in blob
+            hm = next(line for line in blob.splitlines() if line.startswith("HM1515"))
+            assert "$4,500" in hm and "$2,992" not in hm
         if name == "Beaverdam Outdoor":
             assert "$4,015" in blob and "$4,415" in blob
         if name == "Hobby Hill Woodworking":
@@ -318,5 +338,7 @@ def test_workbook_match_counts_and_expected_rows():
         if name == "Pioneer Woodworking":
             assert "$306" in blob and "$323" in blob and "$384" in blob
             assert "High Arrow arm desk chair w/ gas lift" in blob and "$719" in blob
+            assert "With Leather add $324" in blob
+            assert "Millcreek Arm Chair" in blob and "$356" in blob
         if name == "Rustic Barrel Designs":
             assert "$3,558" in blob and "$3,488" in blob and "$4,162" in blob

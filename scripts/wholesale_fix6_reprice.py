@@ -203,6 +203,16 @@ class VisibleBook:
             return None
         return ws.cell(row, col).value
 
+    def allowed_hidden_cell(self, ws, row: int, col: int) -> Any:
+        """Read one explicitly allowed hidden cell. All other hidden cells stay unread."""
+        allowed = {
+            ("Bedroom", 391, 14),  # Glenmont HM1515 third price, N391
+            ("Page 2", 13, 11),  # Pioneer Splendor leather add, K13
+        }
+        if (ws.title, row, col) not in allowed:
+            raise ValueError(f"hidden cell {ws.title}!{get_column_letter(col)}{row} is not allowed")
+        return ws.cell(row, col).value
+
     def number(self, ws, row: int, col: int) -> Decimal | None:
         return clean_decimal(self.cell(ws, row, col))
 
@@ -335,6 +345,9 @@ def _glenmont_records(book: VisibleBook) -> list[dict[str, Any]]:
         desc = book.text(ws, row, 3)
         size = book.text(ws, row, 5)
         prices = [book.cell(ws, row, col) for col in range(6, 11)]
+        # H391 is a stale already-marked figure. The third price is hidden N391.
+        if sku == "HM1515" and row == 391:
+            prices[2] = book.allowed_hidden_cell(ws, 391, 14)
         if sku or any(clean_decimal(p) is not None for p in prices):
             add("Bedroom", row, sku, desc, size, prices, "bedroom")
 
@@ -1194,6 +1207,14 @@ def _pioneer_items(book: VisibleBook) -> dict[str, list[dict[str, Any]]]:
     return items
 
 
+def _pioneer_leather_add(book: VisibleBook) -> Decimal:
+    raw = book.allowed_hidden_cell(book.sheet("Page 2"), 13, 11)
+    match = re.search(r"\$\s*(\d+(?:\.\d+)?)", str(raw or ""))
+    if not match:
+        raise ValueError("Pioneer Page 2 K13 leather add is missing")
+    return Decimal(match.group(1))
+
+
 def _take_pioneer_item(items: dict[str, list[dict[str, Any]]], key: str) -> dict[str, Any] | None:
     bucket = items.get(key)
     if bucket:
@@ -1241,7 +1262,7 @@ def _reprice_pioneer(rows: list[ProcessedRow], book: VisibleBook) -> tuple[list[
         "leather seats": Decimal(45),
         "rockers": Decimal(40),
         "deep scoop": Decimal(1),
-        "leather add": Decimal(150),
+        "leather add": _pioneer_leather_add(book),
         "wheat or acorn": Decimal(10),
     }
     out = []
@@ -1267,7 +1288,7 @@ def _reprice_pioneer(rows: list[ProcessedRow], book: VisibleBook) -> tuple[list[
                 report.matched += 1
                 report.total += 1
             elif "Leather add" in blob and "$" in blob:
-                new = re.sub(r"\$\s*[\d,]+", format_retail(Decimal(150)), blob, count=1)
+                new = re.sub(r"\$\s*[\d,]+", format_retail(addons["leather add"]), blob, count=1)
                 report.matched += 1
                 report.total += 1
             elif "wheat or acorn" in blob.casefold() and "$" in blob:
