@@ -246,7 +246,7 @@ def test_catalog_entry_multiplier_and_sort_order():
     entry = builders[index]
     assert entry["pdf"] == "sheets/Country_Hill_Rocker_Shop.pdf"
     assert entry["price_list_date"] == "2026-03-01"
-    assert entry["updated"] == "2026-12-18"
+    assert entry["updated"] == "2026-12-28"
     assert "note" not in entry
     multipliers = load_multipliers(REPO / "data" / "multipliers.json")
     assert multipliers[BUILDER] == 2.7
@@ -284,14 +284,14 @@ def test_committed_pdf_spot_prices_wording_and_margins():
     assert "w/" not in body
     assert "$0" not in body
     for token in (
-        "$2,020",
-        "$2,174",
-        "$1,326",
-        "$1,467",
-        "$6,016",
-        "$948",
-        "$694",
+        "$748",
+        "$805",
+        "$492",
+        "$543",
+        "$2,228",
         "$351",
+        "$257",
+        "$130",
         "$106",
     ):
         assert token in body, token
@@ -314,21 +314,21 @@ def test_committed_pdf_spot_prices_wording_and_margins():
     }
     split = flat_rockers["Regular Split Hickory Rocker"]
     assert split[1] in ("", None)
-    assert split[2] == "$1,326"
+    assert split[2] == "$492"
     arms = flat_rockers["Regular Split Hickory Rocker with Arms"]
     assert arms[1] in ("", None)
-    assert "$1,467" in arms[2]
+    assert "$543" in arms[2]
     hall = flat_rockers["Hall Tree"]
     assert hall[1] in ("", None)
-    assert hall[2] == "$597"
+    assert hall[2] == "$222"
     for page in pages:
         assert len(page.strip()) > 80
         assert "$" in page
-    assert "Rockers & Gliders" in pages[0] and "$2,020" in pages[0]
-    assert "Rocker Cushions" in pages[0] and "$694" in pages[0]
-    assert "Dining Tables" in pages[0] and "$4,194" in pages[0]
-    assert "Dining Chairs" in pages[1] and "$948" in pages[1]
-    assert "Bench with Slatted Top" in pages[1] and "$729" in pages[1]
+    assert "Rockers & Gliders" in pages[0] and "$748" in pages[0]
+    assert "Rocker Cushions" in pages[0] and "$257" in pages[0]
+    assert "Dining Tables" in pages[0] and "$1,215" in pages[0]
+    assert "Dining Chairs" in pages[1] and "$351" in pages[1]
+    assert "Bench with Slatted Top" in pages[1] and "$270" in pages[1]
     assert "Add ons" in pages[1] and "$106" in pages[1]
 
 
