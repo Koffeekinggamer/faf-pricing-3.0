@@ -220,6 +220,18 @@ def _norm(text: str) -> str:
     return " ".join(text.split())
 
 
+def _hobby_norm(text: str) -> str:
+    """Normalize Hobby Hill text, keeping 1/4 distinct from a bare species token."""
+    text = (
+        str(text or "")
+        .replace("¼", "1/4")
+        .replace("½", "1/2")
+        .replace("¾", "3/4")
+        .replace("⅛", "1/8")
+    )
+    return _norm(text)
+
+
 def _sku_of(text: str) -> str:
     raw = str(text or "").strip()
     if not raw:
@@ -444,6 +456,38 @@ def _take_record(records: list[dict[str, Any]], sku: str, blob: str) -> dict[str
     return best
 
 
+def _glenmont_price_slots(cells: list[str]) -> list[int]:
+    slots = []
+    for i, cell in enumerate(cells):
+        if i == 0:
+            continue
+        text = str(cell or "").strip()
+        if not text:
+            continue
+        if text.startswith("$") or "$3,$" in text or text.casefold() in {"n/a", "na", "standard", "no charge"}:
+            slots.append(i)
+    if slots:
+        return slots
+    start = 2 if len(cells) > 2 else 1
+    return list(range(start, len(cells)))
+
+
+def _take_table_option(records: list[dict[str, Any]], blob: str, last_table_row: int) -> dict[str, Any] | None:
+    table_rows = sorted(record["row"] for record in records if record["kind"] == "table")
+    next_table = next((row for row in table_rows if row > last_table_row), 10**9)
+    blob_n = _norm(blob)
+    for record in records:
+        if record["kind"] != "table-option" or record["used"]:
+            continue
+        if not (last_table_row < record["row"] < next_table):
+            continue
+        desc_n = _norm(record["desc"])
+        if desc_n and desc_n in blob_n:
+            record["used"] = True
+            return record
+    return None
+
+
 def _chair_header() -> list[str]:
     return [
         "Item",
@@ -467,11 +511,7 @@ def _repair_glenmont(rows: list[ProcessedRow], records: list[dict[str, Any]]) ->
         row = rows[i]
         blob = " ".join(str(c) for c in row.cells)
         if row.kind == RowKind.PROSE and blob.startswith("BL2111"):
-            rec = next(r for r in records if r["sku"] == "BL2111")
-            prices = [_render_price_value(v) or "" for v in rec["prices"]]
-            # The Belmont header follows this prose row. Insert the priced row after it.
-            out.append(row.__class__(RowKind.PROSE, ["Belmont Desk with Shelves"]))
-            # Keep scanning; the actual wide row is inserted when we see BL2110's header.
+            # The priced Belmont row is inserted with the BL2110 table. Drop the bare source line.
             i += 1
             continue
         if row.kind == RowKind.WIDE and row.cells and str(row.cells[0]).startswith("BL2110"):
@@ -509,16 +549,26 @@ def _repair_glenmont(rows: list[ProcessedRow], records: list[dict[str, Any]]) ->
                 sku = _sku_of(first)
                 if sku not in _CHAIR_REPAIR:
                     break
-                rec = next(
-                    (
-                        r
-                        for r in records
-                        if r["sheet"] == "Chairs" and r["sku"] == sku and not r["used"]
-                    ),
-                    None,
-                )
-                if rec is None:
+                live_desc = _norm(first)
+                candidates = [
+                    r
+                    for r in records
+                    if r["sheet"] == "Chairs" and r["sku"] == sku and not r.get("repaired")
+                ]
+                rec = None
+                best = -1
+                for cand in candidates:
+                    desc_n = _norm(cand["desc"])
+                    score = 0
+                    if desc_n and desc_n in live_desc:
+                        score += 40 + len(desc_n)
+                    score += sum(2 for tok in desc_n.split() if len(tok) > 2 and tok in live_desc)
+                    if score > best:
+                        best = score
+                        rec = cand
+                if rec is None or best < 8:
                     raise ValueError(f"Glenmont chair repair unmatched: {first}")
+                rec["repaired"] = True
                 chairs.append(ProcessedRow(RowKind.WIDE, [f"{sku} {rec['desc']}", "", "", "", "", "", "", "", "", "", ""]))
                 i += 1
             out.append(ProcessedRow(RowKind.SECTION, ["Dining Chairs"]))
@@ -553,6 +603,7 @@ def _reprice_glenmont(rows: list[ProcessedRow], book: VisibleBook) -> tuple[list
     in_case = False
     in_chair = False
     in_dimensions = False
+    last_table_row = 0
     for row in rows:
         cells = [str(c) if c is not None else "" for c in row.cells]
         blob = " ".join(cells)
@@ -648,46 +699,40 @@ def _reprice_glenmont(rows: list[ProcessedRow], book: VisibleBook) -> tuple[list
                 if shown is None:
                     continue
                 rendered.append(shown)
-            # Keep non-price leading cells; replace trailing price cells.
-            lead = 1
-            if len(cells) > 1 and not _price_indexes([cells[1]]) and cells[1] not in {"",}:
-                # size / description column
-                if not _MONEY_RE.search(cells[1]) and cells[1].casefold() not in {"n/a", "standard"}:
-                    lead = 2 if len(cells) > 2 else 1
-            # Prefer existing width.
-            price_slots = [i for i in range(len(cells)) if i >= lead]
-            if not price_slots:
-                price_slots = list(range(1, len(cells)))
-            new_cells = cells[: lead]
-            # If the live row has a size column that is actually a price, start earlier.
-            if lead == 2 and priced and priced[0] == 1:
-                new_cells = cells[:1]
-                lead = 1
-            values = [v for v in rendered if v != "" or True]
-            # Align to live price count when possible.
-            live_price_count = len(priced) if priced else len(values)
-            use = values[: max(live_price_count, len(values))]
-            if live_price_count and len(values) >= live_price_count:
-                use = values[:live_price_count]
-            new_cells.extend(use)
-            # Pad to original width if needed.
-            while len(new_cells) < len(cells):
-                new_cells.append("")
+            # Replace each price in the cell it already occupies. Empty or numeric
+            # Size cells, leaf counts, and n/a stay in place.
+            slots = _glenmont_price_slots(cells)
+            values = [v for v in rendered if v != ""]
+            new_cells = list(cells)
+            use = []
+            for offset, idx in enumerate(slots):
+                shown = values[offset] if offset < len(values) else ""
+                new_cells[idx] = shown
+                use.append(shown)
             report.matched += sum(1 for v in use if v and (v.startswith("$") or v.endswith("%")))
             report.total += sum(1 for v in use if v and (str(v).startswith("$") or str(v).endswith("%") or v in {"n/a", "Standard"}))
-            if not any(str(v).startswith("$") for v in use) and priced:
+            if not any(str(v).startswith("$") for v in use) and (priced or slots):
                 report.unmatched.append(blob[:80])
-            out.append(ProcessedRow(row.kind, new_cells[: max(len(cells), len(new_cells))]))
+            out.append(ProcessedRow(row.kind, new_cells))
+            if rec["kind"] == "table":
+                last_table_row = rec["row"]
             continue
 
         if row.kind == RowKind.PROSE and (prose_money or sku or any(k in blob for k in ("Add ", "add "))):
-            rec = _take_record(records, sku, blob) if sku or prose_money else None
+            rec = _take_record(records, sku, blob) if sku else None
             if rec is None and prose_money and sku:
                 rec = _take_record(records, sku, blob)
-            elif rec is None and prose_money and not sku:
-                # Option lines without a SKU match only table/credenza option records.
-                option_records = [record for record in records if record["kind"] in {"table-option", "credenza"} and not record["sku"]]
-                rec = _take_record(option_records, "", blob)
+            elif rec is None and not sku and (
+                prose_money or "Add " in blob or _PERCENT_RE.search(blob)
+            ):
+                rec = _take_table_option(records, blob, last_table_row)
+                if rec is None and prose_money:
+                    option_records = [
+                        record
+                        for record in records
+                        if record["kind"] == "credenza" and not record["sku"]
+                    ]
+                    rec = _take_record(option_records, "", blob)
             if rec is not None:
                 rendered = [_render_price_value(v) for v in rec["prices"]]
                 rendered = [v for v in rendered if v]
@@ -698,10 +743,13 @@ def _reprice_glenmont(rows: list[ProcessedRow], book: VisibleBook) -> tuple[list
                     label = re.sub(r"\$[\d,$]+", "", blob)
                     label = re.sub(r"\s+", " ", label).strip()
                 if rendered:
+                    # Keep the live wording and any trailing note. Replace only the amount.
                     if rendered[0].endswith("%"):
-                        text = f"{label} Add {rendered[0]}"
+                        text = _PERCENT_RE.sub(rendered[0], blob, count=1)
+                    elif _MONEY_RE.search(blob) or "$3,$" in blob:
+                        text = re.sub(r"\$\s*[\d,$]+", rendered[0], blob, count=1)
                     else:
-                        text = f"{label} {rendered[0]}"
+                        text = f"{blob} {rendered[0]}".strip()
                     report.matched += 1
                     report.total += 1
                     out.append(ProcessedRow(RowKind.PROSE, [text]))
@@ -893,7 +941,7 @@ def _hobby_records(book: VisibleBook) -> list[dict[str, Any]]:
             desc_parts = [book.text(ws, row, col) for col in range(2, 5)]
             desc = " ".join(p for p in desc_parts if p)
             prices: list[Any] = []
-            if sheet_name == "Price List B" and 110 <= row <= 115:
+            if sheet_name == "Price List B" and 110 <= row <= 116:
                 prices = [book.cell(ws, row, 5), book.cell(ws, row, 6)]
             elif sheet_name == "Price List B" and 137 <= row <= 139:
                 prices = [book.cell(ws, row, 5)]
@@ -953,35 +1001,58 @@ def _reprice_hobby(rows: list[ProcessedRow], book: VisibleBook) -> tuple[list[Pr
         if row.kind == RowKind.WIDE and cells and not _is_header_row(cells) and any(c.startswith("$") for c in cells):
             sku = cells[0].strip().upper()
             desc = cells[1] if len(cells) > 1 else ""
-            blob_n = _norm(f"{sku} {desc}")
+            blob_n = _hobby_norm(f"{sku} {desc}")
+            desc_n_live = _hobby_norm(desc)
             rec = None
-            best = -1
+            # Repeated SKUs are consumed in workbook order once the species matches.
             for cand in records:
                 if cand["used"]:
                     continue
-                score = 0
                 cand_sku = cand["sku"]
                 cand_code = cand_sku.split()[0].split("(")[0].strip().upper()
-                live_is_code = bool(re.fullmatch(r"[A-Z0-9][A-Z0-9\-]{1,16}", sku or ""))
-                cand_is_code = bool(re.fullmatch(r"[A-Z0-9][A-Z0-9\-]{1,16}", cand_code or ""))
-                if sku and (cand_sku == sku or cand_code == sku or cand_sku.startswith(sku + " ") or cand_sku.startswith(sku + "(")):
-                    score += 40
-                elif live_is_code and cand_is_code and cand_code != sku:
+                sku_ok = bool(
+                    sku
+                    and (
+                        cand_sku == sku
+                        or cand_code == sku
+                        or cand_sku.startswith(sku + " ")
+                        or cand_sku.startswith(sku + "(")
+                    )
+                )
+                if not sku_ok:
                     continue
-                elif not sku and cand_sku and _norm(cand_sku) and _norm(cand_sku) in blob_n:
-                    score += 30
-                elif sku and not live_is_code:
-                    score += 0
-                desc_n = _norm(cand["desc"])
-                if desc_n and desc_n in blob_n:
-                    score += 20
-                else:
-                    score += sum(2 for tok in desc_n.split() if len(tok) > 2 and tok in blob_n)
-                if score > best:
-                    best = score
+                cand_desc = _hobby_norm(cand["desc"])
+                if cand_desc and (cand_desc == desc_n_live or cand_desc in blob_n):
                     rec = cand
-            if best < 8:
-                rec = None
+                    break
+            if rec is None:
+                best = -1
+                for cand in records:
+                    if cand["used"]:
+                        continue
+                    score = 0
+                    cand_sku = cand["sku"]
+                    cand_code = cand_sku.split()[0].split("(")[0].strip().upper()
+                    live_is_code = bool(re.fullmatch(r"[A-Z0-9][A-Z0-9\-]{1,16}", sku or ""))
+                    cand_is_code = bool(re.fullmatch(r"[A-Z0-9][A-Z0-9\-]{1,16}", cand_code or ""))
+                    if sku and (cand_sku == sku or cand_code == sku or cand_sku.startswith(sku + " ") or cand_sku.startswith(sku + "(")):
+                        score += 40
+                    elif live_is_code and cand_is_code and cand_code != sku:
+                        continue
+                    elif not sku and cand_sku and _hobby_norm(cand_sku) and _hobby_norm(cand_sku) in blob_n:
+                        score += 30
+                    elif sku and not live_is_code:
+                        score += 0
+                    desc_n = _hobby_norm(cand["desc"])
+                    if desc_n and desc_n in blob_n:
+                        score += 20
+                    else:
+                        score += sum(2 for tok in desc_n.split() if len(tok) > 2 and tok in blob_n)
+                    if score > best:
+                        best = score
+                        rec = cand
+                if best < 8:
+                    rec = None
             priced = [c for c in cells if c.startswith("$")]
             report.total += 1 if priced else 0
             if rec is None:
@@ -1041,20 +1112,23 @@ def _reprice_hobby(rows: list[ProcessedRow], book: VisibleBook) -> tuple[list[Pr
 # Pioneer
 # ---------------------------------------------------------------------------
 
-def _pioneer_items(book: VisibleBook) -> dict[str, dict[str, Any]]:
-    items: dict[str, dict[str, Any]] = {}
+def _pioneer_items(book: VisibleBook) -> dict[str, list[dict[str, Any]]]:
+    items: dict[str, list[dict[str, Any]]] = {}
 
     def add(name: str, woods: list[Decimal | None], finish: Decimal | None, seats: list[Decimal | None], finished: bool) -> None:
         # Page 4 stores this one name without the space used on the live row.
         name = name.replace("HighArrow", "High Arrow")
         key = _norm(name)
-        items[key] = {
-            "name": name,
-            "woods": woods,
-            "finish": finish,
-            "seats": seats,
-            "finished": finished,
-        }
+        items.setdefault(key, []).append(
+            {
+                "name": name,
+                "woods": woods,
+                "finish": finish,
+                "seats": seats,
+                "finished": finished,
+                "used": False,
+            }
+        )
 
     # Pages 1, 2, 4, 5: woods D:H, finish I. Page 2 Splendor 11-12 already finished.
     for page, wood_cols, finish_col in (
@@ -1073,6 +1147,9 @@ def _pioneer_items(book: VisibleBook) -> dict[str, dict[str, Any]]:
                 or name.upper().endswith(" STYLE")
                 or name.upper() in {"OAK", "SPLENDOR STYLE"}
             ):
+                continue
+            # EWC rows are added below with their own wood columns and finish.
+            if page == "Page 1" and 35 <= row <= 39:
                 continue
             woods = [book.number(ws, row, col) for col in wood_cols]
             if not any(v is not None for v in woods):
@@ -1115,6 +1192,27 @@ def _pioneer_items(book: VisibleBook) -> dict[str, dict[str, Any]]:
         woods = [book.number(ws, row, col) for col in range(4, 13)]
         add(name, woods, Decimal(30), [], False)
     return items
+
+
+def _take_pioneer_item(items: dict[str, list[dict[str, Any]]], key: str) -> dict[str, Any] | None:
+    bucket = items.get(key)
+    if bucket:
+        for item in bucket:
+            if not item["used"]:
+                item["used"] = True
+                return item
+    # Live rows sometimes glue the next section title onto the item name.
+    best_key = ""
+    for cand in items:
+        if cand and (key.startswith(cand) or cand.startswith(key)) and len(cand) > len(best_key):
+            best_key = cand
+    if not best_key:
+        return None
+    for item in items[best_key]:
+        if not item["used"]:
+            item["used"] = True
+            return item
+    return None
 
 
 def _pioneer_retail_woods(item: dict[str, Any]) -> list[str]:
@@ -1182,21 +1280,15 @@ def _reprice_pioneer(rows: list[ProcessedRow], book: VisibleBook) -> tuple[list[
             out.append(row)
             continue
         raw_name = cells[0]
+        if _norm(raw_name).startswith("30 solid barstools"):
+            raw_name = '30" Solid Barstools'
+            cells[0] = raw_name
         key = _norm(raw_name)
         if key == "round tops":
             key = _norm('24" or 30" Swivel round tops')
             raw_name = '24" or 30" Swivel round tops'
             cells[0] = raw_name
-        item = items.get(key)
-        if item is None:
-            # Live rows sometimes glue the next section title onto the item name.
-            best = None
-            best_len = 0
-            for cand, value in items.items():
-                if cand and (key.startswith(cand) or cand.startswith(key)) and len(cand) > best_len:
-                    best = value
-                    best_len = len(cand)
-            item = best
+        item = _take_pioneer_item(items, key)
         priced = [c for c in cells[1:] if c.startswith("$") or c == ""]
         report.total += sum(1 for c in cells[1:] if c.startswith("$"))
         if item is None:
@@ -1204,14 +1296,19 @@ def _reprice_pioneer(rows: list[ProcessedRow], book: VisibleBook) -> tuple[list[
             cells = [cells[0]] + [""] * (len(cells) - 1)
             out.append(ProcessedRow(row.kind, cells))
             continue
-        live.add(_norm(item["name"]))
+        live.add(id(item))
         prices = _pioneer_retail_woods(item)
         # Keep live width; fill trailing blanks that were missing.
         new_cells = [cells[0], *prices]
         report.matched += sum(1 for c in prices if c.startswith("$"))
         report.total += max(0, sum(1 for c in prices if c.startswith("$")) - sum(1 for c in cells[1:] if c.startswith("$")))
         out.append(ProcessedRow(row.kind, new_cells))
-    report.absent_skus = sorted(items[k]["name"] for k in items if k not in live)
+    report.absent_skus = sorted(
+        item["name"]
+        for bucket in items.values()
+        for item in bucket
+        if id(item) not in live
+    )
     return out, report
 
 

@@ -193,6 +193,104 @@ def test_unchanged_addons_stay_on_the_committed_pdfs():
     assert "Outdoor Finish available, add" in country and "$106" in country
 
 
+def _pdf_lines(filename: str) -> list[str]:
+    _, body = _body(filename)
+    return body.splitlines()
+
+
+def _line_with(lines: list[str], *needles: str) -> str:
+    for line in lines:
+        if all(needle in line for needle in needles):
+            return line
+    raise AssertionError(f"no line containing {needles}")
+
+
+def test_glenmont_review_fixes_keep_columns_and_option_groups():
+    lines = _pdf_lines("Glenmont_Furniture_Company.pdf")
+    body = "\n".join(lines)
+    assert "Belmont Desk with Shelves" in body
+    assert not any(line.strip() == "Belmont Desk with Shelves" for line in lines)
+    vm = _line_with(lines, "VM212S")
+    assert "76" in vm and "$529" in vm and "n/a" in vm
+    louisa = _line_with(lines, "CH7568", "Louisa")
+    assert "$748" in louisa and "Arden" not in louisa
+    assert "$429" in _line_with(lines, "CH7550")
+    # Option amounts follow the table group above them.
+    text = body
+    assert text.index("PRD48724") < text.index("PRD48724") + 400
+    prd = text.split("PRD48724", 1)[1][:240]
+    assert "$405" in prd
+    prs = text.split("PRS42542", 1)[1][:280]
+    assert "$203" in prs and "$365" in prs and "Self store leaves not" in prs
+    chd = text.split("CHD48724", 1)[1][:200]
+    assert "$297" in chd
+    bpd = text.split("BPD48724", 1)[1][:200]
+    assert "$203" in bpd
+    ccs = text.split("CCS42542", 1)[1][:240]
+    assert "$230" in ccs and "Self store leaves not" in ccs
+    sl = text.split("SL48844", 1)[1][:240]
+    assert "$135" in sl and "$392" in sl
+
+
+def test_hobby_hill_cheval_and_coffeenook_species_order():
+    lines = _pdf_lines("Hobby_Hill_Woodworking.pdf")
+    cheval = _line_with(lines, "MOCM", "Elm, Brown Maple")
+    assert "$735" in cheval and "$780" in cheval
+    assert "$2,226" in _line_with(lines, "COFFEENOOK", "R. 1/4wo")
+    plain = next(line for line in lines if "COFFEENOOK" in line and "1/4wo" in line and "R. 1/4wo" not in line)
+    assert "$3,332" in plain
+    hickory = next(line for line in lines if "COFFEENOOK" in line and line.split()[1:2] == ["Hickory"])
+    assert "$2,226" in hickory
+
+
+def test_pioneer_repeated_names_and_split_barstool_label():
+    lines = _pdf_lines("Pioneer_Woodworking.pdf")
+    arrow_side = [line for line in lines if "Arrow swivel bar side" in line]
+    spindle_bar = [line for line in lines if "Spindle side barchair" in line]
+    assert len(arrow_side) >= 2 and "$411" in arrow_side[0] and "$405" in arrow_side[1]
+    assert len(spindle_bar) >= 2 and "$395" in spindle_bar[0] and "$388" in spindle_bar[1]
+    assert any(line.strip().startswith('30" Solid Barstools') and "Swivel" not in line for line in lines)
+    assert any('24" or 30" Swivel round tops' in line for line in lines)
+    assert not any('30" Solid Barstools 24"' in line for line in lines)
+
+
+@pytest.mark.skipif(not STORE.is_dir(), reason="wholesale workbooks are not on this machine")
+def test_glenmont_price_cells_keep_live_column_positions():
+    rows, report = reprice_builder("Glenmont Furniture Company", STORE)
+    assert report.unmatched == []
+    by_sku = {}
+    for row in rows:
+        if not row.cells:
+            continue
+        key = str(row.cells[0])
+        by_sku.setdefault(key, row.cells)
+    wg = next(cells for key, cells in by_sku.items() if key.startswith("WG5317"))
+    assert wg[1] == ""
+    assert wg[2] == "$1,085"
+    vm = next(cells for key, cells in by_sku.items() if key.startswith("VM212S"))
+    assert vm[1] == "76"
+    assert vm[2] == "$529"
+    assert "n/a" in vm
+    table = next(cells for row in rows if row.cells and str(row.cells[0]) == "SL48844" for cells in [row.cells])
+    assert table[-1] == "4"
+    assert table[2].startswith("$")
+    louisa = next(cells for key, cells in by_sku.items() if "Louisa Side Chair w/ Spring Seat" in key)
+    assert louisa[1] == ""
+    assert louisa[2] == "$748"
+    chairs = [
+        row.cells
+        for row in rows
+        if row.cells and str(row.cells[0]).split()[0] in {
+            "CH7550", "CH7551", "CH7566", "CH7568", "CH7558", "CH7559",
+        }
+        and len(row.cells) > 2
+        and row.cells[1] == ""
+        and str(row.cells[2]).startswith("$")
+    ]
+    assert chairs
+    assert all(cells[1] == "" and str(cells[2]).startswith("$") for cells in chairs)
+
+
 @pytest.mark.skipif(not STORE.is_dir(), reason="wholesale workbooks are not on this machine")
 def test_workbook_match_counts_and_expected_rows():
     expected_min = {
