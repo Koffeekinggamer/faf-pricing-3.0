@@ -43,19 +43,19 @@ PAGE_COUNTS = {
 
 SPOTS = {
     "Hickory_Lane_Woodworking.pdf": ("Arlington Side Chair", "$1,116", "Athens Side Chair", "$1,858"),
-    "Hobby_Hill_Woodworking.pdf": ("712SB", "$133", "SNEST", "$1,831", "Pie Safes - Finished"),
+    "Hobby_Hill_Woodworking.pdf": ("712SB", "$49", "SNEST", "$678", "Pie Safes - Finished"),
     "Pioneer_Woodworking.pdf": (
         "Millcreek Side Chair",
-        "$840",
+        "$306",
         "Splendor side with fabric",
-        "$1,710",
+        "$621",
         "Post Mission side",
-        "$1,332",
+        "$484",
         "Two Slat swivel bar side",
-        "$1,056",
+        "$384",
     ),
     "Gable_Valley.pdf": ("Cuyahoga", "$2,254", "Brush Creek", "$1,404", "Heartland", "$2,484"),
-    "Glenmont_Furniture_Company.pdf": ("CR2399", "$7,444", "$1,094", "$1,677", "#2"),
+    "Glenmont_Furniture_Company.pdf": ("CR2399", "$2,757", "$405", "$621", "#2"),
 }
 
 _FORBIDDEN = re.compile(
@@ -76,25 +76,23 @@ _CENTS = re.compile(r"\$\d[\d,]*\.\d")
 def test_markup_rounds_up_once_and_pioneer_adds_before_that_round():
     # Hickory Arlington side chair, oak, source page 2, $413.
     assert retail_whole_dollar(413, 2.7) == 1116
-    # Hobby 712SB finished oak, $49.
-    assert retail_whole_dollar(49, 2.7) == 133
-    # Glenmont CR2399 red oak $2,757, series adds $405 and $621.
-    assert retail_whole_dollar(2757, 2.7) == 7444
-    assert retail_whole_dollar(405, 2.7) == 1094
-    assert retail_whole_dollar(621, 2.7) == 1677
+    # Hobby 712SB finished oak, $17.85.
+    assert retail_whole_dollar(17.85, 2.7) == 49
+    # Glenmont CR2399 red oak $1,021.0095, series adds $150 and $230.
+    assert retail_whole_dollar(1021.0095, 2.7) == 2757
+    assert retail_whole_dollar(150, 2.7) == 405
+    assert retail_whole_dollar(230, 2.7) == 621
     # Chair finish dollars and drawer options.
     assert retail_whole_dollar(16, 2.7) == 44
     assert retail_whole_dollar(12, 2.7) == 33
     assert retail_whole_dollar(22, 2.7) == 60
     assert retail_whole_dollar(18, 2.7) == 49
-    # Pioneer Millcreek side chair oak is $215 plus a $96 finish add, once.
-    assert finished_plus_add_retail(215, 96) == 840
-    assert retail_whole_dollar(215, 2.7) + retail_whole_dollar(96, 2.7) == 841
-    # Post Mission side $397 + $96, and Two Slat oak $308 + $83.
-    assert finished_plus_add_retail(397, 96) == 1332
-    assert finished_plus_add_retail(308, 83) == 1056
-    # Splendor is already finished. $633 x 2.7.
-    assert retail_whole_dollar(633, 2.7) == 1710
+    # Pioneer Millcreek arm chair oak is $96.767625 plus a $35 finish add.
+    # Adding first rounds to $356. Rounding each part first would total $357.
+    assert finished_plus_add_retail(96.767625, 35) == 356
+    assert retail_whole_dollar(96.767625, 2.7) + retail_whole_dollar(35, 2.7) == 357
+    # Splendor is already finished. $230 x 2.7.
+    assert retail_whole_dollar(230, 2.7) == 621
     # A percent is not a dollar charge.
     assert "10%" in polish("Brown Maple 10%")
 
@@ -128,7 +126,10 @@ def test_catalog_entries_order_dates_and_multipliers():
         slug = slugify(name)
         assert entry["pdf"] == f"sheets/{slug}.pdf"
         assert entry["price_list_date"] == spec["price_list_date"]
-        assert entry["updated"] == "2026-12-16"
+        if name in {"Glenmont Furniture Company", "Hobby Hill Woodworking", "Pioneer Woodworking"}:
+            assert entry["updated"] == "2026-12-28"
+        else:
+            assert entry["updated"] == "2026-12-16"
         assert "note" not in entry
         assert spec["title"] == f"{name} Retail Price List"
         assert multipliers[name] == spec["multiplier"]

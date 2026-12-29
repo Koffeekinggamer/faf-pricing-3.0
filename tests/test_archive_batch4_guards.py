@@ -65,22 +65,22 @@ SPOTS = {
     ),
     "Beaverdam_Outdoor.pdf": (
         "CT-RC",
-        "$1,631",
+        "$681",
         "MA-A",
-        "$1,361",
+        "$567",
         "PT-RE6",
-        "$5,249",
+        "$2,187",
         "Standard",
         "Woodgrain",
     ),
     "Rustic_Barrel_Designs.pdf": (
         "149",
-        "$9,607",
+        "$3,558",
         "$1,283",
         "503",
         "$1,836",
         "102",
-        "$864",
+        "$321",
     ),
 }
 
@@ -133,7 +133,10 @@ def test_catalog_entries_order_dates_and_passthrough():
         spec = by_name[name]
         assert entry["pdf"] == f"sheets/{slugify(name)}.pdf"
         assert entry["price_list_date"] == spec["price_list_date"]
-        assert entry["updated"] == "2026-12-17"
+        if name in {"Beaverdam Outdoor", "Rustic Barrel Designs"}:
+            assert entry["updated"] == "2026-12-28"
+        else:
+            assert entry["updated"] == "2026-12-17"
         assert "note" not in entry
         assert spec["title"] == (
             f"{name} Retail Price List, Effective "
