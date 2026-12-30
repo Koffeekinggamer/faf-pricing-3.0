@@ -380,8 +380,11 @@ ARCHIVE_BATCH4_PDFS = (
 # Re-pinned when Smith Brothers updated moved to 2026-12-28 after re-importing
 # the Dec 28 source. The compressed PDF bytes match main, so price_list_date
 # stays 2026-12-14. Every other pre-Rainbow entry is still in this hash.
+# Re-pinned when Artisan Chairs moved to the 2027 price list
+# (price_list_date 2027-01-01, updated 2026-12-30). Multiplier stays 2.7.
+# Every other pre-Rainbow entry is still in this hash.
 BUILDERS_JSON_WITHOUT_RAINBOW_SHA256 = (
-    "0578e693a8f240bb009f5640a07d1a0d072d031dc1d94c4c1537b95c4c8871ed"
+    "3f8a7b20c2ce4f33f22332f237b045d9126f55d8a1a50c38a040500e0596bd93"
 )
 MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
     "8d7e55a3707cf3c46b22ea6cd8ec23e071484be218100e0a8cfecba79e85427c"
@@ -469,7 +472,18 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # sheets/Nisley_Cabinet_LLC.pdf, and sheets/J_M_Woodworking.pdf were rebuilt
 # with finished retail prices, on top of the Missing-Price Batch 2 PDFs.
 # Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "ddc4e2882db457a23935a268d58ce3640f24b25d3ae6e82bf206295433fcb745"
+# Re-pinned when sheets/Artisan_Chairs.pdf was rebuilt from the 2027
+# Wholesale list with finished retail prices, including rough-sawn finished
+# prices and the Nail Heads add-on. Every other pre-Rainbow PDF is still in
+# this hash.
+# Re-pinned when sheets/Artisan_Chairs.pdf was rebuilt again for the 2027
+# layout review: per-collection wood headers, Page 1 add-on labels, and
+# removal of the stale 2024 notice and Internet Policy line. Prices are
+# unchanged. Every other pre-Rainbow PDF is still in this hash.
+# Re-pinned when sheets/Artisan_Chairs.pdf was packed back into flowing
+# Style tables so standard collections no longer page-break one per page.
+# Prices are unchanged. Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "df08792944887e34f73f0862da6c84965dd59786bb3ebea1d8b5ea7cb5b97ed3"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():
