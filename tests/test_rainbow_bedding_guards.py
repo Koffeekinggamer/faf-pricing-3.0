@@ -476,7 +476,11 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # Wholesale list with finished retail prices, including rough-sawn finished
 # prices and the Nail Heads add-on. Every other pre-Rainbow PDF is still in
 # this hash.
-OTHER_PDFS_SHA256 = "0cf0d6be629ed8e8fe35bf164c14fe081035fcbb9a5b5e9885f2d00af99fd4a0"
+# Re-pinned when sheets/Artisan_Chairs.pdf was rebuilt again for the 2027
+# layout review: per-collection wood headers, Page 1 add-on labels, and
+# removal of the stale 2024 notice and Internet Policy line. Prices are
+# unchanged. Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "35470205c001d4f80f9d9998b680ca5cad04fa9db2c897020df6413701c411f0"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():

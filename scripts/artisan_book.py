@@ -30,9 +30,19 @@ EXCEL_ERROR_RE = re.compile(r"^#(REF|VALUE|N/A|DIV/0!|NAME\?|NULL!|NUM!|GETTING_
 DASH_RE = re.compile(r"[\u2010-\u2015\u2212]|--+")
 COST_WORD_RE = re.compile(r"\bcosts?\b", re.I)
 POLICY_RE = re.compile(
-    r"minimum\s+price\s+policy|marvin\s+mullet|unilaterally\s+adopted",
+    r"minimum\s+price\s+policy|marvin\s+mullet|unilaterally\s+adopted|"
+    r"internet\s+policy",
     re.I,
 )
+STALE_NOTICE_RE = re.compile(
+    r"plain\s+sawn\s+white\s+oak|effective\s+march\s+4,\s*2024",
+    re.I,
+)
+PAGE1_LABELS = {
+    "options",
+    "seats",
+    "miscellaneous",
+}
 FORBIDDEN_RE = re.compile(
     r"wholesale|dealer|\bcosts?\b|markup|multiplier|net\s*30|net\s*price|"
     r"discontinued|approx|call\s+for|contact\s+us|password|suggested|"
@@ -329,6 +339,8 @@ def artisan_forbidden_text(rows: list[ProcessedRow]) -> list[str]:
                 bad.append(s)
             if POLICY_RE.search(s):
                 bad.append(s)
+            if STALE_NOTICE_RE.search(s):
+                bad.append(s)
             if is_builder_contact_text(s):
                 bad.append(s)
     return bad
@@ -338,6 +350,8 @@ def _skip_source_row(joined: str) -> bool:
     if FOB_RE.search(joined) or LOGIN_RE.search(joined):
         return True
     if POLICY_RE.search(joined):
+        return True
+    if STALE_NOTICE_RE.search(joined):
         return True
     if is_builder_contact_text(joined) or is_dealer_terms_text(joined):
         return True
@@ -363,7 +377,22 @@ def process_artisan_book(
     title_written = False
     in_price_grid = False
     current_chair = ""
-    rough_open = False
+    last_finished_header: list[str] = []
+    nail_heads_labeled = False
+
+    def emit_collection_header(name: str, note: str = "") -> None:
+        nonlocal current_chair
+        current_chair = name
+        # SECTION resets pdf_builder's active title so a rough-sawn name
+        # cannot stick to the next standard collection table.
+        out.append(ProcessedRow(RowKind.SECTION, [name]))
+        if note:
+            out.append(ProcessedRow(RowKind.PROSE, [note]))
+        if not last_finished_header:
+            return
+        header = list(last_finished_header)
+        header[0] = name
+        out.append(ProcessedRow(RowKind.WIDE, header))
 
     for idx, row in enumerate(grid):
         if row_is_blank(row):
@@ -398,6 +427,9 @@ def process_artisan_book(
         if _is_add_row(row):
             cells = _transform_add_row(row, multiplier)
             if cells:
+                if cells[0].lower() == "nail heads" and not nail_heads_labeled:
+                    out.append(ProcessedRow(RowKind.PROSE, ["Nail Heads"]))
+                    nail_heads_labeled = True
                 out.append(ProcessedRow(RowKind.WIDE, cells))
             continue
 
@@ -407,21 +439,12 @@ def process_artisan_book(
             )
             # Compact rough-sawn price rows so unfinished columns disappear.
             if len(_finished_price_indices(row)) == 1:
-                notes = [
-                    c
-                    for j, c in enumerate(cells)
-                    if c and j != 0 and not str(c).startswith("$")
-                ]
                 price = next((c for c in cells if str(c).startswith("$")), "")
                 name = cells[0] if cells else _clean_text(_cell_str(row[0]), multiplier)
                 if current_chair:
                     name = f"{current_chair} {name}"
                 out.append(ProcessedRow(RowKind.WIDE, _compact_cells([name, price])))
-                rough_open = True
             else:
-                if rough_open and current_chair:
-                    out.append(ProcessedRow(RowKind.SECTION, [current_chair]))
-                    rough_open = False
                 sliced = _slice_finished_grid(cells)
                 if current_chair and sliced:
                     sliced[0] = f"{current_chair} {sliced[0]}"
@@ -438,17 +461,24 @@ def process_artisan_book(
                 if t:
                     note = t
                     break
-            current_chair = name
+            emit_collection_header(name, note)
             continue
 
         filled = [(j, c) for j, c in enumerate(row) if _cell_str(c)]
         if len(filled) == 1 and filled[0][0] == 0:
             text = _clean_text(_cell_str(filled[0][1]), multiplier)
-            if text and len(text) < 60 and not text.lower().startswith("options"):
-                # Keep chair names inside the wide grid so landscape pages can
-                # hold more than one model, matching the previous Artisan book.
+            if text and len(text) < 60:
                 if in_price_grid and "!" not in text and not text.lower().startswith("effective"):
-                    current_chair = text
+                    emit_collection_header(text)
+                elif text.lower() in PAGE1_LABELS:
+                    # A leading PROSE row page-breaks while the title is pending
+                    # and leaves a blank cover. Keep Options on the first table.
+                    if text.lower() == "options" and not any(
+                        r.kind == RowKind.WIDE for r in out
+                    ):
+                        out.append(ProcessedRow(RowKind.WIDE, [text]))
+                    else:
+                        out.append(ProcessedRow(RowKind.PROSE, [text]))
                 else:
                     out.append(ProcessedRow(RowKind.SECTION, [text]))
                 continue
@@ -493,9 +523,17 @@ def process_artisan_book(
                     sliced = _slice_finished_grid(cells)
                     if sliced and sliced[0]:
                         current_chair = sliced[0]
+                        last_finished_header = list(sliced)
+                        out.append(ProcessedRow(RowKind.SECTION, [sliced[0]]))
                     out.append(ProcessedRow(RowKind.WIDE, sliced))
                 else:
-                    out.append(ProcessedRow(RowKind.WIDE, cells))
+                    label = _clean_text(_cell_str(filled[0][1]), multiplier)
+                    if label.lower() in PAGE1_LABELS or label.lower().startswith(
+                        "asher, lenova, martin"
+                    ):
+                        out.append(ProcessedRow(RowKind.PROSE, [label]))
+                    else:
+                        out.append(ProcessedRow(RowKind.WIDE, cells))
             continue
 
         if "unfinished" in joined.lower() and drop_unfinished_note_text(joined) == "":
@@ -509,10 +547,15 @@ def process_artisan_book(
             if t:
                 cells.append(t)
         if cells:
-            # Keep the cover title attached to the first table so the PDF
-            # does not open on a blank portrait page.
-            if not in_price_grid and cells[0].lower() in {"options", "seats", "miscellaneous"}:
-                continue
+            label = cells[0]
+            if label.lower() == "options" and not any(
+                r.kind == RowKind.WIDE for r in out
+            ):
+                out.append(ProcessedRow(RowKind.WIDE, [label]))
+            elif label.lower() in PAGE1_LABELS or label.lower().startswith(
+                "asher, lenova, martin"
+            ):
+                out.append(ProcessedRow(RowKind.PROSE, [label]))
             else:
                 out.append(ProcessedRow(RowKind.PROSE, cells))
 

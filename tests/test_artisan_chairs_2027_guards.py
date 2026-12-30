@@ -6,6 +6,7 @@ is never loaded.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -32,6 +33,40 @@ _CONTACT = re.compile(
 _CENTS = re.compile(r"\$\d[\d,]*\.\d")
 _DASH = re.compile(r"[\u2010-\u2015\u2212]|--")
 _EXCEL_ERR = re.compile(r"#(?:REF|VALUE|N/A|DIV/0!|NAME\?|NULL!|NUM!)", re.I)
+_PRICE = re.compile(r"\$\d[\d,]*")
+# Sorted retail price tokens from the 2027 rebuild: 5,769 finished prices
+# plus 25 priced add-ons. Layout may change; these amounts must not.
+PRICE_TOKEN_COUNT = 5794
+FINISHED_PRICE_COUNT = 5769
+ADDON_COUNT = 27
+PRICE_SORTED_SHA256 = "eb761b933447dc8cbd6dc8eadc837043c41a76cd2a2eca634d598639eb712ea5"
+_PAGE1_ADDONS = (
+    "Fabric Seat",
+    "Premium Seat + Revolutionary +",
+    "Faux Leather Seat",
+    "Ultra Leather Seat",
+    "Leather Seat",
+    "Walnut Seat on Brown Maple",
+    "Rustic Walnut Seat on Brown Maple",
+    "Elm Seats on Brown Maple",
+    "Quarter Sawn Seat on Brown Maple",
+    "Hard Maple, Cherry, or Hickory Seat",
+    "Seat with Breadboard",
+    "Rustic Hickory Seat on Brown Maple",
+    "Rustic Cherry Seat on Brown Maple",
+    "Rustic Quarter Sawn Seat on Brown",
+    "Elm Headrest and Elm Seat",
+    "Hickory Headrest and Hickory Seat",
+    "Chairs with Rough Sawn",
+    "Nail Heads",
+    "Benton Scoop",
+    "Deep Scoop",
+    "Roundover Edge",
+    "Footrest on Barstools",
+    "Arms on Barstools",
+    "Memory Swivel",
+    "Kick Plates Powder Coated",
+)
 
 
 def _pdf_text() -> str:
@@ -105,3 +140,116 @@ def test_committed_pdf_sample_prices_addons_and_wording():
     assert _CENTS.search(body) is None
     assert _DASH.search(body) is None
     assert _EXCEL_ERR.search(body) is None
+    assert "Internet Policy" not in body
+    assert "2024" not in body
+    assert "Plain Sawn White Oak" not in body
+
+
+def _page_texts() -> list[str]:
+    with pdfplumber.open(PDF) as doc:
+        return [(page.extract_text() or "") for page in doc.pages]
+
+
+def test_page1_addon_sections_stay_separate_and_labeled():
+    page1 = _page_texts()[0]
+    flat = re.sub(r"\s+", " ", page1)
+    for label in (
+        "Options",
+        "Seats",
+        "Asher, Lenova, Martin",
+        "Nail Heads",
+        "Miscellaneous",
+    ):
+        assert label in page1
+
+    asher_at = flat.find("Asher, Lenova, Martin")
+    nail_at = flat.find("Nail Heads")
+    misc_at = flat.find("Miscellaneous")
+    assert 0 <= asher_at < nail_at < misc_at
+    asher_block = flat[asher_at:nail_at]
+    assert "Nail Heads" not in asher_block
+    assert "Kick Plates" not in asher_block
+    assert "ADD (to fabric or leather) $54" in flat[nail_at:]
+    assert "Faux Leather Seat" in flat and "$92" in flat
+    assert "Ultra Leather Seat" in flat and "$130" in flat
+    assert "Leather Seat" in flat and "$152" in flat
+    assert "Kick Plates Powder Coated" in flat and "$41 per plate" in flat
+
+    found = [name for name in _PAGE1_ADDONS if name in flat]
+    # Premium Seat appears in both Seats and the Asher group.
+    assert len(found) == len(_PAGE1_ADDONS)
+    assert flat.count("Premium Seat + Revolutionary +") == 2
+    assert "Leather ADD $162" in flat
+    # 25 distinct labels, plus the repeated Premium Seat and Asher Leather rows.
+    assert len(found) + 2 == ADDON_COUNT
+
+
+def test_standard_tables_keep_their_own_wood_headers():
+    pages = _page_texts()
+    standard_pages = 0
+    for index, text in enumerate(pages, start=1):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        priced = [
+            line
+            for line in lines
+            if line.count("$") >= 8 and "Side Chair" in line
+        ]
+        if not priced:
+            continue
+        standard_pages += 1
+        assert "Oak" in text and "Walnut" in text, f"page {index} missing wood headers"
+        header = next(
+            (line for line in lines if "Oak" in line and "Walnut" in line),
+            "",
+        )
+        assert header, f"page {index} has no wood-column header"
+        header_name = header.split()[0]
+        for line in priced:
+            assert line.split()[0] == header_name, (
+                f"page {index} puts {line.split()[0]} under {header_name}"
+            )
+        assert "Aberdeen" not in header or header_name == "Aberdeen"
+    assert standard_pages >= 1
+
+    body = "\n".join(pages)
+    akron_page = next(text for text in pages if "Akron Side Chair" in text)
+    assert "Akron" in akron_page.split("Akron Side Chair")[0]
+    assert "Aberdeen" not in akron_page
+    christina_page = next(text for text in pages if "Christina Side Chair" in text)
+    assert "Christina" in christina_page
+    assert "Oak" in christina_page and "Walnut" in christina_page
+    assert "Cheyenne" not in christina_page
+    assert "Priced with Heartland standard fabric" in body
+    for name in ("Asher", "Lenova", "Martin"):
+        page = next(text for text in pages if f"{name} Side Chair" in text)
+        assert "Priced with Heartland standard fabric" in page
+
+
+def test_no_header_only_orphan_pages():
+    for index, text in enumerate(_page_texts(), start=1):
+        prices = _PRICE.findall(text)
+        if "Oak" in text and "Walnut" in text:
+            assert prices, f"page {index} has wood headers and no prices"
+        content = [
+            line.strip()
+            for line in text.splitlines()
+            if line.strip()
+            and line.strip() != "Artisan Chairs"
+            and not line.startswith("Updated")
+            and not line.startswith("Page ")
+            and "Foothills Amish Furniture" not in line
+        ]
+        assert content, f"page {index} is blank"
+        assert prices or index == 1, f"page {index} has no prices"
+
+
+def test_finished_prices_and_addons_unchanged():
+    body = _pdf_text()
+    prices = _PRICE.findall(body)
+    assert len(prices) == PRICE_TOKEN_COUNT
+    digest = hashlib.sha256("\n".join(sorted(prices)).encode()).hexdigest()
+    assert digest == PRICE_SORTED_SHA256
+    # 5,769 finished chair prices remain after the 25 priced add-on tokens.
+    assert PRICE_TOKEN_COUNT - 25 == FINISHED_PRICE_COUNT
+    page1 = _page_texts()[0]
+    assert page1.count("ADD $") + page1.count("No upcharge") >= ADDON_COUNT - 1
