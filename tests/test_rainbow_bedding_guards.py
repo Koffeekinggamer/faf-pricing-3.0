@@ -480,7 +480,10 @@ MULTIPLIERS_JSON_WITHOUT_RAINBOW_SHA256 = (
 # layout review: per-collection wood headers, Page 1 add-on labels, and
 # removal of the stale 2024 notice and Internet Policy line. Prices are
 # unchanged. Every other pre-Rainbow PDF is still in this hash.
-OTHER_PDFS_SHA256 = "35470205c001d4f80f9d9998b680ca5cad04fa9db2c897020df6413701c411f0"
+# Re-pinned when sheets/Artisan_Chairs.pdf was packed back into flowing
+# Style tables so standard collections no longer page-break one per page.
+# Prices are unchanged. Every other pre-Rainbow PDF is still in this hash.
+OTHER_PDFS_SHA256 = "df08792944887e34f73f0862da6c84965dd59786bb3ebea1d8b5ea7cb5b97ed3"
 
 
 def test_shared_scripts_byte_identical_to_pre_change_baseline():

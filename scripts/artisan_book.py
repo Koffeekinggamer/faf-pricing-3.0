@@ -43,6 +43,8 @@ PAGE1_LABELS = {
     "seats",
     "miscellaneous",
 }
+HEARTLAND_COLLECTIONS = {"asher", "lenova", "martin"}
+STYLE_HEADER = "Style"
 FORBIDDEN_RE = re.compile(
     r"wholesale|dealer|\bcosts?\b|markup|multiplier|net\s*30|net\s*price|"
     r"discontinued|approx|call\s+for|contact\s+us|password|suggested|"
@@ -379,20 +381,39 @@ def process_artisan_book(
     current_chair = ""
     last_finished_header: list[str] = []
     nail_heads_labeled = False
+    standard_flow = False
 
-    def emit_collection_header(name: str, note: str = "") -> None:
+    def style_header() -> list[str]:
+        woods = last_finished_header[1:] if last_finished_header else [""] * 8
+        return [STYLE_HEADER, *woods]
+
+    def clear_sticky_section() -> None:
+        # pdf_builder keeps the last SECTION as the next table banner.
+        # An empty section clears a rough-sawn or Heartland name so a
+        # multi-collection table is not labeled with another collection.
+        out.append(ProcessedRow(RowKind.SECTION, [""]))
+
+    def open_standard_flow() -> None:
+        nonlocal standard_flow
+        if standard_flow or not last_finished_header:
+            return
+        clear_sticky_section()
+        out.append(ProcessedRow(RowKind.WIDE, style_header()))
+        standard_flow = True
+
+    def close_standard_flow() -> None:
+        nonlocal standard_flow
+        standard_flow = False
+
+    def begin_heartland(name: str, note: str) -> None:
         nonlocal current_chair
+        close_standard_flow()
         current_chair = name
-        # SECTION resets pdf_builder's active title so a rough-sawn name
-        # cannot stick to the next standard collection table.
         out.append(ProcessedRow(RowKind.SECTION, [name]))
         if note:
             out.append(ProcessedRow(RowKind.PROSE, [note]))
-        if not last_finished_header:
-            return
-        header = list(last_finished_header)
-        header[0] = name
-        out.append(ProcessedRow(RowKind.WIDE, header))
+        if last_finished_header:
+            out.append(ProcessedRow(RowKind.WIDE, style_header()))
 
     for idx, row in enumerate(grid):
         if row_is_blank(row):
@@ -416,7 +437,6 @@ def process_artisan_book(
         labels = {_cell_str(c).lower() for c in row if _cell_str(c)}
         if labels == {"unfinished", "finished"}:
             in_price_grid = True
-            out.append(ProcessedRow(RowKind.SUBHEAD, ["Finished"]))
             continue
         if labels == {"unfinished"}:
             continue
@@ -445,6 +465,8 @@ def process_artisan_book(
                     name = f"{current_chair} {name}"
                 out.append(ProcessedRow(RowKind.WIDE, _compact_cells([name, price])))
             else:
+                if current_chair.lower() not in HEARTLAND_COLLECTIONS:
+                    open_standard_flow()
                 sliced = _slice_finished_grid(cells)
                 if current_chair and sliced:
                     sliced[0] = f"{current_chair} {sliced[0]}"
@@ -461,7 +483,11 @@ def process_artisan_book(
                 if t:
                     note = t
                     break
-            emit_collection_header(name, note)
+            if name.lower() in HEARTLAND_COLLECTIONS:
+                begin_heartland(name, note)
+            else:
+                current_chair = name
+                open_standard_flow()
             continue
 
         filled = [(j, c) for j, c in enumerate(row) if _cell_str(c)]
@@ -469,16 +495,18 @@ def process_artisan_book(
             text = _clean_text(_cell_str(filled[0][1]), multiplier)
             if text and len(text) < 60:
                 if in_price_grid and "!" not in text and not text.lower().startswith("effective"):
-                    emit_collection_header(text)
-                elif text.lower() in PAGE1_LABELS:
-                    # A leading PROSE row page-breaks while the title is pending
-                    # and leaves a blank cover. Keep Options on the first table.
-                    if text.lower() == "options" and not any(
-                        r.kind == RowKind.WIDE for r in out
-                    ):
-                        out.append(ProcessedRow(RowKind.WIDE, [text]))
+                    if text.lower() in HEARTLAND_COLLECTIONS:
+                        begin_heartland(text, "")
                     else:
-                        out.append(ProcessedRow(RowKind.PROSE, [text]))
+                        current_chair = text
+                        open_standard_flow()
+                elif text.lower() in {"options", "seats"}:
+                    # PROSE before the first table page-breaks while the title
+                    # is pending and leaves a blank cover. Seat rows start
+                    # directly under the title.
+                    continue
+                elif text.lower() in PAGE1_LABELS:
+                    out.append(ProcessedRow(RowKind.PROSE, [text]))
                 else:
                     out.append(ProcessedRow(RowKind.SECTION, [text]))
                 continue
@@ -515,6 +543,7 @@ def process_artisan_book(
                             if t and t not in notes:
                                 notes.append(t)
                     current_chair = nonempty[0]
+                    close_standard_flow()
                     out.append(ProcessedRow(RowKind.SECTION, [nonempty[0]]))
                     out.append(ProcessedRow(RowKind.SUBHEAD, [nonempty[1]]))
                     if notes:
@@ -524,8 +553,10 @@ def process_artisan_book(
                     if sliced and sliced[0]:
                         current_chair = sliced[0]
                         last_finished_header = list(sliced)
-                        out.append(ProcessedRow(RowKind.SECTION, [sliced[0]]))
-                    out.append(ProcessedRow(RowKind.WIDE, sliced))
+                        if current_chair.lower() in HEARTLAND_COLLECTIONS:
+                            begin_heartland(current_chair, "")
+                        else:
+                            open_standard_flow()
                 else:
                     label = _clean_text(_cell_str(filled[0][1]), multiplier)
                     if label.lower() in PAGE1_LABELS or label.lower().startswith(
@@ -548,11 +579,9 @@ def process_artisan_book(
                 cells.append(t)
         if cells:
             label = cells[0]
-            if label.lower() == "options" and not any(
-                r.kind == RowKind.WIDE for r in out
-            ):
-                out.append(ProcessedRow(RowKind.WIDE, [label]))
-            elif label.lower() in PAGE1_LABELS or label.lower().startswith(
+            if label.lower() in {"options", "seats"}:
+                continue
+            if label.lower() in PAGE1_LABELS or label.lower().startswith(
                 "asher, lenova, martin"
             ):
                 out.append(ProcessedRow(RowKind.PROSE, [label]))

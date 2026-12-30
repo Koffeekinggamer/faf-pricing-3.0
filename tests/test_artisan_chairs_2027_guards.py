@@ -153,9 +153,9 @@ def _page_texts() -> list[str]:
 def test_page1_addon_sections_stay_separate_and_labeled():
     page1 = _page_texts()[0]
     flat = re.sub(r"\s+", " ", page1)
+    assert "Finished" not in page1
+    assert "Options" not in page1
     for label in (
-        "Options",
-        "Seats",
         "Asher, Lenova, Martin",
         "Nail Heads",
         "Miscellaneous",
@@ -203,20 +203,24 @@ def test_standard_tables_keep_their_own_wood_headers():
             "",
         )
         assert header, f"page {index} has no wood-column header"
-        header_name = header.split()[0]
+        assert header.split()[0] == "Style", (
+            f"page {index} header is {header.split()[0]!r}, not the neutral Style label"
+        )
         for line in priced:
-            assert line.split()[0] == header_name, (
-                f"page {index} puts {line.split()[0]} under {header_name}"
-            )
-        assert "Aberdeen" not in header or header_name == "Aberdeen"
+            assert not line.startswith("Style "), f"page {index} priced row lost its collection name"
+        assert "Aberdeen" not in header
     assert standard_pages >= 1
 
     body = "\n".join(pages)
     akron_page = next(text for text in pages if "Akron Side Chair" in text)
-    assert "Akron" in akron_page.split("Akron Side Chair")[0]
-    assert "Aberdeen" not in akron_page
+    akron_header = next(
+        line.strip()
+        for line in akron_page.splitlines()
+        if "Oak" in line and "Walnut" in line
+    )
+    assert akron_header.split()[0] == "Style"
     christina_page = next(text for text in pages if "Christina Side Chair" in text)
-    assert "Christina" in christina_page
+    assert "Christina Side Chair" in christina_page
     assert "Oak" in christina_page and "Walnut" in christina_page
     assert "Cheyenne" not in christina_page
     assert "Priced with Heartland standard fabric" in body
@@ -241,6 +245,12 @@ def test_no_header_only_orphan_pages():
         ]
         assert content, f"page {index} is blank"
         assert prices or index == 1, f"page {index} has no prices"
+
+
+def test_packed_pdf_stays_within_page_budget():
+    with pdfplumber.open(PDF) as doc:
+        assert len(doc.pages) <= 60
+        assert (doc.pages[0].extract_text() or "").strip()
 
 
 def test_finished_prices_and_addons_unchanged():
